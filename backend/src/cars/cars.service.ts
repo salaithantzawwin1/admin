@@ -1902,8 +1902,8 @@ export class CarsService {
         : legacyGroupPartner?.assignment
           ? this.sharedInheritedFields(legacyGroupPartner.assignment)
           : null;
-      if (!txPartner && legacyGroupPartner?.assignment?.departedAt) {
-        legacyInheritedDepartedAt = new Date(legacyGroupPartner.assignment.departedAt);
+      if (!txPartner && inheritedFields?.departedAt) {
+        legacyInheritedDepartedAt = new Date(inheritedFields.departedAt);
       }
       // upsert: after a release the assignment row still exists (releasedAt set),
       // so re-assigning must update it rather than create a duplicate
@@ -1993,14 +1993,11 @@ export class CarsService {
       } else if (legacyGroupPartner?.assignment) {
         // legacy share=true join: same one-ride inheritance + leg/trip mirror.
         const hasStartOdo = inheritedFields?.startOdoKm != null;
+        const follow = { actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true };
         if (hasStartOdo && typeof (tx as any).carAssignment?.findUnique === 'function') {
-          await syncTripMirror(tx, a.id, 'READY', {
-            actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
-          });
+          await syncTripMirror(tx, a.id, 'READY', follow);
         } else {
-          await syncLegForAssignment(tx, a.id, {
-            actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
-          });
+          await syncLegForAssignment(tx, a.id, follow);
         }
       } else {
         await syncLegForAssignment(tx, a.id, {
@@ -2083,17 +2080,11 @@ export class CarsService {
     } else if (share) {
       // legacy share=true join: one physical ride = one driver card. Repaint the
       // existing group card(s) in place; do NOT post a second route card.
-      const groupRow = await this.prisma.carRequest.findUnique({ where: { requestId }, select: { sharedTripId: true } })
-        .catch(() => null);
-      if (groupRow?.sharedTripId) {
-        await this.telegram.repaintDriverCards?.(assignment.id).catch(() => undefined);
-        // joining a ride already on the road: the new rider gets their own ETA
-        // card once (the same stamp makes it idempotent across restarts)
-        if (legacyInheritedDepartedAt) {
-          await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
-        }
-      } else {
-        this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+      await this.telegram.repaintDriverCards?.(assignment.id).catch(() => undefined);
+      // joining a ride already on the road: the new rider gets their own ETA
+      // card once (the same stamp makes it idempotent across restarts)
+      if (legacyInheritedDepartedAt) {
+        await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
       }
     } else {
       this.telegram.sendAssignment(assignment.id).catch(() => undefined);
@@ -5380,8 +5371,6 @@ export class CarsService {
     const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
     const recipients = adminIds.includes(assignment.request.requesterId) ? adminIds : [...adminIds, assignment.request.requesterId];
     const when = yangonShort(eta);
-    const plannedTxt = yangonShort(planned);
-    const late = eta > planned;
     const etaTpl = await resolveDriverTemplates(this.notifications);
     const veh = assignment.vehicle
       ? fillTemplate(etaTpl.carsEtaVehicle, { brand: assignment.vehicle.brandModel, vehicle: assignment.vehicle.vehicleNo })
@@ -5392,12 +5381,16 @@ export class CarsService {
     const clashLine = driverClash
       ? fillTemplate(etaTpl.carsEtaClashNote, { doc: driverClash.request.docNumber, start: yangonShort(driverClash.startDate) })
       : null;
-    const title = driverClash
-      ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: assignment.request.docNumber })
-      : fillTemplate(etaTpl.carsEtaTitle, { doc: assignment.request.docNumber });
-    const body = late
-      ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ?? '' })
-      : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ?? '' });
+    const etaNotice = (docNo: string, plannedAt: Date) => {
+      const title = driverClash
+        ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: docNo })
+        : fillTemplate(etaTpl.carsEtaTitle, { doc: docNo });
+      const body = eta > plannedAt
+        ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(plannedAt), clash: clashLine ?? '' })
+        : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(plannedAt), clash: clashLine ?? '' });
+      return { title, body };
+    };
+    const { title, body } = etaNotice(assignment.request.docNumber, planned);
     await this.notifications.notifyMany(recipients, {
       type: 'CAR_ETA_SET' as never,
       title,
@@ -5420,12 +5413,7 @@ export class CarsService {
         const mDoc = m.request?.docNumber ?? assignment.request.docNumber;
         const mReqId = m.request?.id ?? m.requestId;
         const mPlanned = m.request?.carRequest?.endDate ? new Date(m.request.carRequest.endDate) : planned;
-        const mTitle = driverClash
-          ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: mDoc })
-          : fillTemplate(etaTpl.carsEtaTitle, { doc: mDoc });
-        const mBody = eta > mPlanned
-          ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(mPlanned), clash: clashLine ?? '' })
-          : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(mPlanned), clash: clashLine ?? '' });
+        const { title: mTitle, body: mBody } = etaNotice(mDoc, mPlanned);
         await this.notifications.notifyMany([uid], {
           type: 'CAR_ETA_SET' as never,
           title: mTitle,

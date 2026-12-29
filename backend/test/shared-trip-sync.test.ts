@@ -95,12 +95,11 @@ function stageHarness() {
   const calls: any[] = [];
   const created: any[] = [];
   const repaints: string[] = [];
-  const groupWhere = (w: any) => w?.request?.carRequest?.sharedTripId === GROUP;
   const prisma: any = {
     carAssignment: {
       findUnique: async (args: any) => rows[args?.where?.id] ?? Object.values(rows).find((r) => r.requestId === args?.where?.requestId) ?? null,
       findMany: async (args: any) => {
-        if (groupWhere(args?.where) || args?.where?.request?.carRequest?.sharedTripId === GROUP) return Object.values(rows);
+        if (args?.where?.request?.carRequest?.sharedTripId === GROUP) return Object.values(rows);
         return [];
       },
       update: async (args: any) => {
@@ -230,8 +229,7 @@ function groupRequesterEtaHarness() {
   bindTelegramApi(svc, calls, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 901 } : true) });
   svc.sendAssignment = async () => true;
   svc.repaintDriverCards = async (id: string) => { repaints.push(id); return undefined; };
-  svc.mirrorToUser = async (userId: string, title: string, body: string, link: string, type: string) => mirrorToUser.push({ userId, title, body, link, type });
-  const mirrorToUser = mirrored;
+  svc.mirrorToUser = async (userId: string, title: string, body: string, link: string, type: string) => mirrored.push({ userId, title, body, link, type });
   svc.windowConflictRef = { checkWindowConflicts: async () => ({ conflicts: [{ requestId: 'rB', request: { docNumber: docs.B.docNumber } }] }) };
   return { svc, rows, calls, updates, audits, created, mirrored, repaints };
 }

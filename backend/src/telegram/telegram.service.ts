@@ -5272,14 +5272,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }).catch(() => undefined);
     // One car, one driver, one physical stage: stamp the same stage on every
     // active shared member that is still missing it, and sync their legs too.
-    const sharedUpdated: any[] = [];
+    const newlyStampedSiblings: string[] = [];
+    const extraRequestIds: string[] = [];
     if (stageField && sharedMembers.length > 1 && sharedStamp) {
       for (const m of sharedMembers) {
         if (!m?.id || m.id === assignmentId || m.driverBackAtOfficeAt) continue;
         if ((m as any)[stageField] != null) continue;
         try {
           await this.prisma.carAssignment.update({ where: { id: m.id }, data: { [stageField]: sharedStamp } });
-          sharedUpdated.push(m);
+          newlyStampedSiblings.push(String(m.id));
+          if (m.requestId) extraRequestIds.push(String(m.requestId));
           await syncLegForAssignment(this.prisma, m.id, {
             actorName: 'driver-telegram', changeType: 'ACK_' + String(action || 'STAGE').toUpperCase(),
           }).catch(() => undefined);
@@ -5289,7 +5291,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (action !== 'depart') {
-      await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned', sharedUpdated.map((u: any) => String(u.id)));
+      await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned', newlyStampedSiblings, sharedMembers);
       // R7 — a stamped stage resolves its driver reminders: remove the transient
       // reminder bubbles from the driver chat (best-effort; never blocks a stage).
       await this.cleanupDriverReminders(
@@ -5304,11 +5306,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // A stage moves the DOCUMENT too (Ready starts the trip, Back at Office can
     // close it), so the header badge and the lists hear the same signal.
     try {
-      const requestIds = new Set<string>([updated.request.id]);
-      if (sharedUpdated.length) {
-        const touched = sharedMembers.filter((m: any) => sharedUpdated.some((u: any) => u.id === m.id));
-        for (const m of touched) if (m.requestId) requestIds.add(m.requestId);
-      }
+      const requestIds = new Set<string>([updated.request.id, ...extraRequestIds]);
       for (const rid of requestIds) {
         this.events.publish('assignment.updated', { requestId: rid });
         this.events.publish('request.updated', { requestId: rid });
@@ -6029,6 +6027,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     a: PrismaCarAssignment,
     action: 'noted' | 'arrived' | 'returned',
     notifiedSiblings?: string[],
+    groupMembers?: any[],
   ) {
     const tpl = await this.driverTemplates();
     const doc = a.request.docNumber;
@@ -6135,7 +6134,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (action === 'noted' || action === 'arrived') {
       const group = (a.carRequest as any)?.sharedTripId ?? null;
       if (group) {
-        const siblings = (await this.sharedGroupAssignmentsFor(a as any)).filter(
+        const members = groupMembers?.length ? groupMembers : await this.sharedGroupAssignmentsFor(a as any);
+        const siblings = members.filter(
           (s: any) => s.id !== a.id && (!notifiedSiblings || notifiedSiblings.includes(String(s.id))),
         );
         for (const s of siblings) {
@@ -7954,13 +7954,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // ETA the base is now, so a tap extends instead of tripping the guard.
     // An absolute clock time (typed "15:30") is taken as given and must still
     // land after now, the plan and any earlier ETA.
-    const currentEta = [now, planned, ...(groupPrevious ? [groupPrevious] : [])].reduce((x, y) => (y > x ? y : x));
     const base = [now, planned, ...(groupPrevious ? [groupPrevious] : [])].reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
       eta = new Date(data.eta);
     } else if (Number.isFinite(data.minutes) && (data.minutes as number) > 0) {
-      eta = new Date(currentEta.getTime() + (data.minutes as number) * 60_000);
+      eta = new Date(base.getTime() + (data.minutes as number) * 60_000);
     } else {
       throw new BadRequestException('Provide minutes (> 0) or an eta timestamp');
     }
