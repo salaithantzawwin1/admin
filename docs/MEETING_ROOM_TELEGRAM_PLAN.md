@@ -1,6 +1,6 @@
 # Meeting Room Telegram Lifecycle + Room Status Fix Plan
 
-**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder with retry on send failure, Extend Time Card, End Meeting, participant Join/Busy RSVP, RSVP Join/Busy/Pending summary to requester/admin, calendar attendee names + RSVP counts) implemented, unit-tested, live-verified (browser + test Telegram chat), reviewed and trimmed, and deployed on Testing `:8030` (build `d306d37`) and Production `:80` (build `331971b`, 2026-12-29). Meeting Detail participant Join/Busy/Pending labels + summary counts (`f0a17be`, trimmed `d306d37`) are verified on Testing `:8030` only — not yet on Production `:80`.
+**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder with retry on send failure, Extend Time Card, End Meeting, participant Join/Busy RSVP, RSVP Join/Busy/Pending summary to requester/admin, calendar attendee names + RSVP counts) implemented, unit-tested, live-verified (browser + test Telegram chat), reviewed and trimmed, and deployed on Testing `:8030` (build `d306d37`) and Production `:80` (build `43e28ce`, 2026-12-29). Meeting Detail participant Join/Busy/Pending labels + summary counts (`f0a17be`, trimmed `d306d37`) are verified and deployed on Testing `:8030` and Production `:80` (2026-12-29).
 **Date:** 2026-12-29
 **Scope:** Meeting Room request lifecycle (Requester → Administration Approved → Assigned Room → Reminder 15 min before End → Extend / End Meeting) နှင့် Room Status (BOOKED → IN_USE) bug fix။
 **Unchanged:** Production `:80` ကို ဤအဆင့်တွင် မထိပါ။ လက်ရှိ `/meeting` form, Web Meeting Room UI, `mtgend` End Meeting flow ကို ဆက်သုံးသည်။
@@ -172,7 +172,7 @@
 - `backend/src/telegram/telegram.service.ts`: route `mtgx:` (`handleMeetingExtend`) နှင့် `mtgr:` (`handleMeetingRsvp`) callback; Time Card edit; RSVP stamp repaint။
 - `backend/src/settings/driver-templates.ts` + `settings.controller.ts` + `frontend/src/pages/Settings.tsx`: template defaults, DTO, Driver Messages fields။
 - `frontend/src/components/MeetingMonthCalendar.tsx`: attendee names + RSVP labels; BOOKED status badge။
-- `frontend/src/components/MeetingRoomPanel.tsx`: Meeting Detail participant Join/Busy/Pending badges + summary count (Testing `:8030` only, `d306d37`)။
+- `frontend/src/components/MeetingRoomPanel.tsx`: Meeting Detail participant Join/Busy/Pending badges + summary count (deployed on Testing `d306d37` and Production `43e28ce`, 2026-12-29)။
 - Tests: `backend/test/meeting-room-telegram-lifecycle.test.ts` (18 checks — approval wait, invite card, RSVP + summary counts/recipients, reminder idempotency/window/retry after failed send, extend/conflict/auth, Telegram `mtgx:` routing, calendar API/UI with `rsvpCounts`, Meeting Detail RSVP labels) registered in `run-all.js`; `telegram-driver-templates-wiring.test.ts` updated (28 passed)။
 
 ---
@@ -285,3 +285,13 @@
 - **Cleanup:** fixture removed; `request_documents`/`meeting_room_requests`/`meeting_participants` for the fixture = 0 rows.
 - **Production `:80`:** untouched — `/api/build` backend `331971b`; Meeting Detail RSVP labels are not deployed to Production.
 - **Rollback (Testing):** `ROLLBACK_COMMIT=252ff7d NO_PULL=1 bash scripts/server/deploy-testing.sh` (previous Testing build before this change; feature build `f0a17be`, trimmed build `d306d37`)။
+
+### 12.1 Production `:80` Deploy Record — 2026-12-29
+
+- **Pre-deploy Production build:** `331971b`; Testing `:8030` stays `d306d37`။
+- **Backups (before deploy):** `backups/ams-prod_2026-12-29_081430.sql.gz` (112 tables, 1.3M, `gzip -t` OK) နှင့် `backups/ams-uploads_2026-12-29_081430.tgz` (380 files, 51M, `tar -tzf` OK; 387 entries) — `bash scripts/server/backup-db.sh` နှင့် `bash scripts/server/backup-uploads.sh` (both exit 0)။
+- **Deploy command:** `cd /opt/admin && ROLLBACK_COMMIT=331971b NO_PULL=1 bash scripts/server/deploy-prod.sh > /tmp/prod-deploy-43e28ce.log 2>&1` → exit 0; checkout/images `43e28ce` (includes `f0a17be` + trim `d306d37` + docs); log `/tmp/prod-deploy-43e28ce.log`။
+- **Gate / verification:** night gate 164/164 suites PASS (03:00 Yangon); uploads volume guard OK; health `env=production`, `db=up`, uploads ok (380 files); build provenance checkout/backend/frontend `43e28ce`; odoStatus parity PASS; SSE auth gate PASS; UI `:80` HTTP 200။
+- **Artifact check:** Production frontend `RequestDetail-yirYt3MO.js` includes the RSVP labels/summary (`Join ... Busy ... Pending`); `MeetingRooms-BUliyUWx.js` still includes calendar `rsvpCounts`။
+- **Browser check (`:80`, build `43e28ce`, read-only, Chrome headless with pre-set session token):** 5/5 PASS on real `MTG-202612-0021` (`bce1ada6-0a9f-40c9-ba56-3ac579795806`, `Testing Meeting`): Phoo Pyae Sone Aung shows `Join` badge; summary `✅ 1 Join · ❌ 0 Busy · ⏳ 0 Pending`; no write request attempted (GET only). Screenshot local scratch `.tmp-ams-meeting/prod-detail-rsvp-check.png` (not committed)။
+- **Rollback A (ready, not needed):** `cd /opt/admin && git checkout 331971b && git rev-parse HEAD && ROLLBACK_COMMIT=331971b NO_PULL=1 bash scripts/server/deploy-prod.sh` → verify health/build `331971b`/UI/SSE → `git checkout main`။ Schema change မရှိ (frontend + docs only) ဖြစ်၍ data မထိပါ။ Data ပျက်စီးမှသာ `bash scripts/server/restore-db.sh` ဖြင့် `backups/ams-prod_2026-12-29_081430.sql.gz` restore လုပ်ပြီး uploads backup ကို လိုအပ်သလို ပြန်တင်ပါ။
