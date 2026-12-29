@@ -84,8 +84,8 @@ interface Opts {
   request?: any; // requestDocument.findUnique (assign)
   rooms?: Record<string, any>;
   conflicts?: any[];
-  /** freeRoom: number of OTHER live bookings still on the old room */
-  otherCount?: number;
+  /** syncRoomStatus counts per room: current (covers now) / future (starts later) */
+  counts?: Record<string, { current?: number; future?: number }>;
   /** permission codes granted to the caller of findByRequest */
   perms?: string[];
   isSystemAdmin?: boolean;
@@ -101,7 +101,10 @@ function makePrisma(opts: Opts) {
     meetingRoomRequest: {
       findUnique: async () => opts.mrRow ?? null,
       findMany: async () => opts.conflicts ?? [], // overlap re-check in assign()
-      count: async () => opts.otherCount ?? 0, // freeRoom: other live bookings
+      count: async (a: any) => {
+        const c = opts.counts?.[a?.where?.roomId] ?? {};
+        return a?.where?.startTime?.lte ? (c.current ?? 0) : (c.future ?? 0);
+      },
       update: rec('meetingRoomRequest.update'),
     },
     meetingRoom: {
@@ -184,7 +187,7 @@ async function main() {
   console.log('\n-- meeting request: assign / change / clear --');
 
   await test('clear frees the room and re-queues the request as APPROVED', async () => {
-    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, otherCount: 0 });
+    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, counts: {} });
     const { svc, notifications, audits } = makeService(prisma, []);
     const res = await svc.assign('req-1', undefined, ACTOR);
     assert.deepStrictEqual(res, { success: true });
@@ -200,7 +203,7 @@ async function main() {
   });
 
   await test('clear keeps the room IN_USE while another live booking still uses it', async () => {
-    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, otherCount: 1 });
+    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, counts: { 'room-a': { current: 1 } } });
     const { svc } = makeService(prisma, []);
     await svc.assign('req-1', undefined, ACTOR);
     assert.strictEqual(upd(prisma, 'meetingRoom.update').length, 0, 'room must not be freed while busy');
@@ -215,7 +218,7 @@ async function main() {
   });
 
   await test('re-assign: new room booked, old room freed, doc stays IN_PROGRESS', async () => {
-    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, conflicts: [], otherCount: 0 });
+    const prisma = makePrisma({ request: assignedRequest(), rooms: ROOMS, conflicts: [], counts: { 'room-b': { future: 1 } } });
     const { svc, notifications, audits } = makeService(prisma, []);
     await svc.assign('req-1', 'room-b', ACTOR);
 
@@ -228,10 +231,10 @@ async function main() {
     assert.deepStrictEqual(
       roomUpds.map((c: any) => ({ id: c.where.id, status: c.data.status })),
       [
-        { id: 'room-b', status: 'IN_USE' },
+        { id: 'room-b', status: 'BOOKED' },
         { id: 'room-a', status: 'AVAILABLE' },
       ],
-      'new room booked, old room freed',
+      'new room BOOKED (future start), old room freed',
     );
     assert.ok(notifications.some((n) => /Room changed/.test(n.title)), 'requester must be told the room changed');
     const audit = audits.find((a) => a.action === 'MEETING_ROOM_ASSIGNED');
@@ -239,16 +242,27 @@ async function main() {
     assert.deepStrictEqual(audit.oldValue, { roomId: 'room-a' }, 'audit must record the previous room');
   });
 
-  await test('fresh assign on an APPROVED request books the room and completes as before', async () => {
+  await test('fresh assign on an APPROVED request BOOKs a future room (not IN_USE)', async () => {
     const fresh = assignedRequest({ request: { status: 'APPROVED' } });
     fresh.meetingRequest.roomId = null;
-    const prisma = makePrisma({ request: fresh, rooms: ROOMS, conflicts: [], otherCount: 0 });
+    const prisma = makePrisma({ request: fresh, rooms: ROOMS, conflicts: [], counts: { 'room-b': { future: 1 } } });
     const { svc, notifications } = makeService(prisma, []);
-    await svc.assign('req-1', 'room-a', ACTOR);
+    await svc.assign('req-1', 'room-b', ACTOR);
     const mrUpd = upd(prisma, 'meetingRoomRequest.update')[0];
-    assert.deepStrictEqual(mrUpd.data, { roomId: 'room-a', status: 'IN_PROGRESS' });
+    assert.deepStrictEqual(mrUpd.data, { roomId: 'room-b', status: 'IN_PROGRESS' });
     assert.ok(notifications.some((n) => /Room assigned to/.test(n.title)), 'plain assign wording expected');
-    assert.strictEqual(upd(prisma, 'meetingRoom.update').length, 1, 'no old room to free');
+    const roomUpds = upd(prisma, 'meetingRoom.update');
+    assert.deepStrictEqual(roomUpds.map((c: any) => c.data.status), ['BOOKED'], 'future meeting must show BOOKED');
+  });
+
+  await test('fresh assign of a meeting already in progress sets IN_USE', async () => {
+    const fresh = assignedRequest({ request: { status: 'APPROVED' } });
+    fresh.meetingRequest.roomId = null;
+    fresh.meetingRequest.startTime = new Date(Date.now() - 15 * 60_000);
+    const prisma = makePrisma({ request: fresh, rooms: ROOMS, conflicts: [], counts: { 'room-b': { current: 1 } } });
+    const { svc } = makeService(prisma, []);
+    await svc.assign('req-1', 'room-b', ACTOR);
+    assert.deepStrictEqual(upd(prisma, 'meetingRoom.update').map((c: any) => c.data.status), ['IN_USE'], 'started meeting must show IN_USE');
   });
 
   await test('COMPLETED request cannot be (re)assigned', async () => {

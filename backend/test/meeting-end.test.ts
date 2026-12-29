@@ -106,9 +106,11 @@ function makePrisma(store: any) {
         Object.assign(store.doc.meetingRequest, a.data);
         return store.doc.meetingRequest;
       },
-      count: async () => store.otherLive,
+      // other live booking: current if it covers now, none future
+      count: async (a: any) => (a?.where?.startTime?.lte ? store.otherLive : 0),
     },
     meetingRoom: {
+      findUnique: async () => ({ status: store.room.status }),
       update: async (a: any) => {
         store.writes.push('meetingRoom.update');
         store.room.status = a.data.status;

@@ -55,7 +55,7 @@ class UpdateRoomDto {
   @IsOptional() @IsString() @MaxLength(200) location?: string;
   @IsOptional() @IsInt() @Min(1) @Max(9999) capacity?: number;
   @IsOptional() @IsString() @MaxLength(500) facilities?: string;
-  @IsOptional() @IsIn(['AVAILABLE', 'IN_USE', 'UNDER_MAINTENANCE', 'OUT_OF_SERVICE']) status?: string;
+  @IsOptional() @IsIn(['AVAILABLE', 'BOOKED', 'IN_USE', 'UNDER_MAINTENANCE', 'OUT_OF_SERVICE']) status?: string;
 }
 
 class FacilityDto {

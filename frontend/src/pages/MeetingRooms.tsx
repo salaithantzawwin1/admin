@@ -965,8 +965,9 @@ export default function MeetingRooms() {
   );
 }
 
-const ROOM_STATUS_BADGES: Record<string, 'green' | 'blue' | 'yellow' | 'red'> = {
+const ROOM_STATUS_BADGES: Record<string, 'green' | 'blue' | 'orange' | 'yellow' | 'red'> = {
   AVAILABLE: 'green',
+  BOOKED: 'orange',
   IN_USE: 'blue',
   UNDER_MAINTENANCE: 'yellow',
   OUT_OF_SERVICE: 'red',

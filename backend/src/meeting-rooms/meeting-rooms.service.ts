@@ -341,9 +341,9 @@ export class MeetingRoomsService {
       // request (adminShiftTime even told admins to "unassign it").
       if (!prevRoomId) return { success: true };
       await this.prisma.$transaction(async (tx) => {
-        await this.freeRoom(tx, prevRoomId, requestId);
         await tx.meetingRoomRequest.update({ where: { requestId }, data: { roomId: null, status: 'APPROVED' } });
         await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'APPROVED' } });
+        await this.freeRoom(tx, prevRoomId, requestId);
       });
       await this.audit.log({
         userId: actor.userId, username: actor.username,
@@ -385,11 +385,12 @@ export class MeetingRoomsService {
     }
 
     // re-assign: book the new room and free the old one when no other live
-    // booking still uses it (doc stays IN_PROGRESS either way)
+    // booking still uses it (doc stays IN_PROGRESS either way). The room is
+    // BOOKED until the meeting starts, then IN_USE (never IN_USE at assign).
     await this.prisma.$transaction(async (tx) => {
       await tx.meetingRoomRequest.update({ where: { requestId }, data: { roomId, status: 'IN_PROGRESS' } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'IN_PROGRESS' } });
-      await tx.meetingRoom.update({ where: { id: roomId }, data: { status: 'IN_USE' } });
+      await this.syncRoomStatus(tx, roomId);
       if (prevRoomId && prevRoomId !== roomId) await this.freeRoom(tx, prevRoomId, requestId);
     });
 
@@ -433,12 +434,73 @@ export class MeetingRoomsService {
 
   /** Free a room unless another live booking still uses it. */
   private async freeRoom(tx: Prisma.TransactionClient, roomId: string, exceptRequestId: string) {
-    const others = await tx.meetingRoomRequest.count({
-      where: { roomId, requestId: { not: exceptRequestId }, status: { in: ACTIVE } },
+    await this.syncRoomStatus(tx, roomId, exceptRequestId);
+  }
+
+  /**
+   * Effective room status from its live bookings at `now`:
+   *  • a booking covers now          → IN_USE
+   *  • else a booking starts later   → BOOKED
+   *  • else                          → AVAILABLE
+   * Manual UNDER_MAINTENANCE / OUT_OF_SERVICE are kept as-is.
+   * Returns true when the room row changed.
+   */
+  private async syncRoomStatus(
+    tx: Prisma.TransactionClient,
+    roomId: string,
+    exceptRequestId?: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    const room = await tx.meetingRoom.findUnique({ where: { id: roomId }, select: { status: true } });
+    if (!room || room.status === 'UNDER_MAINTENANCE' || room.status === 'OUT_OF_SERVICE') return false;
+    const base = {
+      roomId,
+      status: { in: ACTIVE },
+      ...(exceptRequestId ? { requestId: { not: exceptRequestId } } : {}),
+    };
+    const liveNow = await tx.meetingRoomRequest.count({
+      where: { ...base, startTime: { lte: now }, endTime: { gt: now } },
     });
-    if (others === 0) {
-      await tx.meetingRoom.update({ where: { id: roomId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+    const next = liveNow > 0
+      ? 'IN_USE'
+      : (await tx.meetingRoomRequest.count({ where: { ...base, startTime: { gt: now } } })) > 0
+        ? 'BOOKED'
+        : 'AVAILABLE';
+    if (room.status === next) return false;
+    await tx.meetingRoom.update({ where: { id: roomId }, data: { status: next } });
+    return true;
+  }
+
+  /**
+   * Recompute every room that has a live booking. Runs every minute so a
+   * BOOKED room flips to IN_USE at the meeting start (and returns to BOOKED /
+   * AVAILABLE when a meeting ends) without waiting for the half-hourly
+   * auto-complete pass. Returns the number of rooms whose status changed.
+   */
+  async syncRoomStatuses(now: Date = new Date()): Promise<number> {
+    const rows = await this.prisma.meetingRoomRequest.findMany({
+      where: { status: { in: ACTIVE }, roomId: { not: null } },
+      select: { roomId: true },
+      distinct: ['roomId'],
+    });
+    let changed = 0;
+    for (const row of rows) {
+      const roomId = row.roomId;
+      if (!roomId) continue;
+      try {
+        const didChange = await this.prisma.$transaction((tx) => this.syncRoomStatus(tx, roomId, undefined, now));
+        if (didChange) changed++;
+      } catch (e) {
+        this.logger.warn(`room status sync failed for ${roomId}: ${e instanceof Error ? e.message : e}`);
+      }
     }
+    return changed;
+  }
+
+  @Cron('0 * * * * *')
+  async syncRoomStatusesCron() {
+    const changed = await this.syncRoomStatuses();
+    if (changed > 0) this.logger.log(`synced status for ${changed} meeting room(s)`);
   }
 
   /** Administration shifts the meeting time (requester is notified). */
@@ -478,6 +540,9 @@ export class MeetingRoomsService {
       where: { requestId },
       data: { startTime: start, endTime: end },
     });
+    if (request.meetingRequest.roomId) {
+      await this.prisma.$transaction((tx) => this.syncRoomStatus(tx, request.meetingRequest!.roomId!));
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MEETING_TIME_SHIFTED', module: 'MEETING_ROOMS', recordId: requestId,
@@ -536,16 +601,9 @@ export class MeetingRoomsService {
 
     // free the room only when no OTHER live booking still uses it
     await this.prisma.$transaction(async (tx) => {
-      if (mr.roomId) {
-        const others = await tx.meetingRoomRequest.count({
-          where: { roomId: mr.roomId, requestId: { not: requestId }, status: { in: ACTIVE } },
-        });
-        if (others === 0) {
-          await tx.meetingRoom.update({ where: { id: mr.roomId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
       await tx.meetingRoomRequest.update({ where: { requestId }, data: { status: 'COMPLETED', completedAt: new Date() } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      if (mr.roomId) await this.syncRoomStatus(tx, mr.roomId);
     });
 
     await this.audit.log({
@@ -653,17 +711,10 @@ export class MeetingRoomsService {
 
     await this.prisma.$transaction(async (tx) => {
       const mr = request.meetingRequest!;
-      // free the room only when no OTHER live booking still uses it
-      if (mr.roomId) {
-        const others = await tx.meetingRoomRequest.count({
-          where: { roomId: mr.roomId, requestId: { not: requestId }, status: { in: ACTIVE } },
-        });
-        if (others === 0) {
-          await tx.meetingRoom.update({ where: { id: mr.roomId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
       await tx.meetingRoomRequest.update({ where: { requestId }, data: { roomId: null, status: 'CANCELLED' } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'CANCELLED' } });
+      // free the room only when no OTHER live booking still uses it
+      if (mr.roomId) await this.syncRoomStatus(tx, mr.roomId);
     });
 
     await this.audit.log({

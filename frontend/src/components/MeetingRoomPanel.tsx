@@ -255,7 +255,7 @@ export function MeetingRoomPanel({
           <div className="flex flex-wrap gap-2 items-center">
             <Select className="!w-64" value={assignRoomId} onChange={(e) => setAssignRoomId(e.target.value)}>
               <option value="">— Room —</option>
-              {rooms.filter((r) => r.status === 'AVAILABLE' || r.status === 'IN_USE').map((r) => (
+              {rooms.filter((r) => r.status === 'AVAILABLE' || r.status === 'BOOKED' || r.status === 'IN_USE').map((r) => (
                 <option key={r.id} value={r.id}>{r.name} — seats {r.capacity} ({r.status})</option>
               ))}
             </Select>
@@ -275,7 +275,7 @@ export function MeetingRoomPanel({
           <div className="flex flex-wrap gap-2 items-center">
             <Select className="!w-64" value={assignRoomId} onChange={(e) => setAssignRoomId(e.target.value)}>
               <option value="">— New room —</option>
-              {rooms.filter((r) => r.status === 'AVAILABLE' || r.status === 'IN_USE').map((r) => (
+              {rooms.filter((r) => r.status === 'AVAILABLE' || r.status === 'BOOKED' || r.status === 'IN_USE').map((r) => (
                 <option key={r.id} value={r.id}>{r.name} — seats {r.capacity} ({r.status})</option>
               ))}
             </Select>
