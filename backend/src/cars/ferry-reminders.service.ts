@@ -415,8 +415,14 @@ export class FerryRemindersService {
         where: { id: { in: adminIds }, telegramChatId: { not: null } },
         select: { telegramChatId: true },
       });
+      const tgAny: any = this.telegram;
       for (const a of admins) {
-        if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+        if (!a.telegramChatId) continue;
+        if (typeof tgAny.sendRawDigest === 'function') {
+          await tgAny.sendRawDigest(a.telegramChatId, text, 'FERRY_DAILY_DIGEST').catch(() => undefined);
+        } else {
+          await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+        }
       }
       this.logger.log(
         `ferry digest sent to ${admins.length} admin(s): ${started.length} started, ${returned.length} returned, ${open.length} open, ${corrected.length} corrected, ${cancelled.length} cancelled`,

@@ -1820,6 +1820,30 @@ model CarDriverMessage {
   @@map("car_driver_messages")
 }
 
+/// Plan §24.7 item 3 — Admin Telegram message retention tracker.
+/// INFO/DIGEST rows carry deleteAfterAt; ACTION rows stay null by default.
+model TelegramTrackedMessage {
+  id                 String    @id @default(uuid()) @db.Uuid
+  chatId             String
+  messageId          Int
+  userId             String?   @db.Uuid
+  category           String
+  notificationType   String?
+  ttlMinutes         Int?
+  deleteAfterAt      DateTime?
+  cleanupStatus      String?
+  cleanupAttemptedAt DateTime?
+  deletedAt          DateTime?
+  lastError          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([chatId, messageId])
+  @@index([category, cleanupStatus, deleteAfterAt])
+  @@index([cleanupStatus, cleanupAttemptedAt])
+  @@map("telegram_tracked_messages")
+}
+
 /// Plan §16.4 — archived old bot prompts (>48h, edited in place to "—").
 model CarBotPromptArchive {
   id           String   @id @default(uuid()) @db.Uuid

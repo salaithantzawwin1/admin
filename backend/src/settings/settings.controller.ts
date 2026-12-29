@@ -985,11 +985,18 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carReqPax?: string;
 }
 
+class MessageRetentionDto {
+  @IsOptional() @IsInt() @Min(15) @Max(1440) infoTtlMinutes?: number;
+  @IsOptional() @IsInt() @Min(120) @Max(240) digestTtlMinutes?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(1440) actionTtlMinutes?: number;
+}
+
 class TelegramConfigDto {
   @IsOptional() @IsString() @MaxLength(255) botToken?: string;
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsString() @MaxLength(255) webUrl?: string;
   @IsOptional() @IsInt() @Min(5) @Max(120) carFormTtlMinutes?: number;
+  @IsOptional() @ValidateNested() @Type(() => MessageRetentionDto) messageRetention?: MessageRetentionDto;
   @IsOptional() @ValidateNested() @Type(() => OdoRejectDto) odoReject?: OdoRejectDto;
   @IsOptional() @ValidateNested() @Type(() => DriverTemplatesDto) driverTemplates?: DriverTemplatesDto;
 }

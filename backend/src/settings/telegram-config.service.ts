@@ -5,6 +5,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { Actor } from '../org/org.service';
 import { normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from './odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, stripDefaultDriverTemplates, DRIVER_TEMPLATES_KEY, DRIVER_TEMPLATES_HISTORY_KEY, type DriverTemplates, type DriverTemplateHistoryEntry } from './driver-templates';
+import { MESSAGE_RETENTION_KEY, normalizeMessageRetention, validateMessageRetention, type MessageRetentionConfig } from '../telegram/message-retention';
 export interface TelegramConfig {
   /** masked for display — the real token never leaves the server */
   botToken: string;
@@ -14,6 +15,8 @@ export interface TelegramConfig {
   webUrl: string;
   /** auto-clean TTL for an unanswered /car form card, 5–120 minutes (default 30) */
   carFormTtlMinutes: number;
+  /** §24.7 item 3 — Admin Telegram retention: info (2h), digests (3h), action alerts (keep) */
+  messageRetention: MessageRetentionConfig;
   /** legacy shape of the refusal wording, returned for old API readers.
       The wording itself is edited in Settings -> Driver Messages. */
   odoReject: OdoRejectTemplates;
@@ -72,7 +75,7 @@ export class TelegramConfigService {
   constructor(private prisma: PrismaService, private audit: AuditService, private telegram: TelegramService) {}
 
   async getConfig(): Promise<TelegramConfig> {
-    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY, DRIVER_TEMPLATES_KEY, CAR_FORM_TTL_KEY] } } });
+    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY, DRIVER_TEMPLATES_KEY, CAR_FORM_TTL_KEY, MESSAGE_RETENTION_KEY] } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     const token = map['telegram.bot_token'] ?? '';
     let stored: Partial<OdoRejectTemplates> | null = null;
@@ -98,6 +101,7 @@ export class TelegramConfigService {
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
       carFormTtlMinutes: normalizeCarFormTtl(map[CAR_FORM_TTL_KEY]),
+      messageRetention: normalizeMessageRetention(map[MESSAGE_RETENTION_KEY]),
       odoReject: odoRejectLegacyView(effectiveDriver),
       driverTemplates: effectiveDriver,
     };
@@ -213,11 +217,24 @@ export class TelegramConfigService {
       }
       nextTtl = String(mins);
     }
+    let nextRetention: MessageRetentionConfig | undefined;
+    if (patch.messageRetention !== undefined) {
+      const m = patch.messageRetention as Partial<MessageRetentionConfig>;
+      const candidate: MessageRetentionConfig = {
+        infoTtlMinutes: m.infoTtlMinutes ?? before.messageRetention.infoTtlMinutes,
+        digestTtlMinutes: m.digestTtlMinutes ?? before.messageRetention.digestTtlMinutes,
+        actionTtlMinutes: m.actionTtlMinutes ?? before.messageRetention.actionTtlMinutes,
+      };
+      const err = validateMessageRetention(candidate);
+      if (err) throw new BadRequestException(err);
+      nextRetention = candidate;
+    }
     const entries: [string, string | undefined][] = [
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
       [CAR_FORM_TTL_KEY, nextTtl],
+      [MESSAGE_RETENTION_KEY, nextRetention === undefined ? undefined : JSON.stringify(nextRetention)],
       // a legacy odoReject patch wins over a driverTemplates patch in the same call
       [DRIVER_TEMPLATES_KEY, driverValue],
     ];
@@ -237,8 +254,8 @@ export class TelegramConfigService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'TELEGRAM_CONFIG_UPDATED', module: 'SETTINGS',
-      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, carFormTtlMinutes: before.carFormTtlMinutes, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
-      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, carFormTtlMinutes: nextTtl === undefined ? before.carFormTtlMinutes : Number(nextTtl), odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
+      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, carFormTtlMinutes: before.carFormTtlMinutes, messageRetention: before.messageRetention, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
+      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, carFormTtlMinutes: nextTtl === undefined ? before.carFormTtlMinutes : Number(nextTtl), messageRetention: nextRetention ?? before.messageRetention, odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
     });
     return after;
   }

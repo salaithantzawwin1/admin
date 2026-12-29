@@ -28,6 +28,15 @@ import {
   type TelegramApiCall,
   type TelegramApiResult,
 } from './driver-message-cleanup';
+import {
+  MESSAGE_RETENTION_KEY,
+  TELEGRAM_DELETE_AGE_LIMIT_MS,
+  classifyNotificationType,
+  normalizeMessageRetention,
+  retentionTtlMinutes,
+  type MessageRetentionConfig,
+  type RetentionCategory,
+} from './message-retention';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -6800,6 +6809,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `telegram mirror sent user=${userId} type=${type ?? '-'} chatId=${chatId} messageId=${sent.message_id ?? '-'} title=${JSON.stringify(title)}`,
       );
+      if (sent.message_id != null) {
+        await this.saveTrackedMessage({
+          chatId,
+          messageId: Number(sent.message_id),
+          userId,
+          category: classifyNotificationType(type),
+          notificationType: type ?? null,
+          requireAdmin: true,
+        }).catch((e) => this.logger.warn(`telegram mirror retention track failed: ${(e as Error).message}`));
+      }
       return;
     }
     // Why the mirror did not land, in the same line shape as the other skips:
@@ -8331,6 +8350,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
+  /**
+   * Plan §24.7 item 3 — send an Administration digest and track it as DIGEST,
+   * so the cleanup cron removes it after the digest TTL (default 3h).
+   */
+  async sendRawDigest(chatId: string, text: string, digestType = 'ADMIN_DIGEST'): Promise<boolean> {
+    const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    if (!sent?.message_id) return false;
+    this.lastSentMessageId = sent.message_id;
+    await this.saveTrackedMessage({
+      chatId,
+      messageId: Number(sent.message_id),
+      category: 'DIGEST',
+      notificationType: digestType,
+      requireAdmin: false,
+    }).catch((e) => this.logger.warn(`telegram digest retention track failed: ${(e as Error).message}`));
+    return true;
+  }
+
   /** Send a raw HTML message and return its exact message_id (for tracked cards). */
   async sendRawReturningId(chatId: string, text: string, extra: Record<string, unknown> = {}): Promise<number | undefined> {
     const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
@@ -8342,6 +8379,166 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** Raw Bot API caller with Telegram's error description (reuses the driver-cleanup helper). */
   async cleanupApi(): Promise<TelegramApiCall | null> {
     return this.driverCleanupApi();
+  }
+
+  /** §24.7 item 3 — DB accessor for the Admin Telegram retention tracker. */
+  private trackedMessagesDb(): any {
+    return (this.prisma as any).telegramTrackedMessage;
+  }
+
+  /** Effective Admin Telegram retention config from Settings (defaults 2h / 3h / keep). */
+  async getMessageRetentionConfig(): Promise<MessageRetentionConfig> {
+    try {
+      const row = await this.prisma.systemSetting.findUnique({ where: { key: MESSAGE_RETENTION_KEY } });
+      return normalizeMessageRetention(row?.value);
+    } catch {
+      return normalizeMessageRetention(null);
+    }
+  }
+
+  /** Admin Telegram policy applies to Administration staff (cars.assign holders). */
+  private async isCarAdminRecipient(userId: string): Promise<boolean> {
+    try {
+      const perms: any = this.permissions;
+      if (!perms || typeof perms.usersWithPermissions !== 'function') return false;
+      const ids = await perms.usersWithPermissions(['cars.assign']);
+      return Array.isArray(ids) && ids.map(String).includes(String(userId));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Persist a sent Admin Telegram message with its policy category and TTL. */
+  private async saveTrackedMessage(input: {
+    chatId: string;
+    messageId: number;
+    userId?: string | null;
+    category: RetentionCategory;
+    notificationType?: string | null;
+    requireAdmin: boolean;
+  }): Promise<void> {
+    const db = this.trackedMessagesDb();
+    if (!db?.upsert) return;
+    if (!Number.isFinite(input.messageId) || input.messageId <= 0) return;
+    if (input.requireAdmin && (!input.userId || !(await this.isCarAdminRecipient(input.userId)))) return;
+    const cfg = await this.getMessageRetentionConfig();
+    const ttl = retentionTtlMinutes(input.category, cfg);
+    const deleteAfterAt = ttl > 0 ? new Date(Date.now() + ttl * 60_000) : null;
+    const data = {
+      chatId: input.chatId,
+      messageId: input.messageId,
+      userId: input.userId ?? null,
+      category: input.category,
+      notificationType: input.notificationType ?? null,
+      ttlMinutes: ttl > 0 ? ttl : null,
+      deleteAfterAt,
+    };
+    await db.upsert({
+      where: { chatId_messageId: { chatId: input.chatId, messageId: input.messageId } },
+      create: { ...data, cleanupStatus: null },
+      update: { ...data, cleanupStatus: null, cleanupAttemptedAt: null, deletedAt: null, lastError: null },
+    });
+  }
+
+  /**
+   * Plan §24.7 item 3 — cleanup sweep for expired Admin Telegram messages.
+   * Deletes only tracked rows whose deleteAfterAt is due; ACTION alerts have
+   * no deleteAfterAt by default and are never selected. Messages older than
+   * 48h are skipped (Bot API limit). In-app rows and audit logs are untouched.
+   */
+  async sweepMirrorMessageRetention(
+    now: Date = new Date(),
+    opts: { limit?: number; retryAfterMs?: number } = {},
+  ): Promise<{ checked: number; deleted: number; failed: number; skipped: number }> {
+    const result = { checked: 0, deleted: 0, failed: 0, skipped: 0 };
+    const db = this.trackedMessagesDb();
+    if (!db?.findMany) return result;
+    const retryCutoff = new Date(now.getTime() - (opts.retryAfterMs ?? 10 * 60_000));
+    let rows: any[] = [];
+    try {
+      rows = await db.findMany({
+        where: {
+          deleteAfterAt: { not: null, lte: now },
+          OR: [
+            { cleanupStatus: null },
+            { cleanupStatus: 'FAILED', cleanupAttemptedAt: { lt: retryCutoff } },
+          ],
+        },
+        orderBy: { deleteAfterAt: 'asc' },
+        take: opts.limit ?? 50,
+      });
+    } catch (e) {
+      this.logger.warn(`telegram retention query failed: ${(e as Error).message}`);
+      return result;
+    }
+    if (!Array.isArray(rows) || rows.length === 0) return result;
+    const api = await this.cleanupApi();
+    if (!api) {
+      this.logger.log('telegram retention sweep skipped: Telegram integration is disabled');
+      return result;
+    }
+    const ageCutoff = now.getTime() - TELEGRAM_DELETE_AGE_LIMIT_MS;
+    for (const row of rows) {
+      result.checked++;
+      const createdAt = row.createdAt ? new Date(row.createdAt) : null;
+      if (createdAt && Number.isFinite(createdAt.getTime()) && createdAt.getTime() < ageCutoff) {
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: 'SKIPPED_AGE',
+            cleanupAttemptedAt: now,
+            lastError: 'older than 48h — Telegram Bot API cannot delete',
+          },
+        }).catch(() => undefined);
+        result.skipped++;
+        this.logger.log(`telegram retention skipped age ${row.category} type=${row.notificationType ?? '-'} chat=${row.chatId} messageId=${row.messageId}`);
+        continue;
+      }
+      const response = await api('deleteMessage', { chat_id: row.chatId, message_id: row.messageId });
+      const description = String(response?.description ?? '');
+      const ok = !!response?.ok;
+      const notFound = /message to delete not found|message not found/i.test(description);
+      const ageLimit = /can['’]?t be deleted|can not be deleted/i.test(description);
+      if (ok || notFound) {
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: ok ? 'DELETED' : 'NOT_FOUND',
+            cleanupAttemptedAt: now,
+            deletedAt: now,
+            lastError: null,
+          },
+        }).catch(() => undefined);
+        result.deleted++;
+        this.logger.log(`telegram retention deleted ${row.category} type=${row.notificationType ?? '-'} chat=${row.chatId} messageId=${row.messageId} status=${ok ? 'DELETED' : 'NOT_FOUND'}`);
+      } else if (ageLimit) {
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: 'SKIPPED_AGE',
+            cleanupAttemptedAt: now,
+            lastError: description || 'Telegram refused deletion (older than 48h)',
+          },
+        }).catch(() => undefined);
+        result.skipped++;
+        this.logger.log(`telegram retention skipped age ${row.category} type=${row.notificationType ?? '-'} chat=${row.chatId} messageId=${row.messageId}`);
+      } else {
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: 'FAILED',
+            cleanupAttemptedAt: now,
+            lastError: description || (response?.networkError ? 'network error' : 'Telegram deleteMessage failed'),
+          },
+        }).catch(() => undefined);
+        result.failed++;
+        this.logger.log(`telegram retention failed ${row.category} type=${row.notificationType ?? '-'} chat=${row.chatId} messageId=${row.messageId} error=${description || 'unknown'}`);
+      }
+    }
+    if (result.deleted || result.failed || result.skipped) {
+      this.logger.log(`telegram retention sweep: checked=${result.checked} deleted=${result.deleted} failed=${result.failed} skipped=${result.skipped}`);
+    }
+    return result;
   }
 
   /**

@@ -121,6 +121,16 @@ export class TripRemindersService {
     return tg.sendRaw(input.chatId, input.text).catch(() => false);
   }
 
+  /** §24.7 item 3 — Admin digest send with retention tracking (falls back for test doubles). */
+  private async sendAdminDigest(chatId: string, text: string, digestType: string): Promise<void> {
+    const tg: any = this.telegram;
+    if (typeof tg.sendRawDigest === 'function') {
+      await tg.sendRawDigest(chatId, text, digestType).catch(() => undefined);
+      return;
+    }
+    await tg.sendRaw(chatId, text).catch(() => undefined);
+  }
+
   /** Send TRIP_REMINDER for APPROVED/IN_PROGRESS car requests starting within the next 24h. */
   async runOnce(): Promise<number> {
     const ntpl = await resolveDriverTemplates(this.notifications);
@@ -817,6 +827,22 @@ export class TripRemindersService {
     return n;
   }
 
+  /** Plan §24.7 item 3 — auto-delete expired Admin Telegram info/digests (ACTION alerts kept). */
+  @Cron('0 */5 * * * *')
+  async sweepTelegramMessageRetention() {
+    const tgAny: any = this.telegram;
+    const empty = { checked: 0, deleted: 0, failed: 0, skipped: 0 };
+    if (typeof tgAny?.sweepMirrorMessageRetention !== 'function') return empty;
+    const result = await tgAny.sweepMirrorMessageRetention().catch((e: any) => {
+      this.logger.warn(`telegram message retention sweep failed: ${e?.message ?? e}`);
+      return empty;
+    });
+    if (result.deleted || result.failed || result.skipped) {
+      this.logger.log(`telegram message retention sweep: deleted=${result.deleted} failed=${result.failed} skipped=${result.skipped}`);
+    }
+    return result;
+  }
+
   private async auditHeldOnce(a: {
     requestId: string;
     vehicleId: string | null;
@@ -1496,7 +1522,7 @@ export class TripRemindersService {
         select: { telegramChatId: true },
       });
       for (const a of admins) {
-        if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+        if (a.telegramChatId) await this.sendAdminDigest(a.telegramChatId, text, 'DAY_END_DIGEST');
       }
       this.logger.log(`day-end digest sent to ${admins.length} admin(s): ${held.length} overdue, ${noBack.length} auto-closed, ${mileageOpen.length} mileage-open`);
     } catch (e) {
@@ -1689,7 +1715,7 @@ export class TripRemindersService {
         select: { telegramChatId: true },
       });
       for (const a of admins) {
-        if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+        if (a.telegramChatId) await this.sendAdminDigest(a.telegramChatId, text, 'SHIFT_HANDOVER_DIGEST');
       }
       this.logger.log(`shift-handover digest sent to ${admins.length} admin(s): ${onRoad.length} on-road, ${returningLegs.length} returning, ${delayed.length} delayed, ${today.length} upcoming, ${blocked.length} blocked`);
     } catch (e) {
@@ -1866,7 +1892,7 @@ export class TripRemindersService {
       select: { telegramChatId: true },
     });
     for (const a of admins) {
-      if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+      if (a.telegramChatId) await this.sendAdminDigest(a.telegramChatId, text, 'WEEKLY_USAGE_DIGEST');
     }
     const flagged = perVehicle.filter((v) => v.flagged).length;
     this.logger.log(`weekly usage digest sent to ${admins.length} admin(s): ${totalKm} km, ${flagged} flagged`);

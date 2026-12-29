@@ -215,6 +215,8 @@ const SUITES = [
   'phase8-old-leg-reminders',
   // Phase 2 Backup & NAS API.
   'backup-api',
+  // Plan §24.7 item 3 — Admin Telegram info/digest auto-delete retention.
+  'telegram-message-retention',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

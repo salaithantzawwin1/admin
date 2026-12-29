@@ -36,6 +36,8 @@ interface TelegramConfig {
   webUrl: string;
   /** auto-clean TTL for an unanswered /car form card, 5–120 minutes (default 30) */
   carFormTtlMinutes?: number;
+  /** §24.7 item 3 — Admin Telegram retention (info 2h, digests 3h, action alerts keep) */
+  messageRetention?: { infoTtlMinutes: number; digestTtlMinutes: number; actionTtlMinutes: number };
   /** legacy shape from the API; the wording is edited in Driver Messages */
   odoReject?: { belowDeparture: string; belowLastReturn: string; samePhoto: string; generic: string };
   driverTemplates?: Record<string, string>;
@@ -444,6 +446,9 @@ function AdminSettingsPage() {
   const [tgTestResult, setTgTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
   const [tgTtlDraft, setTgTtlDraft] = useState('30');
+  const [tgInfoTtlDraft, setTgInfoTtlDraft] = useState('120');
+  const [tgDigestTtlDraft, setTgDigestTtlDraft] = useState('180');
+  const [tgActionTtlDraft, setTgActionTtlDraft] = useState('0');
   // Driver wording history (who changed the text, when, and restore previous wording)
   const [dmHistory, setDmHistory] = useState<DriverTemplateHistoryEntry[] | null>(null);
   const [dmHistoryOpen, setDmHistoryOpen] = useState(false);
@@ -873,7 +878,16 @@ function AdminSettingsPage() {
     const stillBot = tgBotLatest.begin();
     const stillPick = pickersLatest.begin();
     api<TelegramConfig>('/settings/telegram')
-      .then((c) => { if (stillCfg()) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); setTgTtlDraft(String(c.carFormTtlMinutes ?? 30)); } })
+      .then((c) => {
+        if (stillCfg()) {
+          setTgCfg({ ...c, botToken: '' });
+          setDmBaseline({ ...(c.driverTemplates ?? {}) });
+          setTgTtlDraft(String(c.carFormTtlMinutes ?? 30));
+          setTgInfoTtlDraft(String(c.messageRetention?.infoTtlMinutes ?? 120));
+          setTgDigestTtlDraft(String(c.messageRetention?.digestTtlMinutes ?? 180));
+          setTgActionTtlDraft(String(c.messageRetention?.actionTtlMinutes ?? 0));
+        }
+      })
       .catch((e) => { if (stillCfg()) setTgError(e.message); });
     api<{ botUsername: string | null; configured: boolean }>('/telegram/me')
       .then((b) => { if (stillBot()) setTgBot({ botUsername: b.botUsername, configured: b.configured }); })
@@ -2143,15 +2157,39 @@ function AdminSettingsPage() {
         setTgError('Car request form auto-clean must be a whole number from 5 to 120 minutes.');
         return;
       }
+      const infoTtl = Number(tgInfoTtlDraft);
+      if (!Number.isInteger(infoTtl) || infoTtl < 15 || infoTtl > 1440) {
+        setTgError('Admin info auto-delete must be a whole number from 15 to 1440 minutes.');
+        return;
+      }
+      const digestTtl = Number(tgDigestTtlDraft);
+      if (!Number.isInteger(digestTtl) || digestTtl < 120 || digestTtl > 240) {
+        setTgError('Digest auto-delete must be a whole number from 120 to 240 minutes (2–4 hours).');
+        return;
+      }
+      const actionTtl = Number(tgActionTtlDraft);
+      if (!Number.isInteger(actionTtl) || !(actionTtl === 0 || (actionTtl >= 60 && actionTtl <= 1440))) {
+        setTgError('Action-alert auto-delete must be 0 (keep) or a whole number from 60 to 1440 minutes.');
+        return;
+      }
       const typed = tgCfg.botToken.trim();
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, carFormTtlMinutes: ttl, ...(typed ? { botToken: typed } : {}), ...(dmHasChanges && tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
+        body: {
+          enabled: tgCfg.enabled,
+          carFormTtlMinutes: ttl,
+          messageRetention: { infoTtlMinutes: infoTtl, digestTtlMinutes: digestTtl, actionTtlMinutes: actionTtl },
+          ...(typed ? { botToken: typed } : {}),
+          ...(dmHasChanges && tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}),
+        },
       });
       tgCfgLatest.cancel(); // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });
       setTgTtlDraft(String(saved.carFormTtlMinutes ?? ttl));
+      setTgInfoTtlDraft(String(saved.messageRetention?.infoTtlMinutes ?? infoTtl));
+      setTgDigestTtlDraft(String(saved.messageRetention?.digestTtlMinutes ?? digestTtl));
+      setTgActionTtlDraft(String(saved.messageRetention?.actionTtlMinutes ?? actionTtl));
       setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
       if (dmHistoryOpen) loadDmHistory();
@@ -3955,6 +3993,30 @@ function AdminSettingsPage() {
             />
             <div className="mt-1 text-xs text-gray-500">
               The bot removes an unanswered <b>/car</b> form card after this many inactive minutes. Default 30.
+            </div>
+          </div>
+          <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50/60 p-3">
+            <div className="text-sm font-medium text-gray-800">Admin Telegram message auto-delete (§24.7)</div>
+            <div className="mt-1 text-xs text-gray-500">
+              Informational messages are removed after 2 hours by default. Action-required alerts are kept until resolved (0 = keep).
+              Digests are removed after 2–4 hours. In-app notifications and audit history are never deleted.
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="settings-tg-info-ttl" className="block text-xs text-gray-500 mb-1">Info auto-delete (15–1440 min)</label>
+                <Input id="settings-tg-info-ttl" type="number" min={15} max={1440} step={1}
+                  value={tgInfoTtlDraft} onChange={(e) => setTgInfoTtlDraft(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="settings-tg-digest-ttl" className="block text-xs text-gray-500 mb-1">Digest auto-delete (120–240 min)</label>
+                <Input id="settings-tg-digest-ttl" type="number" min={120} max={240} step={1}
+                  value={tgDigestTtlDraft} onChange={(e) => setTgDigestTtlDraft(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="settings-tg-action-ttl" className="block text-xs text-gray-500 mb-1">Action alerts (0 = keep, or 60–1440 min)</label>
+                <Input id="settings-tg-action-ttl" type="number" min={0} max={1440} step={1}
+                  value={tgActionTtlDraft} onChange={(e) => setTgActionTtlDraft(e.target.value)} />
+              </div>
             </div>
           </div>
         </div>
