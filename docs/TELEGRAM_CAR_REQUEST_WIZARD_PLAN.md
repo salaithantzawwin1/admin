@@ -431,18 +431,20 @@ model TelegramCarFormCard {
 | Production verification | ✅ Passed | Production `:80` deployed at `78c2d30`, then `abe0878`; backend and frontend `BUILD_COMMIT = abe0878`; health 200; verification gates passed |
 
 ### 11.4 Production / Environment Status
+
 | Item | Status |
-|---|---|
-| Production `:80` | **Deployed at `abe0878`** (2026-12-28). Rollback target `78c2d30`; original pre-wizard baseline `ef468e2`. `ams-backend-1`/`ams-frontend-1` rebuilt + restarted; `ams-db-1` not restarted (wizard migration already applied at `78c2d30`). |
-| Production verification | ✅ Passed at `78c2d30` and `abe0878` — health `status: ok`, `env: production`, `db: up`, uploads ok; UI `:80` 200; backend and frontend `BUILD_COMMIT = abe0878`; provenance, odoStatus parity and SSE auth gates PASS; night-clock test gate green; 0 ERROR/FAIL in deploy logs. |
-| Pre-deploy backup | ✅ Done — `78c2d30`: `backups/ams-prod_2026-12-28_130717.sql.gz` (111 tables) and `backups/ams-uploads_2026-12-28_130718.tgz` (358 files). `abe0878`: fresh backup 112 tables / 358 uploads. |
-| Migration dry-run | ✅ Passed — scratch DB `wizard_dryrun` in `ams-db-1`: migration created table + 3 indexes; scratch DB dropped. Production DB not touched by dry-run. |
-| Deployment command | `78c2d30`: `ROLLBACK_COMMIT=ef468e2 bash scripts/server/deploy-prod.sh` → exit 0. `abe0878`: `ROLLBACK_COMMIT=78c2d30 NO_PULL=1 bash scripts/server/deploy-prod.sh` → exit 0. Rollback A not needed. |
-| Legacy cron | **Not touched.** Backup scheduler and existing crons unchanged. |
-| Testing environment (`:8030`) | Deployed at `abe0878` (`bccc833` deploy, `flowType` fix `ae09444`, return-flow fix `abe0878`). Backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs. Live bot E2E 65/65 checks passed at `ae09444`; return-flow fix verified by live bot check 16/16 at `abe0878` (2026-12-29); its card/inbound rows and bot message cleaned. Test DB settings restored. |
-| Database migration | `20261228120000_telegram_car_form_cards` applied on BOTH DBs: testing DB and production DB (`2026-12-28 13:11 UTC`); 170 migrations, schema up to date, table `telegram_car_form_cards` exists. |
-| Server repo | Production deployed from `abe0878` (`origin/main = abe0878`). `main` HEAD = `origin/main` = `abe0878`; this docs commit ကို `abe0878` ပေါ် ထပ်ပေါင်းပြီး push မည်. Pre-existing untracked files မထိ။ |
-| Deploy this turn | `abe0878` return-flow fix — Testing `:8030` (`deploy-testing.sh`) နှင့် Production `:80` (`deploy-prod.sh`, backup အသစ်, rollback target `78c2d30`) deploy + verification; legacy cron မထိ။ |
+| --- | --- |
+| Production `:80` | **Deployed at `6b9182a`** (2026-12-29: TTL setting `2bdc3ca` + Plan wording `6b9182a`). Not yet deployed with `d5819a8` (staged return wizard) or `d716025` (Telegram save fix). Rollback target `abe0878`; earlier pre-wizard baseline `ef468e2`. |
+| Production verification | ✅ Passed at `6b9182a` — health `status: ok`, env production, `db: up`, uploads ok; UI `:80` 200; backend and frontend `BUILD_COMMIT = 6b9182a`; TTL string present in backend dist and Settings bundle; provenance, odoStatus parity, SSE auth and night-clock gates PASS; 0 errors in logs. |
+| Pre-deploy backup (`6b9182a`) | ✅ Done — `backups/ams-prod_2026-12-29_024206.sql.gz` (112 tables) and `backups/ams-uploads_2026-12-29_024207.tgz` (364 files). |
+| Deployment command (`6b9182a`) | `ROLLBACK_COMMIT=abe0878 NO_PULL=1 bash scripts/server/deploy-prod.sh` → exit 0. Rollback A not needed. |
+| TTL setting feature (`2bdc3ca`) | Settings → Telegram field **Car request form auto-clean minutes (5–120)**, default 30; backend `telegram-config.service.ts` normalizes (integer 5–120), validates DTO `@IsInt @Min(5) @Max(120)` and writes audit; frontend validates client-side and saves. Backend + frontend `tsc` exit 0; template tests passed. Deployed to Testing `:8030` and Production `:80` with `6b9182a`. |
+| Browser TTL check (`6b9182a`, 2026-12-29) | Production `:80` and Testing `:8030` — field visible with default `30`. Invalid `4` and `121` rejected on both with client message “Car request form auto-clean must be a whole number from 5 to 120 minutes.”; DB `telegram.car_form_ttl_minutes` stayed absent. Valid `45` + Save **failed on both** with HTTP 400: `driverTemplates.property carCardEnd / carWizard* / carBtnUndo / carToastUndone / carToastNothingToUndo / carToastEnd / carWarnStartTooLate / carReqPax should not exist` (12 default keys missing from `DriverTemplatesDto`). DB unchanged; Telegram settings rows snapshot/restored on both DBs (TTL key absent). **Fix `d716025`**: DTO accepts all 12 keys and frontend sends `driverTemplates` only when wording changed; backend + frontend `tsc` exit 0; all 908 API template keys now exist in DTO. Not deployed yet — valid-save browser recheck pending next deploy. |
+| Return staged wizard (`d5819a8`) | Telegram `ရုံးချုပ်ပြန်` return flow now uses Plan §3.3 stages DATE → START → END → PASSENGER → READY with Undo/Submit, same as new request flow; unit test 297 checks, 0 failed; 6-hour `test:hours` all green; Testing `:8030` rebuilt from `d5819a8` working tree (build stamp `6b9182a`) and live bot check 20/20 passed (chat 1501493695; bot message deleted, 1 card + 2 inbound rows cleaned). Production `:80` not touched for `d5819a8`. |
+| Testing environment (`:8030`) | Deployed `6b9182a` (with `2bdc3ca`), then rebuilt from `d5819a8` for return-wizard live check (stamped `6b9182a`); `d716025` not deployed. Health 200; gates pass; 0 errors in logs. Test DB Telegram settings rows restored (TTL key absent). |
+| Database migration | `20261228120000_telegram_car_form_cards` remains applied on both DBs; no new migration in `2bdc3ca`, `6b9182a`, `d5819a8` or `d716025`. |
+| Server repo | `origin/main = d5819a8` before this docs commit (plus local `d716025`); Production deployed from `6b9182a`. This docs commit and `d716025` pushed with the Plan update. Pre-existing untracked files untouched. |
+| Deploy this turn | Production `:80` untouched by `d5819a8` and `d716025`. Earlier in this turn `6b9182a` was deployed to Testing `:8030` + Production `:80`; Testing `:8030` was then rebuilt from `d5819a8` for the live bot check. No deploy for this Plan/docs update or `d716025`. Legacy cron not touched. |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
 | Commit | Message | အခြေအနေ |
@@ -457,6 +459,10 @@ model TelegramCarFormCard {
 | `78c2d30` | `docs(cars): record origin/main push status for ae09444 and 33b18e7` | ✅ Commit + pushed `origin/main`; deployed to Production `:80` (with migration `20261228120000_telegram_car_form_cards`) |
 | `a4f3fe8` | `docs(cars): record Production :80 wizard deploy and verification` | ✅ Commit + pushed `origin/main` |
 | `abe0878` | `fix(cars): hide return-flow date buttons after a date is picked` | ✅ Commit + pushed `origin/main`; Testing `:8030` + Production `:80` deployed |
+| `2bdc3ca` | `feat(settings): edit Telegram car form auto-clean minutes (5-120)` | ✅ Commit + pushed `origin/main`; deployed Testing `:8030` + Production `:80` via `6b9182a` |
+| `6b9182a` | `docs(cars): fix outdated Plan wording for return flow and remaining checklist` | ✅ Commit + pushed `origin/main`; deployed Testing `:8030` + Production `:80` |
+| `d5819a8` | `feat(cars): stage the Telegram return-trip wizard like the new request flow` | ✅ Commit + pushed `origin/main`; Testing `:8030` live bot check 20/20; Production `:80` not deployed |
+| `d716025` | `fix(settings): allow all default driver templates when saving Telegram settings` | ✅ Commit + pushed `origin/main`; not deployed (valid-save browser recheck pending) |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
