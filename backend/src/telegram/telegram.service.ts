@@ -8592,6 +8592,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * §24.7 item 3 follow-up — fire-and-forget cleanup for assign/cancel
+   * responses and the expire cron. It returns immediately so Telegram latency
+   * never blocks the HTTP response or the cron loop; failures stay in logs and
+   * the row remains due for the next cleanup sweep.
+   */
+  resolveMirrorMessagesInBackground(input: {
+    requestId: string;
+    notificationTypes?: string[];
+    now?: Date;
+  }): void {
+    void Promise.resolve()
+      .then(() => this.resolveMirrorMessages(input))
+      .catch((e) => this.logger.warn(`telegram retention background resolve failed: ${(e as Error).message}`));
+  }
+
+  /**
    * Send up to 10 local image files as ONE Telegram photo album (sendMediaGroup,
    * multipart upload) — announcement photos arrive as real viewable photos, not
    * links. Caption rides on the first item. Silent no-op when disabled/unbound;

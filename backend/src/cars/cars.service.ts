@@ -2008,11 +2008,10 @@ export class CarsService {
     });
 
     // §24.7 item 3 — "Ready to assign" is resolved the moment a car is
-    // assigned: remove the tracked Admin Telegram cards now instead of
-    // waiting for the INFO TTL. Best-effort; the assignment already committed.
-    try {
-      await this.telegram.resolveMirrorMessages?.({ requestId, notificationTypes: ['APPROVED'] });
-    } catch { /* best-effort — Telegram cleanup must not fail the assignment */ }
+    // assigned: remove the tracked Admin Telegram cards in the background so
+    // the assign response never waits for Telegram. The assignment is already
+    // committed; failures leave the row due for the next sweep.
+    this.telegram.resolveMirrorMessagesInBackground?.({ requestId, notificationTypes: ['APPROVED'] });
 
     // the requester's bell/Telegram copy names the driver when one is assigned
     // (same wording as the driver's "Car is ready" message); no driver yet →
@@ -4268,9 +4267,8 @@ export class CarsService {
     });
 
     // §24.7 item 3 — a cancelled APPROVED request no longer needs assignment.
-    try {
-      await this.telegram.resolveMirrorMessages?.({ requestId, notificationTypes: ['APPROVED'] });
-    } catch { /* best-effort — Telegram cleanup must not fail the cancel */ }
+    // Cleanup runs in the background so the cancel response never waits.
+    this.telegram.resolveMirrorMessagesInBackground?.({ requestId, notificationTypes: ['APPROVED'] });
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,

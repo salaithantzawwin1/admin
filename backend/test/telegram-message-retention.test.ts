@@ -436,6 +436,26 @@ function build(opts: {
     }
   });
 
+
+  await test('background resolution returns immediately and runs cleanup asynchronously', async () => {
+    const h = build();
+    try {
+      let called = 0;
+      h.svc.resolveMirrorMessages = async () => {
+        called++;
+        return new Promise(() => {}); // a hung Telegram cleanup must never block the caller
+      };
+      const started = Date.now();
+      const ret = h.svc.resolveMirrorMessagesInBackground({ requestId: 'req-bg', notificationTypes: ['APPROVED'] });
+      assert.strictEqual(ret, undefined, 'returns void immediately');
+      assert.ok(Date.now() - started < 100, 'call does not wait for cleanup');
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(called, 1, 'cleanup still starts in the background');
+    } finally {
+      h.restore();
+    }
+  });
+
   await test('Telegram-disabled sweep leaves due rows pending (no false FAILED)', async () => {
     const h = build();
     try {
