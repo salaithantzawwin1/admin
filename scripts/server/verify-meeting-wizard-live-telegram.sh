@@ -20,19 +20,12 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "tr
   exit 2
 fi
 
-ENVFILE=$(mktemp)
-trap 'rm -f "$ENVFILE"' EXIT
-chmod 600 "$ENVFILE"
-printf 'AMS_E2E_CONFIRM=yes\nTG_CHAT=%s\n' "$CHAT" > "$ENVFILE"
-
 docker cp "$ROOT/scripts/server/verify-meeting-wizard-live-telegram.js" "$CONTAINER:/tmp/verify-meeting-wizard-live-telegram.js" >/dev/null
-docker cp "$ENVFILE" "$CONTAINER:/tmp/meeting-wizard.env" >/dev/null
 
-docker exec "$CONTAINER" sh -c '
+docker exec -e AMS_E2E_CONFIRM=yes -e TG_CHAT="$CHAT" "$CONTAINER" sh -c '
   cd /app || exit 1
-  set -a; . /tmp/meeting-wizard.env; set +a
   NODE_PATH=/app/node_modules node /tmp/verify-meeting-wizard-live-telegram.js
   rc=$?
-  rm -f /tmp/meeting-wizard.env /tmp/verify-meeting-wizard-live-telegram.js
+  rm -f /tmp/verify-meeting-wizard-live-telegram.js
   exit $rc
 '

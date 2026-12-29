@@ -9,6 +9,8 @@
  *       -> Undo -> Attendees -> Ready -> IT toggle -> Submit -> DB check.
  * Temp request rows, sequence counter and real Telegram messages are cleaned;
  * production :80 is never touched.
+ *
+ * Run from the server repo root: bash scripts/server/verify-meeting-wizard-live-telegram.sh
  */
 process.env.CLAMAV_ENABLED = 'false';
 const crypto = require('crypto');
@@ -150,7 +152,7 @@ const ymdOf = (d) => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.ge
     await settle(800);
   };
 
-  const tap = async (data) => {
+  const tap = async (data, waitMs = 800) => {
     resetCalls();
     await tg.handleUpdate({
       update_id: ++seq,
@@ -161,14 +163,13 @@ const ymdOf = (d) => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.ge
         data,
       },
     });
-    await settle(800);
+    await settle(waitMs);
     const edit = editOf(cardId);
     return {
       edit,
       ok: !!(edit && edit.ok),
       text: String((edit && edit.payload && edit.payload.text) || ''),
       cb: callbacksOf(edit),
-      toasts: callsOf('answerCallbackQuery').map((c) => String(c.payload.text || '')),
     };
   };
 
@@ -227,20 +228,9 @@ const ymdOf = (d) => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.ge
     check(meeting.getDraft(CHAT) && meeting.getDraft(CHAT).it === 1, 'IT toggle stored in the live draft');
 
     // 8. Submit -> create + workflow submit, real success card, DB row
-    resetCalls();
-    await tg.handleUpdate({
-      update_id: ++seq,
-      callback_query: {
-        id: `cbm${Date.now()}${++seq}`,
-        from: { id: Number(CHAT), is_bot: false, first_name: 'E2E' },
-        message: { message_id: Number(cardId), chat: { id: Number(CHAT), type: 'private' } },
-        data: 'mtgf:submit',
-      },
-    });
-    await settle(1800);
-    const submitEdit = editOf(cardId);
-    const submitText = String((submitEdit && submitEdit.payload && submitEdit.payload.text) || '');
-    check(!!(submitEdit && submitEdit.ok), 'live: Submit edits the real message card');
+    const submitted = await tap('mtgf:submit', 1800);
+    const submitText = submitted.text;
+    check(submitted.ok, 'live: Submit edits the real message card');
     check(submitText.includes('Submitted') && /MTG-\d{6}-\d{4}/.test(submitText), 'success card carries doc number + Submitted', submitText.replace(/\n/g, ' | ').slice(0, 220));
     check(!meeting.hasPending(CHAT), 'conversation cleared after submit');
 
@@ -271,8 +261,7 @@ const ymdOf = (d) => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.ge
       check(docs === 1, 'request requester is the bound Telegram user (employee1)');
       const acts = await count(`SELECT count(*)::int AS n FROM approval_actions WHERE "requestId"=$1::uuid`, docId);
       check(acts >= 1, 'workflow created approval action(s)', `approval_actions=${acts}`);
-      const succ = new RegExp(String(row.doc_number || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(submitText);
-      check(succ, 'success card doc number matches created document', docNumber);
+      check(!!row.doc_number && submitText.includes(String(row.doc_number)), 'success card doc number matches created document', docNumber);
     }
   } finally {
     const cleanup = { errors: [], deletedMessages: 0 };
