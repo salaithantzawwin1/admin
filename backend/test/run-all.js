@@ -58,6 +58,7 @@ const SUITES = [
   'suppliers-guard',
   'request-detail-delegate',
   'meeting-room-request',
+  'meeting-room-status',
   'maintenance',
   'inventory-asset-issue',
   'spending',
