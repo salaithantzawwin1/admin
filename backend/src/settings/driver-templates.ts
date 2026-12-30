@@ -204,6 +204,7 @@ export interface DriverTemplates {
   ferryAskPhoto: string;
   ferryAskNumber: string;
   ferryAskReturnPhoto: string;
+  ferryAskReturnNumber: string;
   ferryNoCars: string;
   ferryCancelAfterStart: string;
   ferryPickCar: string;
@@ -1188,7 +1189,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
   ferryAskPhoto: "📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ",
   ferryAskNumber: "🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်",
-  ferryAskReturnPhoto: "🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ",
+  ferryAskReturnPhoto: "📷 {vehicleNo} ရဲ့ End Odometer ဓာတ်ပုံ/ဂဏန်း ပို့ပါ",
+  ferryAskReturnNumber: "🔢 {vehicleNo} ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်ပါ",
   ferryNoCars: "🚫 ယခု အားနေသော ကား မရှိပါ — Administration ကို အကြောင်းကြားပါ",
   ferryCancelAfterStart: "ℹ️ ဖယ်ရီ စတင်မှု ပြီးစီးထားပြီ — ရုံးပြန်ရောက် ဓာတ်ပုံ သို့မဟုတ် ဂဏန်းကို ပြန်ပို့ပါ။ မှားယွင်းမှုရှိပါက Administration ကို အကြောင်းကြားပါ",
   ferryPickCar: "🚐 <b>ကား ရွေးပါ</b>",
@@ -2134,6 +2136,9 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
   if (key === 'odoStageEnd' && v === 'End (ရုံးပြန်ရောက်)') return DEFAULT_DRIVER_TEMPLATES.odoStageEnd;
   if (key === 'ferryReturnPhotoMissing' && v.startsWith('(return photo not on file')) {
     return DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing;
+  }
+  if (key === 'ferryAskReturnPhoto' && v === '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ') {
+    return DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto;
   }
   if (key === 'nextTripBlockedToast' && /Back at Office အရင်လုပ်ပါ/.test(v) && !/အခြားခရီးစဉ်/.test(v)) {
     return DEFAULT_DRIVER_TEMPLATES.nextTripBlockedToast;

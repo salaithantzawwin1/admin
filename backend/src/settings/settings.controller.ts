@@ -209,6 +209,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryAskPhoto?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryAskNumber?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryAskReturnPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAskReturnNumber?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNoCars?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCancelAfterStart?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryPickCar?: string;

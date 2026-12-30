@@ -538,13 +538,34 @@ async function main() {
     await h.bot.handleText(CHAT, '45210');
 
     await h.bot.handleCommand(CHAT);
-    assert.match(h.last().text, /🏁 ရုံးပြန်ရောက် — CAR-1/);
+    const card = h.last().text;
+    assert.match(card, /🏁 ရုံးပြန်ရောက် — CAR-1/);
+    assert.strictEqual((card.match(/🏁 ရုံးပြန်ရောက်/g) ?? []).length, 1, 'return card repeats the head only once');
+    assert.match(card, /📷 CAR-1 ရဲ့ End Odometer ဓာတ်ပုံ\/ဂဏန်း ပို့ပါ/);
     assert.ok(!h.last().extra.reply_markup, 'no picker on the return card');
 
     await h.bot.handleText(CHAT, '45268');
     assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
     assert.strictEqual(h.db.trips[0].status, 'CLOSED', 'the typed return number closes the trip');
     assert.match(h.last().text, /45,210 → 45,268 km/);
+  });
+
+  await test('the return card names the vehicle when the return photo is already on the row and only the number is missing', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 45210);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.strictEqual(h.db.trips[0].endOdoKm, null);
+
+    await h.bot.handleCommand(CHAT);
+    const card = h.last().text;
+    assert.match(card, /🏁 ရုံးပြန်ရောက် — CAR-1/);
+    assert.match(card, /🔢 CAR-1 ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ/);
+    assert.strictEqual((card.match(/🏁 ရုံးပြန်ရောက်/g) ?? []).length, 1, 'return card repeats the head only once');
   });
 
   await test('the return photo closes the trip, frees the car and the driver, and sends no card', async () => {

@@ -174,6 +174,31 @@ async function main() {
     assert.strictEqual(t, expected);
   });
 
+  await test('ferry return prompts name the vehicle and do not repeat the return head', () => {
+    assert.strictEqual(
+      fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto, { vehicleNo: 'YGN-1234' }),
+      '📷 YGN-1234 ရဲ့ End Odometer ဓာတ်ပုံ/ဂဏန်း ပို့ပါ',
+    );
+    assert.strictEqual(
+      fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryAskReturnNumber, { vehicleNo: 'YGN-1234' }),
+      '🔢 YGN-1234 ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်ပါ',
+    );
+    const n = normalizeDriverTemplates({ ferryAskReturnPhoto: '  ', ferryAskReturnNumber: 'CUSTOM {vehicleNo}' });
+    assert.strictEqual(n.ferryAskReturnPhoto, DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto);
+    assert.strictEqual(n.ferryAskReturnNumber, 'CUSTOM {vehicleNo}');
+  });
+
+  await test('legacy saved ferry return photo prompt upgrades to the vehicle-specific default', () => {
+    const oldPhoto = '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ';
+    const n = normalizeDriverTemplates({ ferryAskReturnPhoto: oldPhoto });
+    assert.strictEqual(n.ferryAskReturnPhoto, DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto);
+    assert.strictEqual(n.ferryAskReturnNumber, DEFAULT_DRIVER_TEMPLATES.ferryAskReturnNumber);
+    assert.strictEqual(mergeLegacyRefusal({ ferryAskReturnPhoto: oldPhoto }, null).ferryAskReturnPhoto, DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto);
+    const custom = normalizeDriverTemplates({ ferryAskReturnPhoto: 'CUSTOM {vehicleNo}' });
+    assert.strictEqual(custom.ferryAskReturnPhoto, 'CUSTOM {vehicleNo}');
+    assert.strictEqual(custom.ferryAskReturnNumber, DEFAULT_DRIVER_TEMPLATES.ferryAskReturnNumber);
+  });
+
   await test('normalize: ferryRejectedOdoNudge override wins, blank falls back', () => {
     assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: 'CUSTOM-NUDGE' }).ferryRejectedOdoNudge, 'CUSTOM-NUDGE');
     assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: '   ' }).ferryRejectedOdoNudge, DEFAULT_DRIVER_TEMPLATES.ferryRejectedOdoNudge);

@@ -1154,7 +1154,8 @@ function AdminSettingsPage() {
           ['ferryDriverBlocked', 'Driver blocked', 1],
         ] },
         { sub: 'Return', fields: [
-          ['ferryAskReturnPhoto', 'Ask photo (return)', 1],
+          ['ferryAskReturnPhoto', 'Ask photo/number (return, uses {vehicleNo})', 2],
+          ['ferryAskReturnNumber', 'Ask number (return, uses {vehicleNo})', 2],
           ['ferryStartNumberMissing', 'Start number missing', 2],
           ['ferryReturnHead', 'Return head', 1],
           ['ferryLongOpen', 'Long-open note', 1],

@@ -429,9 +429,12 @@ export class FerryTelegramService {
     const hours = (Date.now() - trip.startedAt.getTime()) / 3_600_000;
     const long = hours >= 12;
     const tpl = await this.tpl();
-    const lines = [fillTemplate(tpl.ferryReturnHead, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo) })];
+    const vehicleNo = escapeHtml(trip.vehicle.vehicleNo);
+    const lines = [fillTemplate(tpl.ferryReturnHead, { vehicleNo })];
     if (long) lines.push(fillTemplate(tpl.ferryLongOpen, { hours: String(Math.round(hours)) }));
-    lines.push(!trip.endOdoPhoto ? tpl.ferryAskReturnPhoto : tpl.ferryAskNumber);
+    lines.push(
+      fillTemplate(!trip.endOdoPhoto ? tpl.ferryAskReturnPhoto : tpl.ferryAskReturnNumber, { vehicleNo }),
+    );
     await this.telegram.sendRaw(
       chatId,
       lines.join('\n'),
