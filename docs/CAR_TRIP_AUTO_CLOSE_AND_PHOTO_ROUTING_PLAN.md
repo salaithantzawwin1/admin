@@ -1,6 +1,6 @@
 # Car Trip Auto-Close, Stale-Return Handoff & Telegram Photo Routing — Implementation Plan
 
-Status: in progress — P4 W1/W6 fixes, token-bound atomic consume for `odo:ok`/`odo:fix`, manual-close upper bound, W7 stale-return consistency, driver-facing Myanmar error messages, W2 `/ferry` preflight + photo-ownership/stale cutoff, W3 late return photo after number-first close, W4 live Ferry E2E repair + Testing gate hookup, and W5 document send-as-Photo reply implemented and tested; P4 inbound per-message exclusion marker and callback token ≤19-byte boundary check implemented and tested; P5 full verification gate on Testing `:8030` passed (§12.20); remaining open items are CAR-0105 data repair (awaiting approval) and Production deploy (P6). Updated 2026-12-30 with §12.20 P5 gate pass, night-gate frontend mount fix and Myanmar-default Report Issue test alignment (Production `:80` untouched).
+Status: in progress — P4 W1/W6 fixes, token-bound atomic consume for `odo:ok`/`odo:fix`, manual-close upper bound, W7 stale-return consistency, driver-facing Myanmar error messages, W2 `/ferry` preflight + photo-ownership/stale cutoff, W3 late return photo after number-first close, W4 live Ferry E2E repair + Testing gate hookup, and W5 document send-as-Photo reply implemented and tested; P4 inbound per-message exclusion marker and callback token ≤19-byte boundary check implemented and tested; P5 full verification gate on Testing `:8030` passed (§12.20); P6 Production rollout on `:80` completed with backup, migration check, `deploy-prod.sh`, verification and Rollback A target `ec6246e` recorded (§12.21); remaining open item is CAR-0105 data repair (awaiting approval). Updated 2026-12-30 with §12.21 P6 Production deploy pass (Production `c4abdef`).
 Date: 2026-12-30
 Owner: Administration / Fleet (AMS)
 
@@ -218,7 +218,7 @@ Tests are written first for Phases 1–4 and must fail against current code, the
 | **P3** | Photo precedence: valid explicit car capture → open ferry → auto car only when not stale; stale/closed/released car blocked; clear dangling pending on ferry start | `telegram.service.ts` (`handleUpdate` photo branch, `resolveAutoOdoTrip`, `resumeOdometerCapture`, `handleOpenFerryPhoto`) | Stale car’s caption photo never stored as car BACK; open ferry consumes its own photo; `resumeOdometerCapture` never targets a released/closed assignment; normal READY/BACK auto-odo still works inside grace |
 | **P4** | Photo-number binding: shared dry-run validation, rejection clears pending and preserves rejected evidence, inbound exclusion, attempt-token confirm/fix, atomic consume, lifecycle-exit pending cleanup | `telegram.service.ts` (`handleOdoPhoto`, `handleOdoText`, `handleOdoCallback`, `askOdometer`, `storePendingPhoto`, `pendingPhotoFromDb`, `recentOdoPhoto`, `recentOdoNumber`, `loadPending`, `clearPending`, `discardPendingOdo`), `odometer-capture.service.ts`/`cars.service.ts` (shared validator; `closeTripManually`, `release`, `adminCancelApproved`), schema migration if explicit marker is chosen | Rejected 150402 cannot be reused by later 168249 or by re-tapping Ready/Back; subsequent valid number asks for fresh photo; stale/double-tap confirm returns expired toast and writes nothing; rejected evidence still visible; manual close/release/admin cancel leave no pending capture; callback_data length test passes |
 | **P5** (Done — §12.20) | Full verification on Testing `:8030`: unit/integration suites, night gate, temp fixture (stale car + `/ferry` + photos + W6 lifecycle + W5 document), untrusted photo checks, cleanup | Tests + `scripts/server/deploy-testing.sh` / night gate | Gate 166+ suites pass; new W1/W2/W3/W5/W6/W7 tests pass; temp fixture rows cleaned; Production untouched |
-| **P6** | Production rollout only with separate approval: backup, migration check, `deploy-prod.sh`, verification, Rollback A if needed; update this plan/§24.15 | deploy scripts / docs | Build/provenance/health/parity/SSE PASS; rollback target recorded; if schema marker/doc columns added, migration applied forward-only with rollback note; no data mutation from deploy |
+| **P6** (Done — §12.21) | Production rollout only with separate approval: backup, migration check, `deploy-prod.sh`, verification, Rollback A if needed; update this plan/§24.15 | deploy scripts / docs | Build/provenance/health/parity/SSE PASS; rollback target recorded; if schema marker/doc columns added, migration applied forward-only with rollback note; no data mutation from deploy |
 
 ### Suggested regression matrix
 
@@ -574,3 +574,23 @@ Not checked live: browser/UI rendering of Fleet and CarPanel badges; W2/W3/W4/W5
 - Ferry live E2E gate: **PASS — 36 passed, 0 failed**, including W3 late return photo after number-first close; fixtures restored (no probe rows left).
 - Testing health: 200, DB up, uploads mounted/writable (122 files); DB baseline unchanged: `request_documents` 93, `car_requests` 48, `car_assignments` 36, `car_trips` 22, `car_trip_legs` 39, `ferry_trips` 3, `telegram_inbound_messages` 162, `audit_logs` 3066. No temp gate Postgres container, temp script or temp log left.
 - Build stamps unchanged from the backend-only rebuild: backend `684d669`, frontend `059293a`. Production `:80` health 200 and untouched; no push, no deploy. The gate-script/test/plan changes were committed on the server only.
+
+### 12.21 P6 Production rollout on `:80` — PASS (2026-12-30)
+
+**Pre-deploy backup (UTC 2026-12-30 11:34).**
+- Database: `/opt/admin/backups/ams-prod_2026-12-30_113438.sql.gz` — 120 tables, 1.4M.
+- Uploads: `/opt/admin/backups/ams-uploads_2026-12-30_113438.tgz` — 411 files, 56M.
+
+**Migration check and deploy.**
+- Production was on backend/frontend build `ec6246e`; latest applied migration was `20261229180000_telegram_tracked_message_request_id`. The only pending migration was `20261230100000_telegram_inbound_odo_marker` (additive 6 columns + 2 indexes, `IF NOT EXISTS`, default `'NONE'`); the new columns were absent before deploy.
+- Deployed with `ROLLBACK_COMMIT=ec6246e bash scripts/server/deploy-prod.sh`; exit 0. Rollback target recorded: `ec6246e` (Rollback A, keeping additive schema). No rollback was needed.
+- Deploy log: `/opt/admin/backups/deploy-prod_20261230_p5_c4abdef.log`.
+- Deploy source checkout: `c4abdef` (same as `origin/main`). No push and no code change were made during this deploy.
+
+**Verification.**
+- Night gate at 03:00 Yangon: **167 / 167 suites passed**, exit 0; `announcement-mine-db` own tally **5 passed, 0 failed**; `phase1-leg-sync-consolidation` **8 passed, 0 failed**.
+- Build provenance: backend `c4abdef`, frontend `c4abdef`; uploads volume mount guard OK.
+- Migration `20261230100000_telegram_inbound_odo_marker` applied at `2026-12-30 11:39:10 UTC`; 6 columns and 2 indexes (`tg_inbound_odo_use_idx`, `tg_inbound_odo_owner_idx`) present.
+- Odo-status parity gate: **PASS**; SSE auth gate: **PASS**.
+- Production health: `status=ok`, `env=production`, `db=up`, uploads 411 files; UI `http://127.0.0.1/` 200; `/api/health` via `:80` 200; backend/frontend containers Up; backend log shows `AMS backend listening on :3000 (env=production)`.
+- Testing `:8030` health 200. Live Production write flows were not exercised. CAR-0105 data repair remains separate and unapproved.
