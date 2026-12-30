@@ -53,6 +53,7 @@ export interface DriverTemplates {
   cancelDone: string;
   photoTooBig: string;
   photoGetFailed: string;
+  odoDocumentAsPhoto: string;
   photoReceivedAskNumber: string;
   photoConfirmText: string;
   fixNumberPrompt: string;
@@ -215,6 +216,11 @@ export interface DriverTemplates {
   ferryReturnNewTrip: string;
   ferryStartDone: string;
   ferryError: string;
+  ferryLiveCarBlock: string;
+  ferryCarHeldBlock: string;
+  ferryOldLegBlock: string;
+  ferryOpenTripBlock: string;
+  reminderStaleCarReturn: string;
   ferryRejectedOdoNudge: string;
   // --- auto-nudge (ferry reminders) ---
   ferryNudgeOpen: string;
@@ -1039,6 +1045,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   cancelDone: "🛣️ Odometer ထည့်သွင်းမှု ပယ်ဖျက်ပြီး — Administration မှ နောက်မှ ထည့်နိုင်သည်",
   photoTooBig: "⚠️ ဓာတ်ပုံ ကြီးလွန်းသည် (အများဆုံး 5 MB) — သေးငယ်သော ဓာတ်ပုံ ပြန်ပို့ပါ",
   photoGetFailed: "⚠️ ဓာတ်ပုံ မရယူနိုင်ပါ — ထပ်ပို့ပါ",
+  odoDocumentAsPhoto: "📎 ဒီဓာတ်ပုံကို Document အဖြစ် ပို့ထားပါတယ် — odometer ဒက်ရှ်ဘုတ် ဓာတ်ပုံကို Photo အဖြစ် ပြန်ပို့ပါ။ (ဖုန်းရဲ့ ဓာတ်ပုံရွေးချယ်ရာမှာ Photo ကို ရွေးပါ)",
   photoReceivedAskNumber: "✅ ဓာတ်ပုံ ရပါပြီ — ယခု odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)",
   photoConfirmText: "📷 ဓာတ်ပုံ ရပါပြီ — သင်ရိုက်ထည့်ထားတဲ့ ဂဏန်း {km} နှင့် ဒီဓာတ်ပုံ ကိုက်ညီပါသလား?",
   fixNumberPrompt: "🔢 မှန်ကန်တဲ့ odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) — ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ",
@@ -1047,12 +1054,12 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   confirmNoNumberToast: "မှတ်တမ်းတင် မရပါ — ဂဏန်း ပြန်ရိုက်ပါ",
   confirmDoneToast: "မှတ်တမ်းတင်ပြီး",
   confirmFailedToast: "မှတ်တမ်းတင် မရပါ",
-  rejectBelowDeparture: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"{startKm} km\" ဖြစ်ပြီး END Kilo က \"{km} km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
-  rejectBelowLastReturn: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
-  rejectGeneric: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ — {reason}\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel",
-  rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
-  rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
-  rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})",
+  rejectBelowDeparture: "⚠️ ပြန်ရောက် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nစထွက်ချိန် odometer ဂဏန်းက \"{startKm} km\" ဖြစ်နေသဖြင့် ပြန်ရောက် ဂဏန်း {km} km သည် စထွက်ချိန်ထက် နည်းနေပါသည်။\nမှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)",
+  rejectBelowLastReturn: "⚠️ စထွက်ချိန် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း {km} km သည် ၎င်းထက် နည်းနေပါသည်။\nမှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)",
+  rejectGeneric: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ — {reason}\nမှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel",
+  rejectRetryPrompt: "⚠️ {reason} — ဂဏန်းအသစ် + odometer ဓာတ်ပုံအသစ် ပြန်ပို့ပါ သို့မဟုတ် ပယ်ဖျက်ရန် /cancel",
+  rejectSamePhotoCar: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပြီး ဂဏန်းနှင့်အတူ ပို့ပါ။\n(ပယ်ဖျက်ရန် /cancel)",
+  rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည်။\nစထွက်ချိန်ဖြစ်လျှင် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန်ဖြစ်လျှင် မှန်သော ပြန်ရောက် odometer ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး ဓာတ်ပုံကို Administration က နောက်မှ စစ်ဆေးပါမည်။",
   gateNotedFirstToast: "📝 Ready မလုပ်မီ \"✓ Noted\" ကို အရင်နှိပ်ပါ",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) ကို auto-accept ဖြင့် အရင်ပြီးပါ — ပြီးမှ Depart / Back at Office",
   gateDepartFirstToast: "🚗 Ready ပြီးရင် Depart ကို အရင်နှိပ်ပါ — ပြီးမှ Back at Office",
@@ -1114,19 +1121,19 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   cardCancelledBy: "<i>{byWhom} ပယ်ဖျက်လိုက်သည်{commentPart}</i>",
   cardCancelledButtonsDead: "<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>",
   msgReceivedAck: "✓ မှတ်တမ်းတင်ပြီး",
-  issueAskLocation: "🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.",
-  issueAskPhoto: "📸 Send a photo of the dashboard or breakdown (or type Skip).",
-  issueAskEndOdo: "🔢 Send the car A end odometer reading in km (or type Skip).",
-  issueAskLocationFirst: "Send the location first (text), or type Skip.",
-  issueAskEndOdoNumber: "Send the end odometer number (km), or type Skip.",
-  issuePhotoTooBig: "Photo too large (max 5 MB). Send a smaller photo or type Skip.",
-  issuePhotoGetFailed: "Could not get the photo — send it again or type Skip.",
-  issueEndOdoNeedsPhoto: "A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.",
-  issueEndOdoInvalid: "Enter the car A end odometer as whole kilometres (or type Skip).",
-  issueReported: "✅ Issue reported — waiting for Administration to assign a replacement car.",
-  issueReportFailed: "Could not report issue",
-  issueCancelled: "Report Issue cancelled.",
-  issueStartToast: "Send the location…",
+  issueAskLocation: "🔧 ပြဿနာ တင်ပြရန် — ကားပျက်သွားသည့် နေရာကို ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip ဟု ရိုက်ပါ)။ ရပ်ရန် /cancel ကို ရိုက်ပါ။",
+  issueAskPhoto: "📸 ဒက်ရှ်ဘုတ် သို့မဟုတ် ပျက်စီးသည့်နေရာ၏ ဓာတ်ပုံကို ပို့ပါ (သို့မဟုတ် ကျော်ရန် Skip ဟု ရိုက်ပါ)။",
+  issueAskEndOdo: "🔢 ကား A ၏ ပြီးဆုံး odometer ဂဏန်းကို ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။",
+  issueAskLocationFirst: "နေရာကို အရင် စာသားဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။",
+  issueAskEndOdoNumber: "ပြီးဆုံး odometer ဂဏန်းကို (km) ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။",
+  issuePhotoTooBig: "⚠️ ဓာတ်ပုံ ကြီးလွန်းပါသည် (အများဆုံး 5 MB) — ပိုသေးသော ဓာတ်ပုံ ပို့ပါ သို့မဟုတ် ကျော်ရန် Skip။",
+  issuePhotoGetFailed: "⚠️ ဓာတ်ပုံကို ရယူ၍ မရပါ — ထပ်ပို့ပါ သို့မဟုတ် ကျော်ရန် Skip။",
+  issueEndOdoNeedsPhoto: "ပြီးဆုံး odometer အတွက် ဓာတ်ပုံ လိုအပ်ပါသည် — ဓာတ်ပုံမပါဘဲ တင်ပြရန် Skip ဟု ရိုက်ပါ၊ သို့မဟုတ် /cancel ပြီး ပြဿနာ တင်ပြရန် ကို ပြန်နှိပ်ကာ ဓာတ်ပုံပို့ပါ။",
+  issueEndOdoInvalid: "ကား A ၏ ပြီးဆုံး odometer ဂဏန်းကို ကိန်းပြည့် ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။",
+  issueReported: "✅ ပြဿနာ တင်ပြပြီးပါပြီ — Administration မှ အစားထိုးကားကို စီစဉ်ပေးမည်ကို စောင့်ပါ။",
+  issueReportFailed: "ပြဿနာ တင်ပြ၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ သို့မဟုတ် Administration ကို အကြောင်းကြားပါ",
+  issueCancelled: "ပြဿနာ တင်ပြမှုကို ပယ်ဖျက်ပြီးပါပြီ။",
+  issueStartToast: "နေရာကို ရိုက်ထည့်ပါ…",
   carIssueRequesterTitle: "Issue reported — {doc}",
   carIssueRequesterBody: "Your trip is paused while Administration arranges a replacement car. Reason: {reason}{details}",
   carIssueAdminTitle: "Driver reported issue — {doc}",
@@ -1144,33 +1151,33 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carOdoSupersededBody: "The earlier start odometer {km} km on {vehicle} is no longer used after the driver/car change.",
   btnTakeOver: "🤝 Take Over",
   btnHandOver: "🤝 Hand Over",
-  handoverRequestText: "🤝 <b>Driver handover — {doc}</b>\n{driver} will take over {vehicle}. Hand over the car and tap Hand Over.",
-  handoverCardWaiting: "✅ <b>Hand over recorded — {doc}</b>\nWaiting for the new driver to take over with the handover odometer.\n{time}",
-  handoverCardDone: "✅ <b>Handover complete — {doc}</b>\nThe new driver has taken over.\n{time}",
-  takeoverAskPhoto: "🤝 Take Over — send a photo of the dashboard odometer.",
-  takeoverAskOdo: "🔢 Send the handover odometer reading in km.",
-  takeoverOdoNeedsPhoto: "Send the dashboard odometer photo first.",
-  takeoverOdoInvalid: "Enter the handover odometer as whole kilometres.",
-  takeoverPhotoTooBig: "Photo too large (max 5 MB). Send a smaller photo.",
-  takeoverPhotoGetFailed: "Could not get the photo — send it again.",
-  takeoverCancelled: "Take Over cancelled.",
-  takeoverDone: "✅ Take Over complete — the trip continues with you.",
-  takeoverWaitingHandover: "✅ Handover odometer recorded — waiting for the previous driver to tap Hand Over (Administration can confirm).",
-  takeoverStartToast: "Send the dashboard odometer photo…",
-  takeoverDoneToast: "✅ Take Over confirmed",
-  takeoverWaitingHandoverToast: "Odometer already received — waiting for Hand Over.",
-  handoverRecordedToast: "✅ Hand Over recorded — waiting for the new driver to take over.",
-  handoverDoneToast: "✅ Handover complete — the trip is now with the new driver.",
-  legReturnCard: "🏁 <b>Old car return — {doc}</b>\nPlease bring {vehicle} back to the office. New driver: {driver}. Tap Back at Office and send the dashboard odometer photo + km.",
+  handoverRequestText: "🤝 <b>ယာဉ်မောင်း လွှဲပြောင်းမှု — {doc}</b>\n{driver} က {vehicle} ကို လက်ခံယူမည်ဖြစ်သည်။ ကားကို လွှဲပြန်ပြီး Hand Over ကို နှိပ်ပါ။",
+  handoverCardWaiting: "✅ <b>Hand Over မှတ်တမ်းတင်ပြီး — {doc}</b>\nယာဉ်မောင်းအသစ်က လွှဲပြောင်း odometer ဖြင့် လက်ခံယူရန် စောင့်နေသည်။\n{time}",
+  handoverCardDone: "✅ <b>လွှဲပြောင်းမှု ပြီးဆုံးပါပြီ — {doc}</b>\nယာဉ်မောင်းအသစ် လက်ခံယူပြီးပါပြီ။\n{time}",
+  takeoverAskPhoto: "🤝 လက်ခံယူရန် — ဒက်ရှ်ဘုတ် odometer ၏ ဓာတ်ပုံကို ပို့ပါ။",
+  takeoverAskOdo: "🔢 လွှဲပြောင်း odometer ဂဏန်းကို ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ။",
+  takeoverOdoNeedsPhoto: "ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို အရင် ပို့ပါ။",
+  takeoverOdoInvalid: "လွှဲပြောင်း odometer ဂဏန်းကို ကိန်းပြည့် ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ။",
+  takeoverPhotoTooBig: "ဓာတ်ပုံ ကြီးလွန်းပါသည် (အများဆုံး 5 MB) — ပိုသေးသော ဓာတ်ပုံ ပို့ပါ။",
+  takeoverPhotoGetFailed: "ဓာတ်ပုံကို ရယူ၍ မရပါ — ထပ်ပို့ပါ။",
+  takeoverCancelled: "လက်ခံယူမှုကို ပယ်ဖျက်ပြီးပါပြီ။",
+  takeoverDone: "✅ လက်ခံယူပြီးပါပြီ — ခရီးစဉ်ကို သင်ဆက်လက်လုပ်ဆောင်ပါမည်။",
+  takeoverWaitingHandover: "✅ လွှဲပြောင်း odometer မှတ်တမ်းတင်ပြီး — ယခင်ယာဉ်မောင်းက Hand Over နှိပ်ရန် စောင့်နေသည် (Administration မှ အတည်ပြုနိုင်သည်)။",
+  takeoverStartToast: "ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို ပို့ပါ…",
+  takeoverDoneToast: "✅ လက်ခံယူမှု အတည်ပြုပြီး",
+  takeoverWaitingHandoverToast: "odometer ရပြီးသားဖြစ်သည် — Hand Over ကို စောင့်နေသည်။",
+  handoverRecordedToast: "✅ Hand Over မှတ်တမ်းတင်ပြီး — ယာဉ်မောင်းအသစ် လက်ခံယူရန် စောင့်နေသည်။",
+  handoverDoneToast: "✅ လွှဲပြောင်းမှု ပြီးဆုံးပြီး — ခရီးစဉ်ကို ယာဉ်မောင်းအသစ်ထံ ရောက်ပါပြီ။",
+  legReturnCard: "🏁 <b>ကားအဟောင်း ပြန်လွှတ်ရန် — {doc}</b>\n{vehicle} ကို ရုံးသို့ ပြန်ယူလာပါ။ ယာဉ်မောင်းအသစ်: {driver}။ Back at Office ကို နှိပ်ပြီး ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံ + ဂဏန်းကို ပို့ပါ။",
   btnLegReturn: "🏁 Back at Office",
-  legReturnDone: "✅ <b>Old car back — {doc}</b>\n{vehicle} is back at the office ({km} km).",
-  legReturnAskPhoto: "🏁 Old car return — send a photo of the dashboard odometer.",
-  legReturnAskOdo: "🔢 Send the return odometer reading in km.",
-  legReturnOdoNeedsPhoto: "Send the dashboard odometer photo first.",
-  legReturnOdoInvalid: "Enter the return odometer as whole kilometres.",
-  legReturnCancelled: "Old car return cancelled.",
-  legReturnFailed: "Could not record the old car return",
-  legReturnStartToast: "Send the dashboard odometer photo…",
+  legReturnDone: "✅ <b>ကားအဟောင်း ရုံးပြန်ရောက်ပြီ — {doc}</b>\n{vehicle} ရုံးရောက်ပါပြီ ({km} km)။",
+  legReturnAskPhoto: "🏁 ကားအဟောင်း ပြန်လွှတ်ရန် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို ပို့ပါ။",
+  legReturnAskOdo: "🔢 ပြန်ရောက် odometer ဂဏန်းကို ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ။",
+  legReturnOdoNeedsPhoto: "ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို အရင် ပို့ပါ။",
+  legReturnOdoInvalid: "ပြန်ရောက် odometer ဂဏန်းကို ကိန်းပြည့် ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ။",
+  legReturnCancelled: "ကားအဟောင်း ပြန်လွှတ်မှုကို ပယ်ဖျက်ပြီးပါပြီ။",
+  legReturnFailed: "ကားအဟောင်း ပြန်ရောက်မှုကို မှတ်တမ်းတင်၍ မရပါ",
+  legReturnStartToast: "ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို ပို့ပါ…",
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
@@ -1189,6 +1196,11 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryReturnNewTrip: "ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ",
   ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
   ferryError: "⛔ {reason}",
+  ferryLiveCarBlock: "ကားခရီးစဉ် {doc} ({vehicleNo}) မပြီးသေးပါ — {doc} အတွက် Back at Office ကို နှိပ်ပြီး odometer ဓာတ်ပုံနှင့် ပြန်ရောက် ဂဏန်းကို အရင် ပို့ပါ။ ပြီးမှ /ferry ထပ်ရိုက်ပါ။",
+  ferryCarHeldBlock: "ကားခရီးစဉ် {doc} ({vehicleNo}) ကို သင့်အတွက် သတ်မှတ်ထားဆဲဖြစ်ပါသည် — Administration က ထို assignment ကို ဖြတ်တောက် သို့မဟုတ် ပြောင်းလဲပြီးမှ /ferry ဖြင့် ဖယ်ရီခရီး စနိုင်ပါသည်။",
+  ferryOldLegBlock: "ကားအဟောင်းကို ရုံးသို့ ပြန်ပို့ရန် ကျန်နေပါသည် — Back at Office ကို အရင် မှတ်တမ်းတင်ပြီးမှ /ferry စနိုင်ပါသည်။",
+  ferryOpenTripBlock: "သင့်တွင် မပိတ်ရသေးသော ဖယ်ရီခရီးစဉ် ရှိပါသည် — ရုံးပြန်ရောက်မှတ်တမ်း သို့မဟုတ် ပယ်ဖျက်ပြီးမှ အသစ်စနိုင်ပါသည်။",
+  reminderStaleCarReturn: "⏰ ကားခရီးစဉ် {doc} သည် ပြန်ရောက်ရန် သတ်မှတ်ချိန် ကျော်လွန်နေပါသည် — Back at Office ကို နှိပ်ပြီး odometer ဓာတ်ပုံနှင့် ပြန်ရောက် ဂဏန်း ပို့ပါ။ မရပါက Administration ကို အကြောင်းကြားပါ။",
   ferryRejectedOdoNudge: "⏳ <b>သတိပေးချက် — {vehicleNo}</b>\nသင့် odometer ဂဏန်း {km} ကို လက်မခံရပါ — {reason}။\nဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။\n\nမှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
   ferryNudgeOpen: "⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — {what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။",
   ferryNudgeReturn: "🏁 {vehicleNo} ဖြင့် ထွက်ထားတာ {hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။",
@@ -1219,8 +1231,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   etaDriverMovedTitle: "⏰ <b>တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — {doc}</b>",
   etaDriverMovedBody: "👤 {who} · ခန့်မှန်း <b>{until}</b> အထိ\n⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။",
   meetingCommandDenied: "⛔ /meeting ကို AMS အကောင့် ချိတ်ထားသူသာ အသုံးပြုနိုင်သည်",
-  odoStageStart: "Start (ထွက်ခွာ)",
-  odoStageEnd: "End (ရုံးပြန်ရောက်)",
+  odoStageStart: "စထွက်ချိန်",
+  odoStageEnd: "ပြန်ရောက်ချိန်",
   odoFailFallback: "မှတ်တမ်းတင် မရပါ",
   carReadyTitle: "🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — {doc}</b>",
   carReadyPrompt: "⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။",
@@ -1270,7 +1282,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryWhatPhotoAndNumber: "odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်",
   ferryRejectedReasonFallback: "ဂဏန်း မမှန်ပါ",
   ferrySummaryFooter: "<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>",
-  ferryReturnPhotoMissing: "(return photo not on file — Administration may ask for it later)",
+  ferryReturnPhotoMissing: "(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — Administration က နောက်မှ တောင်းနိုင်ပါသည်)",
   unitMinutes: "မိနစ်",
   unitHours: "နာရီ",
   reminderOdoReady: "⏳ <b>သတိပေးချက် — {doc}</b>\nodometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။\nဒါကြောင့် <b>\"🚦 Ready\"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။\n\nodometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
@@ -1537,8 +1549,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   odoAutoReadyPrompt: "🚦 Ready အလိုအလျောက် — ဓာတ်ပုံ + ဂဏန်း ရပါပြီ။ အတည်ပြုပြီးရင် Depart နှိပ်ပါ",
   odoAutoNoTrip: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — live trip တစ်ခုတည်း မတွေ့ပါ။ Ready/Back ကို နှိပ်ပြီး odometer ဓာတ်ပုံ ပို့ပါ 📷",
   odoDepartNext: "🚗 အတည်ပြုပြီးရင် Depart ကို နှိပ်ပါ — ထွက်ခွာမှု/ETA စတင်မည်",
-  nextTripBlockedToast: "⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — Back at Office အရင်လုပ်ပါ",
-  odoOtherTripActive: "⛔ Live trip နှစ်ခု သို့မဟုတ် shared/convoy ဖြစ်နေလို့ အလိုအလျောက် မရွေးပါ — {doc} ကို အရင်ပြီးအောင်လုပ်ပါ",
+  nextTripBlockedToast: "⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — {doc} ကို Back at Office အရင်လုပ်ပြီးမှ အခြားခရီးစဉ်ကို ဆက်လုပ်ပါ။",
+  odoOtherTripActive: "⛔ ခရီးစဉ် နှစ်ခု တစ်ပြိုင်နက် ရှိနေသလို မျှဝေခရီးစဉ် (shared/convoy) ဖြစ်နေသဖြင့် အလိုအလျောက် မရွေးပါ — {doc} ကို အရင်ပြီးအောင်လုပ်ပါ။",
   approvalShiftNotFound: "Car request not found",
   approvalShiftFailed: "Shift failed: {error}",
   approvalRequestNotFound: "Request not found",
@@ -2073,6 +2085,53 @@ function legacyAliasFor(key: keyof DriverTemplates): string | null {
  * The old row was edited in Settings -> Telegram before the move. A field set
  * in the current row wins. A blank or missing field falls through to the old
  * words, then to the built-in words. Settings and the bot both use this. */
+/**
+ * Upgrade pre-P4 / pre-Myanmar saved refusal copies without writing the DB.
+ * Older saved rows copied the old built-in wording, which still told the driver
+ * to retype a number without a new photo (contradicting the P4 pending-clear
+ * rule) or contained English sentences. Only the known legacy built-in shapes
+ * are upgraded; a real custom sysadmin wording is preserved.
+ */
+function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string): string {
+  const v = value.trim();
+  if (key === 'rejectBelowDeparture') {
+    if (/Start Kilo|END Kilo/.test(v) || (/ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v))) {
+      return DEFAULT_DRIVER_TEMPLATES.rejectBelowDeparture;
+    }
+  }
+  if (key === 'rejectBelowLastReturn') {
+    if (/Start Kilo/.test(v) || (/ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ|ဂဏန်းသာ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v))) {
+      return DEFAULT_DRIVER_TEMPLATES.rejectBelowLastReturn;
+    }
+  }
+  if (key === 'rejectGeneric') {
+    if (/ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ|ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) {
+      return DEFAULT_DRIVER_TEMPLATES.rejectGeneric;
+    }
+  }
+  if (key === 'rejectRetryPrompt') {
+    if (/ဂဏန်း ပြန်ရိုက်ပါ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) {
+      return DEFAULT_DRIVER_TEMPLATES.rejectRetryPrompt;
+    }
+  }
+  if (key === 'rejectSamePhotoCar') {
+    if (/Kilo/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoCar;
+  }
+  if (key === 'rejectSamePhotoFerry') {
+    if (/Kilo|\{stage\} Kilo/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry;
+  }
+  if (key === 'odoStageStart' && v === 'Start (ထွက်ခွာ)') return DEFAULT_DRIVER_TEMPLATES.odoStageStart;
+  if (key === 'odoStageEnd' && v === 'End (ရုံးပြန်ရောက်)') return DEFAULT_DRIVER_TEMPLATES.odoStageEnd;
+  if (key === 'ferryReturnPhotoMissing' && v.startsWith('(return photo not on file')) {
+    return DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing;
+  }
+  if (key === 'nextTripBlockedToast' && /Back at Office အရင်လုပ်ပါ/.test(v) && !/အခြားခရီးစဉ်/.test(v)) {
+    return DEFAULT_DRIVER_TEMPLATES.nextTripBlockedToast;
+  }
+  if (key === 'odoOtherTripActive' && /Live trip/.test(v)) return DEFAULT_DRIVER_TEMPLATES.odoOtherTripActive;
+  return value;
+}
+
 export function mergeLegacyRefusal(current: Partial<DriverTemplates> | null | undefined, legacy: Partial<DriverTemplates> | null | undefined): DriverTemplates {
   const out = { ...DEFAULT_DRIVER_TEMPLATES };
   const pick = (key: keyof DriverTemplates): string => {
@@ -2085,7 +2144,7 @@ export function mergeLegacyRefusal(current: Partial<DriverTemplates> | null | un
     return typeof old === 'string' && old.trim() !== '' ? old : DEFAULT_DRIVER_TEMPLATES[key];
   };
   for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
-    out[key] = pick(key);
+    out[key] = upgradeLegacyDriverTemplate(key, pick(key));
   }
   return out;
 }
@@ -2100,7 +2159,7 @@ export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null 
       const oldVal = alias ? raw?.[alias] : undefined;
       if (typeof oldVal === 'string' && oldVal.trim() !== '') val = oldVal as never;
     }
-    out[key] = cleanTpl(val, DEFAULT_DRIVER_TEMPLATES[key]);
+    out[key] = upgradeLegacyDriverTemplate(key, cleanTpl(val, DEFAULT_DRIVER_TEMPLATES[key]));
   }
   return out;
 }

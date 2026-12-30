@@ -23,10 +23,10 @@ export const ODO_REJECT_KEY = 'telegram.odo_reject.templates';
 
 /** Built-in wording. Kept for the legacy view tests; production defaults live in driver-templates.ts. */
 export const DEFAULT_ODO_REJECT_TEMPLATES: OdoRejectTemplates = {
-  belowDeparture: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"{startKm} km\" ဖြစ်ပြီး END Kilo က \"{km} km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
-  belowLastReturn: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
-  samePhoto: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
-  generic: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ — {reason}\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel",
+  belowDeparture: "⚠️ ပြန်ရောက် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nစထွက်ချိန် odometer ဂဏန်းက \"{startKm} km\" ဖြစ်နေသဖြင့် ပြန်ရောက် ဂဏန်း {km} km သည် စထွက်ချိန်ထက် နည်းနေပါသည်။\nမှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)",
+  belowLastReturn: "⚠️ စထွက်ချိန် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း {km} km သည် ၎င်းထက် နည်းနေပါသည်။\nမှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)",
+  samePhoto: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပြီး ဂဏန်းနှင့်အတူ ပို့ပါ။\n(ပယ်ဖျက်ရန် /cancel)",
+  generic: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ — {reason}\nမှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel",
 };
 
 /** Fill {placeholder} slots. Unknown slots stay as typed, so a typo is visible, never silent. */
@@ -42,9 +42,9 @@ function cleanTpl(v: unknown, fallback: string): string {
 /** Merge a saved/stored template pair over the defaults (missing/blank -> default). */
 export function normalizeOdoReject(input: Partial<OdoRejectTemplates> | null | undefined): OdoRejectTemplates {
   return {
-    belowDeparture: cleanTpl(input?.belowDeparture, DEFAULT_ODO_REJECT_TEMPLATES.belowDeparture),
-    belowLastReturn: cleanTpl(input?.belowLastReturn, DEFAULT_ODO_REJECT_TEMPLATES.belowLastReturn),
-    samePhoto: cleanTpl(input?.samePhoto, DEFAULT_ODO_REJECT_TEMPLATES.samePhoto),
-    generic: cleanTpl(input?.generic, DEFAULT_ODO_REJECT_TEMPLATES.generic),
+    belowDeparture: "⚠️ ပြန်ရောက် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nစထွက်ချိန် odometer ဂဏန်းက \"{startKm} km\" ဖြစ်နေသဖြင့် ပြန်ရောက် ဂဏန်း {km} km သည် စထွက်ချိန်ထက် နည်းနေပါသည်။\nမှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)",
+    belowLastReturn: "⚠️ စထွက်ချိန် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း {km} km သည် ၎င်းထက် နည်းနေပါသည်။\nမှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)",
+    samePhoto: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပြီး ဂဏန်းနှင့်အတူ ပို့ပါ။\n(ပယ်ဖျက်ရန် /cancel)",
+    generic: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ — {reason}\nမှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel",
   };
 }

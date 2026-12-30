@@ -75,6 +75,169 @@ export function isOutOnRoad(a: {
 }
 
 
+/** Default grace after the effective return end before a live ride reads overdue.
+ *  Configurable in system_settings under STALE_RETURN_AFTER_KEY (minutes). */
+export const DEFAULT_STALE_RETURN_AFTER_MINUTES = 240;
+export const STALE_RETURN_AFTER_KEY = 'car.stale_return_after_minutes';
+
+/** A valid Date from a Date/string/null value, or null. */
+function validReturnDate(value: unknown): Date | null {
+  if (!value) return null;
+  const d = value instanceof Date ? new Date(value.getTime()) : new Date(String(value));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * W7 — ONE effective return end: latest of the planned end, the driver ETA
+ * (`estimatedReturnAt`) and the requester delay (`requesterDelayUntil`).
+ * The same helper is used by CarsService conflict checks, TripRemindersService
+ * shared-group plans and the Fleet/CarPanel server overdue flag.
+ */
+export function effectiveReturnEnd(
+  plannedEnd?: unknown,
+  estimatedReturnAt?: unknown,
+  requesterDelayUntil?: unknown,
+): Date | null {
+  let end = validReturnDate(plannedEnd);
+  for (const extra of [estimatedReturnAt, requesterDelayUntil]) {
+    const d = validReturnDate(extra);
+    if (d && (!end || d > end)) end = d;
+  }
+  return end;
+}
+
+/** Read the configurable stale-return threshold directly from system_settings. */
+export async function staleReturnAfterMinutes(db: any): Promise<number> {
+  try {
+    const findUnique = db?.systemSetting?.findUnique;
+    if (typeof findUnique !== 'function') return DEFAULT_STALE_RETURN_AFTER_MINUTES;
+    const row = await findUnique.call(db.systemSetting, { where: { key: STALE_RETURN_AFTER_KEY } });
+    const n = row?.value == null ? NaN : Number(JSON.parse(row.value));
+    if (Number.isFinite(n) && n >= 0 && n <= 1440) return Math.round(n);
+  } catch {
+    /* use the default below */
+  }
+  return DEFAULT_STALE_RETURN_AFTER_MINUTES;
+}
+
+/**
+ * Resolve the configurable stale-return threshold from TimetableService.
+ * Falls back to the 4-hour default when the setting or service is missing
+ * (unit-test doubles pass `{}` as the timetable).
+ */
+export async function staleReturnAfterMinutesFrom(timetable: unknown): Promise<number> {
+  try {
+    const read = (timetable as { staleReturnAfterMinutes?: () => Promise<number> } | null | undefined)?.staleReturnAfterMinutes;
+    if (typeof read === 'function') {
+      const n = Number(await read.call(timetable));
+      if (Number.isFinite(n) && n >= 0) return Math.round(n);
+    }
+  } catch {
+    /* use the default below */
+  }
+  return DEFAULT_STALE_RETURN_AFTER_MINUTES;
+}
+
+type SharedGroupReturnRow = {
+  plannedEnd: Date | null;
+  estimatedReturnAt: Date | null;
+  requesterDelayUntil: Date | null;
+};
+
+/** Live shared-group peers' planned end, ETA and requester delay for the W7 flag. */
+async function loadSharedGroupReturnRows(db: any, sharedTripId: string): Promise<SharedGroupReturnRow[]> {
+  if (!sharedTripId) return [];
+  const table: any = (db as any)?.carAssignment;
+  const findMany = table?.findMany;
+  if (typeof findMany !== 'function') return [];
+  try {
+    const rows = await findMany.call(table, {
+      where: {
+        releasedAt: null,
+        driverBackAtOfficeAt: null,
+        request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: { in: [sharedTripId] } } },
+      },
+      select: {
+        estimatedReturnAt: true,
+        requesterDelayUntil: true,
+        request: { select: { carRequest: { select: { endDate: true } } } },
+      },
+    });
+    return (Array.isArray(rows) ? rows : []).map((r: any) => {
+      const cr = r?.request?.carRequest ?? r?.carRequest ?? null;
+      return {
+        plannedEnd: validReturnDate(cr?.endDate),
+        estimatedReturnAt: validReturnDate(r?.estimatedReturnAt),
+        requesterDelayUntil: validReturnDate(r?.requesterDelayUntil),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * W7 — ONE server overdue-return verdict for a live assignment.
+ * - live: nothing released, no Back tap, no end odometer;
+ * - departed: out-on-road evidence or a STARTED trip (the CAR-0105 case);
+ * - effective end: planned end vs driver ETA vs requester delay, widened to
+ *   the shared group's latest live end;
+ * - overdue only after now reaches effective end + the configurable threshold
+ *   (default 240 minutes). Returning old legs are handled separately by callers.
+ */
+export async function resolveReturnOverdue(
+  db: any,
+  row: any,
+  opts: {
+    plannedEnd?: unknown;
+    sharedTripId?: string | null;
+    now?: Date;
+    staleAfterMinutes?: number;
+  } = {},
+): Promise<{ overdueReturn: boolean; effectiveReturnAt: Date | null }> {
+  const now = opts.now ?? new Date();
+  const threshold = Number.isFinite(opts.staleAfterMinutes)
+    ? Math.max(0, Number(opts.staleAfterMinutes))
+    : DEFAULT_STALE_RETURN_AFTER_MINUTES;
+  const cr = row?.request?.carRequest ?? row?.carRequest ?? null;
+  const plannedEnd = opts.plannedEnd ?? cr?.endDate;
+  const sharedTripId = opts.sharedTripId ?? cr?.sharedTripId ?? null;
+  const live = !!row && row.releasedAt == null && row.driverBackAtOfficeAt == null && row.endOdoAt == null;
+  const departed = !!row && (isOutOnRoad(row) || row.trip?.status === 'STARTED');
+  let effectiveReturnAt = effectiveReturnEnd(plannedEnd, row?.estimatedReturnAt, row?.requesterDelayUntil);
+  // Only a live departed ride can be overdue; skip the shared-group query for
+  // closed rows and rows that are still waiting at the office.
+  if (live && departed && sharedTripId) {
+    const groupRows = await loadSharedGroupReturnRows(db, sharedTripId);
+    for (const g of groupRows) {
+      const end = effectiveReturnEnd(g.plannedEnd, g.estimatedReturnAt, g.requesterDelayUntil);
+      if (end && (!effectiveReturnAt || end > effectiveReturnAt)) effectiveReturnAt = end;
+    }
+  }
+  const overdueReturn = !!(
+    live &&
+    departed &&
+    effectiveReturnAt &&
+    now.getTime() >= effectiveReturnAt.getTime() + threshold * 60_000
+  );
+  return { overdueReturn, effectiveReturnAt };
+}
+
+/**
+ * W2 — shared stale-car verdict for the Telegram photo/capture paths.
+ * Uses the same effective end + configurable threshold as Fleet/CarPanel.
+ */
+export async function resolveStaleCarReturn(
+  db: any,
+  row: any,
+  now: Date = new Date(),
+): Promise<{ stale: boolean; effectiveReturnAt: Date | null; doc: string }> {
+  const threshold = await staleReturnAfterMinutes(db);
+  const res = await resolveReturnOverdue(db, row, { now, staleAfterMinutes: threshold });
+  const doc = row?.request?.docNumber ?? row?.carRequest?.docNumber ?? '—';
+  return { stale: res.overdueReturn, effectiveReturnAt: res.effectiveReturnAt, doc };
+}
+
 import { isActiveLegStatus, RETURNING_LEG_STATUS } from './leg-model';
 
 /**

@@ -120,7 +120,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     await h.svc.sendLegReturnCard('leg1');
     const edit = h.lastEdit();
     assert.ok(edit, 'old card edited');
-    assert.match(String(edit.payload?.text ?? edit.text ?? ''), /Old car return — CAR-202612-0400/);
+    assert.match(String(edit.payload?.text ?? edit.text ?? ''), /ကားအဟောင်း ပြန်လွှတ်ရန် — CAR-202612-0400/);
     assert.strictEqual(edit.payload?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data, 'legback:leg1');
   });
 
@@ -133,7 +133,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     };
     const h = build({ leg });
     await h.svc.sendLegReturnCard('leg1');
-    assert.match(h.last(), /Old car return/);
+    assert.match(h.last(), /ကားအဟောင်း ပြန်လွှတ်ရန်/);
     assert.match(String(h.updates[0].data.telegramMessageId), /^\d+$/, 'new card message id is stored on the leg');
   });
 
@@ -143,8 +143,8 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     assert.strictEqual(h.toast(), DEFAULT_DRIVER_TEMPLATES.toastNoPermission);
 
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'legback:leg1', 'cb-2', 555));
-    assert.match(h.toast(), /dashboard odometer photo/);
-    assert.match(h.last(), /Old car return — send a photo of the dashboard odometer/);
+    assert.match(h.toast(), /ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံ/);
+    assert.match(h.last(), /ကားအဟောင်း ပြန်လွှတ်ရန် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံ/);
     const armed = h.updates.find((u) => u.data?.pendingOdoStage === 'BACK');
     assert.ok(armed, 'legback persists the old-leg pending Back capture');
     assert.ok(armed.data.pendingOdoAt instanceof Date, 'pending capture has its wait clock');
@@ -159,10 +159,10 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     const h = build();
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'legback:leg1', 'cb-1', 555));
     await dispatchUpdate(h.svc, photoUpdate('4242', 'file-1'));
-    assert.match(h.last(), /Send the return odometer reading in km/);
+    assert.match(h.last(), /ပြန်ရောက် odometer ဂဏန်းကို ကီလိုမီတာဖြင့်/);
 
     await dispatchUpdate(h.svc, messageUpdate('4242', '12.5'));
-    assert.match(h.last(), /whole kilometres/);
+    assert.match(h.last(), /ကိန်းပြည့် ကီလိုမီတာ/);
     assert.strictEqual(h.returnCalls.length, 0, 'bad km is not sent to the service');
 
     await dispatchUpdate(h.svc, messageUpdate('4242', '1,300'));
@@ -172,7 +172,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     assert.strictEqual(h.returnCalls[0][1].photo.buffer.toString(), 'jpeg-bytes');
     assert.deepStrictEqual(h.returnCalls[0][2], { username: 'Old Driver' });
     assert.strictEqual(h.lastEdit().payload?.message_id, 555);
-    assert.match(String(h.lastEdit().payload?.text ?? h.lastEdit().text ?? ''), /Old car back — CAR-202612-0400/);
+    assert.match(String(h.lastEdit().payload?.text ?? h.lastEdit().text ?? ''), /ကားအဟောင်း ရုံးပြန်ရောက်ပြီ — CAR-202612-0400/);
     assert.deepStrictEqual(h.lastEdit().payload?.reply_markup, { inline_keyboard: [] });
 
     // draft is cleared after success
@@ -187,10 +187,10 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'legback:leg1', 'cb-1', 555));
     h.svc.fetchPhoto = async () => null;
     await dispatchUpdate(h.svc, photoUpdate('4242', 'file-1'));
-    assert.match(h.last(), /Could not get the photo/);
+    assert.match(h.last(), /ဓာတ်ပုံကို ရယူ၍ မရပါ/);
     assert.strictEqual(h.returnCalls.length, 0);
     await dispatchUpdate(h.svc, messageUpdate('4242', '1300'));
-    assert.match(h.last(), /send a photo of the dashboard odometer/i);
+    assert.match(h.last(), /ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို ပို့ပါ/);
   });
 
   await test('resendActiveAssignments(): old driver who binds later gets the returning-leg card', async () => {
@@ -206,7 +206,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     const edit = h.lastEdit();
     assert.ok(edit, 'the returning card is sent/edited to the old driver');
     assert.strictEqual(edit.payload?.chat_id, '4242', 'old driver chat');
-    assert.match(String(edit.payload?.text ?? edit.text ?? ''), /Old car return — CAR-202612-0400/);
+    assert.match(String(edit.payload?.text ?? edit.text ?? ''), /ကားအဟောင်း ပြန်လွှတ်ရန် — CAR-202612-0400/);
     assert.strictEqual(edit.payload?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data, 'legback:leg1');
   });
 
@@ -229,7 +229,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     older.leg.pendingOdoStage = 'BACK';
     older.leg.pendingOdoAt = new Date(Date.now() - 30_000);
     await dispatchUpdate(older.svc, messageUpdate('4242', 'hello'));
-    assert.match(older.last(), /send a photo of the dashboard odometer/i, 'the newer old-leg draft is restored');
+    assert.match(older.last(), /ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံကို ပို့ပါ/, 'the newer old-leg draft is restored');
   });
 
   await test('T9 restart: a pending RETURNING leg restores the old-leg photo capture', async () => {
@@ -247,7 +247,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activ
     const saved = h.updates.find((u) => u.data?.pendingOdoStage === 'BACK');
     assert.ok(saved, 'old-leg photo is persisted on the leg row');
     assert.match(String(saved.data.pendingOdoPhoto), /^[0-9a-f-]{36}\.jpg$/);
-    assert.match(h.last(), /Send the return odometer reading in km/);
+    assert.match(h.last(), /ပြန်ရောက် odometer ဂဏန်းကို ကီလိုမီတာဖြင့်/);
     await dispatchUpdate(h.svc, messageUpdate('4242', '1300'));
     assert.strictEqual(h.returnCalls.length, 1);
     assert.strictEqual(h.returnCalls[0][1].photo.buffer.toString(), 'jpeg-bytes');

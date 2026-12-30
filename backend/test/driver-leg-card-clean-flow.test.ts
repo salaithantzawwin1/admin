@@ -303,11 +303,29 @@ async function main() {
     assert.strictEqual(card.state, 'ERROR', 'rejected number edits the active card to ERROR');
     assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'error adds no separate bot message');
     assert.ok(w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === cardMsg && /341,000/.test(String(c.payload.text))));
+    assert.strictEqual(w.row.pendingOdoStage, null, 'P4: rejected capture is cleared');
+    assert.strictEqual(w.row.pendingOdoPhoto, null, 'P4: rejected pending photo is cleared');
 
+    // P4: a valid number alone cannot reuse the rejected photo; start a fresh
+    // capture with the same vehicle confirm, then send a FRESH photo + number.
     await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7003 }));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ERROR', 'a number alone after rejection does not record or reuse the old photo');
+    assert.strictEqual(w.row.startOdoKm, null, 'nothing recorded before a fresh photo');
+
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-2', cardMsg));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_PHOTO', 're-armed capture asks for a fresh photo on the same card');
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-10', undefined, { message_id: 7004 }));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_NUMBER', 'fresh photo asks for the number');
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7005 }));
     await flush(60);
     card = w.tracker.find((r) => r.id === card.id);
-    assert.strictEqual(card.state, 'SAVED', 'valid number edits the same card to SAVED');
+    assert.strictEqual(card.state, 'SAVED', 'fresh photo + valid number edits the same card to SAVED');
     assert.strictEqual(w.row.startOdoKm, 341860);
     assert.ok(
       w.calls.some((c) => c.method === 'editMessageMedia' && c.payload.message_id === cardMsg && /Start Odometer/.test(String(c.payload.media))),
@@ -315,10 +333,10 @@ async function main() {
     );
     assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'no success message');
     const inputs = w.tracker.filter((r) => r.role === 'INPUT');
-    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7001, 7002, 7003]);
+    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7001, 7002, 7004, 7005]);
     assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED' && r.deletedAt), 'all driver inputs marked DELETED with deletedAt');
     const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => c.payload.message_id).sort((a, b) => a - b);
-    assert.deepStrictEqual(deleted, [7001, 7002, 7003]);
+    assert.deepStrictEqual(deleted, [7001, 7002, 7004, 7005]);
   });
 
   await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {

@@ -65,6 +65,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) cancelDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) photoTooBig?: string;
   @IsOptional() @IsString() @MaxLength(2000) photoGetFailed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) odoDocumentAsPhoto?: string;
   @IsOptional() @IsString() @MaxLength(2000) photoReceivedAskNumber?: string;
   @IsOptional() @IsString() @MaxLength(2000) photoConfirmText?: string;
   @IsOptional() @IsString() @MaxLength(2000) fixNumberPrompt?: string;
@@ -220,6 +221,11 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryReturnNewTrip?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryStartDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryError?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLiveCarBlock?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryCarHeldBlock?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryOldLegBlock?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryOpenTripBlock?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderStaleCarReturn?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryRejectedOdoNudge?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNudgeOpen?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNudgeReturn?: string;
@@ -1050,6 +1056,11 @@ class FleetBufferDto {
   @IsInt() @Min(0) @Max(240) minutes!: number;
 }
 
+class FleetStaleReturnDto {
+  /** W7 — minutes after effective return end before a live ride reads overdue (0–1440). */
+  @IsInt() @Min(0) @Max(1440) minutes!: number;
+}
+
 @ApiTags('settings')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -1086,6 +1097,19 @@ export class SettingsController {
   @Put('fleet-buffer')
   async setFleetBuffer(@Body() dto: FleetBufferDto, @Req() req) {
     const minutes = await this.timetable.setFleetBufferMinutes(dto.minutes, { userId: req.user.id, username: req.user.username });
+    return { minutes };
+  }
+
+  /** W7 — stale-return threshold (minutes after effective end; default 240). */
+  @Get('fleet-stale-return')
+  async getFleetStaleReturn() {
+    return { minutes: await this.timetable.staleReturnAfterMinutes() };
+  }
+
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Put('fleet-stale-return')
+  async setFleetStaleReturn(@Body() dto: FleetStaleReturnDto, @Req() req) {
+    const minutes = await this.timetable.setStaleReturnAfterMinutes(dto.minutes, { userId: req.user.id, username: req.user.username });
     return { minutes };
   }
 

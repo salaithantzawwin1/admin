@@ -656,6 +656,43 @@ async function main() {
     assert.strictEqual(t.ops.length, 0);
   });
 
+  await test('closeTripManually: a return km above MAX_TRIP_KM (200 km) is rejected without a write', async () => {
+    const t = closer();
+    await assert.rejects(
+      () => t.svc.closeTripManually('r1', { endOdoKm: 341827 }, { userId: 'u-admin', username: 'admin' }),
+      /more than 200 km above the departure reading/,
+    );
+    assert.strictEqual(t.ops.length, 0, 'no assignment/vehicle/request write');
+    assert.strictEqual(t.audits.length, 0, 'no odometer or manual-close audit');
+  });
+
+  await test('closeTripManually: exactly +200 km above departure is still accepted', async () => {
+    const t = closer();
+    await t.svc.closeTripManually('r1', { endOdoKm: 341826 }, { userId: 'u-admin', username: 'admin' });
+    const asg = t.ops.find((o) => o[0] === 'carAssignment.update')![1];
+    assert.strictEqual(asg.endOdoKm, 341826, 'the 200 km boundary is inclusive');
+  });
+
+  await test('closeTripManually: STARTED trip upper bound uses trip-row start mileage', async () => {
+    const t = closer({ startOdoKm: null, startOdoAt: null, trip: { id: 't1', status: 'STARTED', startMileage: 341626 } });
+    await assert.rejects(
+      () => t.svc.closeTripManually('r1', { endOdoKm: 341827 }, { userId: 'u-admin', username: 'admin' }),
+      /more than 200 km above the departure reading/,
+    );
+    assert.strictEqual(t.ops.length, 0);
+  });
+
+  await test('CloseTripModal: warns about and blocks a return km above MAX_TRIP_KM', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/CloseTripModal.tsx'), 'utf8');
+    assert.match(src, /const MAX_TRIP_KM = 200/);
+    assert.match(src, /value > departureKm \+ MAX_TRIP_KM/);
+    assert.match(src, /Manual close cannot accept a trip over/);
+    assert.match(src, /const kmOk = baseOk && !below && !tooFar/);
+    assert.match(src, /disabled=\{saving \|\| !kmOk \|\| !reasonOk\}/);
+  });
+
   await test('closeTripManually: a ride that never left cannot be closed this way', async () => {
     const t = closer({ startOdoKm: null, startOdoAt: null, driverArrivedAt: null });
     await assert.rejects(

@@ -434,11 +434,14 @@ async function main() {
       const sent = h.calls.filter((c) => c.method === 'sendMessage');
       assert.strictEqual(sent.length, 1, 'one message, not "send the photo" + "type the number"');
       const buttons = sent[0].reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
-      assert.deepStrictEqual(buttons, [`odo:ok:${ASSIGN}`, `odo:fix:${ASSIGN}`], 'one tap confirms both halves');
+      assert.strictEqual(buttons.length, 2, 'one tap confirms both halves');
+      assert.ok(buttons[0].startsWith(`odo:ok:${ASSIGN}:`), 'confirm button has the attempt token');
+      assert.ok(buttons[1].startsWith(`odo:fix:${ASSIGN}:`), 'fix button has the attempt token');
+      assert.ok(buttons.every((d: string) => Buffer.byteLength(d, 'ascii') <= 64), 'callback_data fits 64 bytes');
       assert.match(String(sent[0].text), /1,000/, 'the caption number is kept');
 
       // the ✓ tap records it and the gate stamps Ready in the same breath
-      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${ASSIGN}`, 'cb-9', 777));
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, buttons[0], 'cb-9', 777));
       assert.strictEqual(h.photos.length, 1);
       assert.strictEqual(h.photos[0].km, 1000);
       assert.ok(h.photos[0].photo?.buffer?.length, 'the photo sent before the tap is the evidence');

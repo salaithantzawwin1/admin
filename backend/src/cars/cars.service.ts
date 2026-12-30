@@ -16,7 +16,7 @@ import { yangonShort } from '../util/yangon-time';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
-import { driverHasOpenReturnLeg, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, vehicleHasOpenReturnLeg } from './overdue.util';
+import { driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, resolveReturnOverdue, staleReturnAfterMinutesFrom, vehicleHasOpenReturnLeg } from './overdue.util';
 import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS } from './leg-model';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
@@ -569,6 +569,23 @@ export class CarsService {
     }
     (car as typeof car & { legs?: any[] }).legs = legs;
 
+    // W7 — server-computed overdue-return verdict for CarPanel. Uses the same
+    // shared effective end (planned end, ETA, requester delay, shared-group
+    // latest end), STARTED trips included, and the configurable stale threshold.
+    const staleAfter = await staleReturnAfterMinutesFrom(this.timetable);
+    const overdue = car.assignment
+      ? await resolveReturnOverdue(this.prisma, car.assignment, {
+          plannedEnd: car.endDate,
+          sharedTripId: car.sharedTripId,
+          now: new Date(),
+          staleAfterMinutes: staleAfter,
+        })
+      : { overdueReturn: false, effectiveReturnAt: null };
+    (car as typeof car & { overdueReturn?: boolean; effectiveReturnAt?: string | null }).overdueReturn = overdue.overdueReturn;
+    (car as typeof car & { overdueReturn?: boolean; effectiveReturnAt?: string | null }).effectiveReturnAt = overdue.effectiveReturnAt
+      ? overdue.effectiveReturnAt.toISOString()
+      : null;
+
     return car;
   }
 
@@ -825,10 +842,7 @@ export class CarsService {
    * this, so a re-assign cannot land inside the wait.
    */
   private effectiveEnd(plannedEnd: Date, eta?: Date | null, requesterDelayUntil?: Date | null): Date {
-    let end = plannedEnd;
-    if (eta && eta > end) end = eta;
-    if (requesterDelayUntil && requesterDelayUntil > end) end = requesterDelayUntil;
-    return end;
+    return effectiveReturnEnd(plannedEnd, eta, requesterDelayUntil) ?? plannedEnd;
   }
 
   /**
@@ -1091,7 +1105,13 @@ export class CarsService {
     // completeTrip) — the same exemption the conflict checks apply.
     const liveRides = await this.prisma.carAssignment.findMany({
       where: liveRideWhere,
-      select: { vehicleId: true, estimatedReturnAt: true, requesterDelayUntil: true, trip: { select: { status: true } }, request: { select: { carRequest: { select: { endDate: true } } } } },
+      select: {
+        vehicleId: true, releasedAt: true, driverBackAtOfficeAt: true, endOdoAt: true,
+        startOdoKm: true, startOdoAt: true, driverArrivedAt: true, pendingOdoStage: true,
+        estimatedReturnAt: true, requesterDelayUntil: true,
+        trip: { select: { status: true } },
+        request: { select: { carRequest: { select: { endDate: true, sharedTripId: true } } } },
+      },
     });
     // running-late map carries the EFFECTIVE end (planned end vs driver ETA —
     // whichever is later) so a delayed ride keeps covering "now" that long
@@ -1109,6 +1129,16 @@ export class CarsService {
     const heldNow = new Set(liveRides.filter(isHeldRide).map((t) => t.vehicleId));
     // an old car driving back after a swap is still out on the road
     const returningNow = new Set(await openReturnLegVehicleIds(this.prisma));
+    // W7 — same server stale-return flag as Fleet/CarPanel: STARTED trips are
+    // included, using the shared effective end (requester delay + shared group)
+    // and the configurable threshold. Returning legs stay overdue immediately.
+    const staleAfter = await staleReturnAfterMinutesFrom(this.timetable);
+    const overdueNow = new Set<string>(returningNow);
+    for (const t of liveRides) {
+      if (!t.vehicleId) continue;
+      const verdict = await resolveReturnOverdue(this.prisma, t, { now, staleAfterMinutes: staleAfter });
+      if (verdict.overdueReturn) overdueNow.add(t.vehicleId);
+    }
     // A trip past its planned end stays on the card while it is still out:
     // STARTED, an ETA / requester wait still ahead, or a held ride. The planned
     // query above filters endDate > now, so without this the row (and its
@@ -1187,8 +1217,8 @@ export class CarsService {
       return {
         ...v,
         status,
-        // departure recorded, return missing — the badge is IN_USE + still out
-        overdueReturn: heldNow.has(v.id) || returningNow.has(v.id),
+        // W7 — server-computed overdue return (held, STARTED stale, returning leg)
+        overdueReturn: overdueNow.has(v.id),
         bookings: [
           // effective end (planned end vs driver-reported ETA) + the hand-back
           // buffer produce the "likely free from ~HH:mm" hint requesters see
@@ -2241,6 +2271,14 @@ export class CarsService {
       throw new BadRequestException(reason);
     }
 
+    // A recorded return reading is final for the driver's Telegram path; only an
+    // explicit Administration correction may replace it. Blocks a stale confirm
+    // that raced with manual close / another confirm tap.
+    if (stage === 'BACK' && actor?.username === 'driver-telegram' && (a.endOdoKm != null || a.endOdoAt != null)) {
+      const reason = `Return reading is already recorded (${Number(a.endOdoKm ?? 0).toLocaleString()} km) — the trip is closed`;
+      await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+      throw new BadRequestException(reason);
+    }
     if (stage === 'BACK' && a.startOdoKm != null) {
       if (km < a.startOdoKm) {
         const reason = `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`;
@@ -4157,7 +4195,10 @@ export class CarsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({
         where: { id: assignment.id },
-        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null, requesterDelayAskedAt: null },
+        data: {
+          releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null, requesterDelayAskedAt: null,
+          pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null,
+        },
       });
       await tx.carRequest.update({ where: { requestId }, data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'APPROVED' } });
       // the partner that was riding with this one is now alone in its group
@@ -4187,6 +4228,7 @@ export class CarsService {
       });
     });
 
+    await this.discardPendingCaptureAfterCommit(assignment.id, (assignment as any).pendingOdoPhoto ?? null);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_ASSIGNMENT_RELEASED', module: 'CARS', recordId: requestId,
@@ -4195,6 +4237,18 @@ export class CarsService {
     // the DOCUMENT went IN_PROGRESS → APPROVED, not just the assignment
     this.push(requestId);
     return { success: true };
+  }
+
+  /** Drop the in-memory capture and pending file after a lifecycle transaction cleared the columns. */
+  private async discardPendingCaptureAfterCommit(assignmentId: string, photoName?: string | null) {
+    try {
+      const tg: any = this.telegram;
+      if (typeof tg?.discardPendingOdo === 'function') {
+        await tg.discardPendingOdo(assignmentId, { dbAlreadyCleared: true, photoName: photoName ?? null });
+      }
+    } catch {
+      /* the row is already cleared; memory/file cleanup is best effort */
+    }
   }
 
   /**
@@ -4264,7 +4318,10 @@ export class CarsService {
           where: { id: request.carRequest.assignment.id },
           // the requester's wait stays on the row: CANCELLED is read by no
           // conflict/availability query — nothing has to be cleared for it
-          data: { releasedAt: new Date(), estimatedReturnAt: null },
+          data: {
+            releasedAt: new Date(), estimatedReturnAt: null,
+            pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null,
+          },
         });
         await syncLegForAssignment(tx, request.carRequest.assignment.id, {
           actorId: actor.userId, actorName: actor.username, changeType: 'CANCEL',
@@ -4282,6 +4339,12 @@ export class CarsService {
       // (mirrored in the same transaction above)
     });
 
+    if (request.carRequest?.assignment) {
+      await this.discardPendingCaptureAfterCommit(
+        request.carRequest.assignment.id,
+        (request.carRequest.assignment as any).pendingOdoPhoto ?? null,
+      );
+    }
     // §24.7 item 3 — a cancelled APPROVED request no longer needs assignment.
     // Cleanup runs in the background so the cancel response never waits.
     this.telegram.resolveMirrorMessagesInBackground?.({ requestId, notificationTypes: ['APPROVED'] });
@@ -6134,6 +6197,14 @@ export class CarsService {
         `Return reading (${endOdoKm.toLocaleString()} km) cannot be less than the departure reading (${departureKm.toLocaleString()} km)`,
       );
     }
+    // Same plausibility bound as captureOdometer: a manual close is another
+    // odometer write path, so a typo (e.g. one extra digit) must not inflate
+    // mileage and monthly usage past the shared 200 km trip limit.
+    if (departureKm != null && endOdoKm > departureKm + CarsService.MAX_TRIP_KM) {
+      throw new BadRequestException(
+        `Return reading (${endOdoKm.toLocaleString()} km) is more than ${CarsService.MAX_TRIP_KM} km above the departure reading (${departureKm.toLocaleString()} km) — check the number or the vehicle`,
+      );
+    }
 
     const now = new Date();
     const planned = assignment.carRequest?.endDate ?? now;
@@ -6151,6 +6222,12 @@ export class CarsService {
           endOdoAt: now,
           releasedAt: now,
           estimatedReturnAt: null,
+          // W6 — a pending photo/number must never outlive the closed ride
+          pendingOdoStage: null,
+          pendingOdoPhoto: null,
+          pendingOdoFileId: null,
+          pendingOdoKm: null,
+          pendingOdoAt: null,
           // the requester's wait stays on the row (history): the ride is closed,
           // so nothing reads it for availability any more
           // deliberately NOT driverBackAtOfficeAt — see the method comment
@@ -6188,6 +6265,8 @@ export class CarsService {
         actorId: actor.userId, actorName: actor.username, changeType: 'MANUAL_CLOSE',
       });
     });
+
+    await this.discardPendingCaptureAfterCommit(assignment.id, (assignment as any).pendingOdoPhoto ?? null);
 
     const who = { ...(actor.userId ? { userId: actor.userId } : {}), username: actor.username };
     const docNumber = assignment.request.docNumber;

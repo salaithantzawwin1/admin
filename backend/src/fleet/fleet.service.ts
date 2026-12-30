@@ -14,7 +14,7 @@ import { FleetComplianceService, ComplianceViolation } from './compliance.servic
 import { VehiclePhotosService } from './vehicle-photos.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { legModelEnabled } from '../cars/leg-model';
-import { isHeldRide, liveRideWhere, openReturnLegDriverIds, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere } from '../cars/overdue.util';
+import { liveRideWhere, openReturnLegDriverIds, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, resolveReturnOverdue, staleReturnAfterMinutesFrom } from '../cars/overdue.util';
 import { openFerryDriverIds } from '../cars/ferry-availability.util';
 
 /**
@@ -553,13 +553,27 @@ export class FleetService {
     // that car used to read AVAILABLE while it was still on the road.
     const liveRides = await this.prisma.carAssignment.findMany({
       where: liveRideWhere,
-      select: { vehicleId: true, trip: { select: { status: true } } },
+      select: {
+        vehicleId: true, releasedAt: true, driverBackAtOfficeAt: true, endOdoAt: true,
+        startOdoKm: true, startOdoAt: true, driverArrivedAt: true, pendingOdoStage: true,
+        estimatedReturnAt: true, requesterDelayUntil: true,
+        trip: { select: { status: true } },
+        request: { select: { carRequest: { select: { endDate: true, sharedTripId: true } } } },
+      },
     });
     const returningVehicles = await openReturnLegVehicleIds(this.prisma);
     const onRide = new Set([...liveRides.map((t) => t.vehicleId), ...returningVehicles]);
-    // no trip row / NOT_STARTED = departure recorded, return missing; a RETURNING
-    // old leg of a swap is also still out on the road
-    const overdueReturn = new Set([...liveRides.filter(isHeldRide).map((t) => t.vehicleId), ...returningVehicles]);
+    // W7 — ONE server stale-return flag: STARTED trips are included, the
+    // effective end uses requester delay + the shared group's latest end, and
+    // the configurable threshold delays the badge until the return is stale.
+    // A RETURNING old leg of a swap is still out on the road and stays flagged.
+    const staleAfter = await staleReturnAfterMinutesFrom(this.timetable);
+    const overdueReturn = new Set<string>(returningVehicles);
+    for (const t of liveRides) {
+      if (!t.vehicleId) continue;
+      const verdict = await resolveReturnOverdue(this.prisma, t, { now, staleAfterMinutes: staleAfter });
+      if (verdict.overdueReturn) overdueReturn.add(t.vehicleId);
+    }
     return rows.map((v) => {
       const violations = blocked?.get(v.id);
       return {

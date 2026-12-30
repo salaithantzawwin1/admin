@@ -868,18 +868,18 @@ function buildImpactMock() {
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'takeover:leg2', 'cb-to', 999));
     assert.strictEqual(h.takeoverCalls.length, 1);
     assert.deepStrictEqual(h.takeoverCalls[0], ['leg2', { username: 'New Driver' }]);
-    assert.match(h.toast(), /Take Over confirmed/);
+    assert.match(h.toast(), /လက်ခံယူမှု အတည်ပြုပြီး/);
   });
 
   await test('Telegram C4 Take Over collects photo + handover odometer, validates, and keeps draft on bad number', async () => {
     const h = buildTelegramHandover('C4');
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'takeover:leg2', 'cb-to', 999));
-    assert.match(h.toast(), /dashboard odometer photo/);
-    assert.match(h.last(), /Take Over — send a photo of the dashboard odometer/);
+    assert.match(h.toast(), /ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံ/);
+    assert.match(h.last(), /လက်ခံယူရန် — ဒက်ရှ်ဘုတ် odometer/);
     await dispatchUpdate(h.svc, photoUpdate('4242', 'file-9'));
-    assert.match(h.last(), /Send the handover odometer reading/);
+    assert.match(h.last(), /လွှဲပြောင်း odometer ဂဏန်းကို/);
     await dispatchUpdate(h.svc, messageUpdate('4242', '12.5'));
-    assert.match(h.last(), /whole kilometres/);
+    assert.match(h.last(), /ကိန်းပြည့် ကီလိုမီတာ/);
     assert.strictEqual(h.takeoverCalls.length, 0, 'bad number does not call service');
     await dispatchUpdate(h.svc, messageUpdate('4242', '45,210'));
     assert.strictEqual(h.takeoverCalls.length, 1);
@@ -888,7 +888,7 @@ function buildImpactMock() {
     assert.strictEqual(h.takeoverCalls[0][2].km, 45210);
     assert.strictEqual(h.takeoverCalls[0][2].photo.buffer.toString(), 'jpeg-bytes');
     assert.strictEqual(h.sends.length, 1, 'new driver card repainted');
-    assert.match(h.last(), /Take Over complete/);
+    assert.match(h.last(), /လက်ခံယူပြီးပါပြီ/);
   });
 
   await test('Telegram Hand Over callback records confirmation, stamps waiting/done card and toasts', async () => {
@@ -896,17 +896,17 @@ function buildImpactMock() {
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'handover:leg1', 'cb-ho', 555));
     assert.strictEqual(h.ackCalls.length, 1);
     assert.deepStrictEqual(h.ackCalls[0], ['leg1', { username: 'Old Driver' }]);
-    assert.match(h.toast(), /Hand Over recorded/);
+    assert.match(h.toast(), /Hand Over မှတ်တမ်းတင်ပြီး/);
     const edit = h.lastEdit();
     assert.ok(edit, 'old card edited in place');
-    assert.match(String(edit.payload?.text ?? ''), /Hand over recorded/);
+    assert.match(String(edit.payload?.text ?? ''), /Hand Over မှတ်တမ်းတင်ပြီး/);
     assert.deepStrictEqual(edit.payload?.reply_markup, { inline_keyboard: [] });
     assert.strictEqual(h.sends.length, 1, 'new driver card refreshed');
 
     const done = buildTelegramHandover('OLD', { completed: true, assignmentId: 'a1', requestId: 'r1' });
     await dispatchUpdate(done.svc, callbackUpdate('4242', 'handover:leg1', 'cb-ho2', 555));
-    assert.match(done.toast(), /Handover complete/);
-    assert.match(String(done.lastEdit().payload?.text ?? ''), /Handover complete/);
+    assert.match(done.toast(), /လွှဲပြောင်းမှု ပြီးဆုံးပြီး/);
+    assert.match(String(done.lastEdit().payload?.text ?? ''), /လွှဲပြောင်းမှု ပြီးဆုံးပါပြီ/);
   });
 
   await test('Driver handover templates are wired in Settings and Telegram source', async () => {

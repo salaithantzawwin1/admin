@@ -1,8 +1,8 @@
 /**
  * Driver odometer-refusal wording is editable in Settings → Telegram (sysadmin):
- *  - the default text is byte-identical to the hard-coded Burmese sentences
- *    CAR-202612-0036 shipped with (BACK below departure, READY below last
- *    return, generic refusal) — storage must not change the wording;
+ *  - the P4 default text asks for a new number + new dashboard photo (a
+ *    rejected pending capture is cleared, so the old photo can never be reused);
+ *    storage must not change the wording;
  *  - a saved template (system_settings `telegram.odo_reject.templates`) is what
  *    the driver receives: {stage} {km} {startKm} {lastReturnKm} {lastReturnDate}
  *    {reason} are filled, unknown placeholders stay visible;
@@ -39,11 +39,18 @@ const { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates } = require('../src/s
 const BACK_REASON = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
 const READY_REASON = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';
 
-const EXPECTED_BACK = "⚠️ End (ရုံးပြန်ရောက်) Kilo 342,329 km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"342,423 km\" ဖြစ်ပြီး END Kilo က \"342,329 km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n(Return reading (342,329 km) cannot be less than the departure reading (342,423 km))";
+const EXPECTED_BACK = `⚠️ ပြန်ရောက် odometer ဂဏန်း 342,329 km ကို မှတ်တမ်းမတင်နိုင်ပါ
+စထွက်ချိန် odometer ဂဏန်းက "342,423 km" ဖြစ်နေသဖြင့် ပြန်ရောက် ဂဏန်း 342,329 km သည် စထွက်ချိန်ထက် နည်းနေပါသည်။
+မှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။
+(ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)`;
 
-const EXPECTED_READY = "⚠️ Start (ထွက်ခွာ) Kilo 235,211 km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"253,195 km\" (2026-12-05) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n(Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first)";
+const EXPECTED_READY = `⚠️ စထွက်ချိန် odometer ဂဏန်း 235,211 km ကို မှတ်တမ်းမတင်နိုင်ပါ
+ကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက "253,195 km" (2026-12-05) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း 235,211 km သည် ၎င်းထက် နည်းနေပါသည်။
+မှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။
+(Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)`;
 
-const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) Kilo 100 km ကို မှတ်တမ်းတင် မရပါ — Attach a photo of the odometer\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel";
+const EXPECTED_GENERIC = `⚠️ ပြန်ရောက်ချိန် odometer ဂဏန်း 100 km ကို မှတ်တမ်းမတင်နိုင်ပါ — odometer ဓာတ်ပုံကို ပူးတွဲပို့ပါ။
+မှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel`;
 
 (async () => {
   const svc: any = Object.create(TelegramService.prototype);
@@ -69,9 +76,12 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
       rejectGeneric: 'GEN {km} {reason}',
     };
     const t = svc.odoRejectedText('BACK', 342329, BACK_REASON, custom);
-    assert.strictEqual(t, `NOTICE End (ရုံးပြန်ရောက်) 342,329 vs 342,423 ${BACK_REASON} {bogus}`);
+    assert.ok(t.startsWith('NOTICE ပြန်ရောက်ချိန် 342,329 vs 342,423 '), t);
+    assert.ok(t.includes('ပြန်ရောက် odometer ဂဏန်း 342,329 km သည် စထွက်ချိန် odometer ဂဏန်း 342,423 km ထက် နည်းနေပါသည်'), t);
+    assert.ok(t.endsWith(' {bogus}'), t);
+    assert.ok(!t.includes('Return reading'), t);
     const g = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer', custom);
-    assert.strictEqual(g, 'GEN 100 Attach a photo of the odometer');
+    assert.strictEqual(g, 'GEN 100 odometer ဓာတ်ပုံကို ပူးတွဲပို့ပါ။');
     // fillTemplate leaves an unknown slot untouched (a typo must stay visible)
     assert.strictEqual(fillTemplate('x {km} {nope}', { km: '1' }), 'x 1 {nope}');
   });
@@ -129,6 +139,55 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
     assert.strictEqual(effective.belowDeparture, 'MINE {km}');
     const msg = svc.odoRejectedText('BACK', 342329, BACK_REASON, await cfg.getDriverTemplates());
     assert.strictEqual(msg, `MINE 342,329`);
+  });
+
+  await test('legacy saved refusal/English defaults are upgraded at read time without a DB write', async () => {
+    // Production's saved row still holds the pre-P4 wording (photo kept, retype number only)
+    // and old English ferry sentence. normalize/merge must replace only those legacy shapes.
+    const legacySaved = {
+      rejectBelowDeparture: `⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ
+Start Kilo က "{startKm} km" ဖြစ်ပြီး END Kilo က "{km} km" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။
+ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel
+({reason})`,
+      rejectGeneric: `⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ — {reason}
+ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`,
+      rejectRetryPrompt: '⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel',
+      rejectSamePhotoCar: `⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ
+ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။
+({reason})`,
+      ferryReturnPhotoMissing: '(return photo not on file — Administration may ask for it later)',
+      nextTripBlockedToast: '⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — Back at Office အရင်လုပ်ပါ',
+    } as any;
+    const eff = normalizeDriverTemplates(legacySaved) as any;
+    assert.strictEqual(eff.rejectBelowDeparture, DEFAULT_DRIVER_TEMPLATES.rejectBelowDeparture);
+    assert.strictEqual(eff.rejectGeneric, DEFAULT_DRIVER_TEMPLATES.rejectGeneric);
+    assert.strictEqual(eff.rejectRetryPrompt, DEFAULT_DRIVER_TEMPLATES.rejectRetryPrompt);
+    assert.strictEqual(eff.rejectSamePhotoCar, DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoCar);
+    assert.strictEqual(eff.ferryReturnPhotoMissing, DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing);
+    assert.strictEqual(eff.nextTripBlockedToast, DEFAULT_DRIVER_TEMPLATES.nextTripBlockedToast);
+    assert.strictEqual(normalizeDriverTemplates({ issueAskLocation: 'MY-CUSTOM {location}' }).issueAskLocation, 'MY-CUSTOM {location}', 'genuine custom wording is preserved');
+    const t = svc.odoRejectedText('BACK', 342329, BACK_REASON, eff);
+    assert.ok(t.includes('ဓာတ်ပုံအသစ်'), t);
+    assert.ok(!t.includes('ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ'), t);
+    assert.ok(!t.includes('Start Kilo'), t);
+  });
+
+  await test('driver rejection copy is Burmese while the audit/Admin reason stays English and visible', async () => {
+    const tg = fs.readFileSync(path.join(__dirname, '../src/telegram/telegram.service.ts'), 'utf8');
+    assert.ok(tg.includes('await this.auditOdoRejection(assignmentId, pending.stage, km, reason)'), 'raw English reason still audited');
+    assert.ok(tg.includes('reason: driverOdoRejectReason(reason)'), 'driver copy gets Burmese reason');
+    assert.ok(tg.includes('await this.auditOdoRejection(pending.assignmentId, pending.stage, km, reason)'), 'text-path rejection still audited raw');
+    const candidates = [process.env.FRONTEND_SRC, path.join(__dirname, '../../frontend/src'), '/fe/src'].filter(Boolean) as string[];
+    let panel = '';
+    for (const c of candidates) {
+      try { panel = fs.readFileSync(path.join(c, 'components/CarPanel.tsx'), 'utf8'); break; } catch { /* next */ }
+    }
+    assert.ok(panel, 'CarPanel.tsx found');
+    assert.ok(panel.includes("Driver's ${label.toLowerCase()}${km} was rejected — not recorded"), 'Admin panel keeps the rejection line');
+    assert.ok(panel.includes('note: e.reason || undefined'), 'Admin panel keeps the English audit reason note');
+    const t = svc.odoRejectedText('BACK', 342329, BACK_REASON);
+    assert.ok(!t.includes('Return reading (342,329 km)'), 'driver message does not leak the English guard');
+    assert.ok(t.includes('342,329 km') && t.includes('342,423 km'), 'driver message keeps the exact numbers');
   });
 
   await test('source pins: Driver Messages UI edits + saves the templates (moved from Telegram tab); DTO carries the nested object', async () => {

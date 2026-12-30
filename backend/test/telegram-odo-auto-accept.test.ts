@@ -224,7 +224,8 @@ async function main() {
     const card = w.sent().find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes('odo:ok:a1'));
     assert.ok(card, 'confirm card shown');
     assert.match(String(card.payload.text), /Depart/, 'confirm card says next Depart');
-    await dispatchUpdate(w.svc, callbackUpdate(CHAT, 'odo:ok:a1', 'cb-ok', 71));
+    const a1Ok = card.payload.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith('odo:ok:a1:')).callback_data;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, a1Ok, 'cb-ok', 71));
     await flush();
     assert.strictEqual(w.captures.length, 1, 'odo:ok records');
     assert.strictEqual(w.captures[0].km, 45210);
@@ -260,7 +261,8 @@ async function main() {
     const card = w.sent().find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes('odo:ok:a2'));
     assert.ok(card, 'confirm card after photo');
     assert.strictEqual(w.captures.length, 0, 'no record before confirm');
-    await dispatchUpdate(w.svc, callbackUpdate(CHAT, 'odo:ok:a2', 'cb-a2', 73));
+    const a2Ok = card.payload.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith('odo:ok:a2:')).callback_data;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, a2Ok, 'cb-a2', 73));
     await flush();
     assert.strictEqual(w.captures.length, 1);
     assert.strictEqual(w.captures[0].stage, 'READY');
@@ -286,7 +288,8 @@ async function main() {
     assert.strictEqual(w.captures.length, 0, 'confirm required');
     const card = w.sent().find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes('odo:ok:a3'));
     assert.ok(card, 'BACK confirm card shown');
-    await dispatchUpdate(w.svc, callbackUpdate(CHAT, 'odo:ok:a3', 'cb-a3', 74));
+    const a3Ok = card.payload.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith('odo:ok:a3:')).callback_data;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, a3Ok, 'cb-a3', 74));
     await flush();
     assert.strictEqual(w.captures.length, 1);
     assert.strictEqual(w.captures[0].stage, 'BACK');
@@ -338,7 +341,7 @@ async function main() {
     await dispatchUpdate(wMulti.svc, photoUpdate(CHAT, 'file-b', '2000', { message_id: 78 }));
     await flush();
     assert.strictEqual(wMulti.svc.pendingOdoState(CHAT), undefined, 'two live trips -> no guess');
-    assert.ok(wMulti.texts(CHAT).some((t) => /Live trip/.test(t)), 'clear template on multiple live');
+    assert.ok(wMulti.texts(CHAT).some((t) => /ခရီးစဉ် နှစ်ခု/.test(t)), 'clear template on multiple live');
 
     const s1 = makeRow('c1', { sharedTripId: 'g1' });
     const s2 = makeRow('c2', { sharedTripId: 'g1' });
@@ -346,7 +349,7 @@ async function main() {
     await dispatchUpdate(wShared.svc, photoUpdate(CHAT, 'file-c', '2000', { message_id: 79 }));
     await flush();
     assert.strictEqual(wShared.svc.pendingOdoState(CHAT), undefined, 'shared convoy -> no guess');
-    assert.ok(wShared.texts(CHAT).some((t) => /Live trip/.test(t)));
+    assert.ok(wShared.texts(CHAT).some((t) => /ခရီးစဉ် နှစ်ခု/.test(t)));
   });
 
   await test('3D: another live trip blocks Ready/Back taps and pending odometer writes; same group allowed', async () => {
@@ -393,10 +396,109 @@ async function main() {
     assert.ok(w.svc.pendingOdoState(CHAT)?.assignmentId === 'live-b', 'allowed after other trip closed');
   });
 
+  await test('W2: a stale STARTED car trip blocks auto BACK and never stores the photo', async () => {
+    const row = makeRow('stale', {
+      status: 'IN_PROGRESS',
+      endDate: new Date(now - 5 * HOUR),
+    });
+    row.startOdoKm = 1000;
+    row.startOdoAt = new Date(now - 6 * HOUR);
+    row.driverArrivedAt = new Date(now - 6 * HOUR);
+    row.departedAt = new Date(now - 5 * HOUR);
+    row.trip = { status: 'STARTED' };
+    const w = world([row], { stubGate: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-stale', '2000', { message_id: 81 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no car BACK pending armed for stale car');
+    assert.strictEqual(row.pendingOdoStage, null, 'no pending stage written');
+    assert.strictEqual(row.pendingOdoPhoto, null, 'photo not stored for the stale car');
+    assert.strictEqual(w.captures.length, 0, 'no odometer written');
+    assert.ok(w.texts(CHAT).some((t) => t.includes(row.request.docNumber) && /Back at Office/.test(t)), 'stale close guidance names the doc');
+  });
+
+  await test('W2: an open ferry trip consumes the photo before stale car auto BACK', async () => {
+    const row = makeRow('stale2', {
+      status: 'IN_PROGRESS',
+      endDate: new Date(now - 5 * HOUR),
+    });
+    row.startOdoKm = 1000;
+    row.startOdoAt = new Date(now - 6 * HOUR);
+    row.driverArrivedAt = new Date(now - 6 * HOUR);
+    row.departedAt = new Date(now - 5 * HOUR);
+    row.trip = { status: 'STARTED' };
+    const w = world([row], { stubGate: true });
+    const ferryPhotos: any[] = [];
+    w.svc.ferryRef = {
+      hasOpenTrip: async () => true,
+      handlePhoto: async (chatId: string, photo: any, captionKm?: number | null) => {
+        ferryPhotos.push({ chatId, size: photo.buffer.length, captionKm });
+        return true;
+      },
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+    };
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-ferry', '2000', { message_id: 82 }));
+    await flush();
+    assert.strictEqual(ferryPhotos.length, 1, 'open ferry owns the photo');
+    assert.strictEqual(ferryPhotos[0].captionKm, 2000);
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'ferry photo never becomes car BACK pending');
+    assert.strictEqual(row.pendingOdoStage, null);
+    assert.strictEqual(row.pendingOdoPhoto, null);
+  });
+
+  await test('W2: a stale explicit car pending capture yields to an open ferry trip and is cleared', async () => {
+    const row = makeRow('stale3', {
+      status: 'IN_PROGRESS',
+      endDate: new Date(now - 5 * HOUR),
+    });
+    row.startOdoKm = 1000;
+    row.startOdoAt = new Date(now - 6 * HOUR);
+    row.driverArrivedAt = new Date(now - 6 * HOUR);
+    row.departedAt = new Date(now - 5 * HOUR);
+    row.trip = { status: 'STARTED' };
+    row.pendingOdoStage = 'BACK';
+    row.pendingOdoAt = new Date(now - 10 * 60_000);
+    row.pendingOdoKm = 2000;
+    const w = world([row], { stubGate: true });
+    w.svc.pendingOdo.set(CHAT, { assignmentId: 'stale3', stage: 'BACK', at: row.pendingOdoAt.getTime(), km: 2000, auto: true });
+    const ferryPhotos: any[] = [];
+    w.svc.ferryRef = {
+      hasOpenTrip: async () => true,
+      handlePhoto: async (chatId: string, photo: any, captionKm?: number | null) => {
+        ferryPhotos.push({ chatId, captionKm });
+        return true;
+      },
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+    };
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-ferry2', '2000', { message_id: 83 }));
+    await flush();
+    assert.strictEqual(ferryPhotos.length, 1, 'open ferry consumes the photo');
+    assert.strictEqual(row.pendingOdoStage, null, 'stale car pending cleared');
+    assert.strictEqual(row.pendingOdoKm, null, 'stale car pending number cleared');
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no stale memory capture');
+  });
+
+  await test('W2: resumeOdometerCapture ignores released and closed assignments', async () => {
+    const released = makeRow('rel', { status: 'IN_PROGRESS', endDate: new Date(now - HOUR) });
+    released.releasedAt = new Date(now - 30 * 60_000);
+    released.driverBackAtOfficeAt = new Date(now - 30 * 60_000);
+    released.startOdoKm = 1000;
+    const done = makeRow('done', { status: 'COMPLETED', endDate: new Date(now - HOUR) });
+    done.driverArrivedAt = new Date(now - 30 * 60_000);
+    const w = world([released, done]);
+    const resumed = await (w.svc as any).resumeOdometerCapture(CHAT);
+    assert.strictEqual(resumed, null, 'no capture is inferred from a released or closed trip');
+  });
+
   await test('template wiring: new Phase 3 keys exist, editable and used', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
-    const keys = ['odoAutoReadyPrompt', 'odoAutoNoTrip', 'odoDepartNext', 'gateDepartFirstToast', 'nextTripBlockedToast', 'odoOtherTripActive', 'departDoneToast', 'btnDepart'];
+    const keys = ['odoAutoReadyPrompt', 'odoAutoNoTrip', 'odoDepartNext', 'gateDepartFirstToast', 'nextTripBlockedToast', 'odoOtherTripActive', 'reminderStaleCarReturn', 'departDoneToast', 'btnDepart'];
     for (const k of keys) assert.ok(typeof (DEFAULT_DRIVER_TEMPLATES as any)[k] === 'string' && (DEFAULT_DRIVER_TEMPLATES as any)[k].length > 0, `${k} has a default`);
     const srcDir = path.join(__dirname, '..', 'src');
     const dto = fs.readFileSync(path.join(srcDir, 'settings', 'settings.controller.ts'), 'utf8');
@@ -407,7 +509,7 @@ async function main() {
       assert.ok(dto.includes(k + '?:'), `${k} in DTO`);
       assert.ok(settings.includes(k), `${k} in Settings editor`);
     }
-    for (const k of ['odoAutoReadyPrompt', 'odoAutoNoTrip', 'odoDepartNext', 'gateDepartFirstToast', 'nextTripBlockedToast', 'odoOtherTripActive', 'departDoneToast', 'btnDepart']) {
+    for (const k of ['odoAutoReadyPrompt', 'odoAutoNoTrip', 'odoDepartNext', 'gateDepartFirstToast', 'nextTripBlockedToast', 'odoOtherTripActive', 'reminderStaleCarReturn', 'departDoneToast', 'btnDepart']) {
       assert.ok(svc.includes(k), `${k} used by telegram.service`);
     }
     assert.ok(!/Ready ကို အရင်နှိပ်ပါ/.test(DEFAULT_DRIVER_TEMPLATES.bareNumberKept), 'bareNumberKept no longer tells the driver to tap Ready first');

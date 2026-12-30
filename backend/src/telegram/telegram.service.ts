@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, BadRequestException, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { WorkflowStatus } from '@prisma/client';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
@@ -12,7 +13,7 @@ import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
-import { openReturnLegWhere, requestHasOpenReturnLeg } from '../cars/overdue.util';
+import { openReturnLegWhere, requestHasOpenReturnLeg, resolveStaleCarReturn } from '../cars/overdue.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
 import { canTransitionLegCard } from './leg-card-state';
 import { carBookingWindow } from '../cars/ferry-availability-read.util';
@@ -20,6 +21,7 @@ import { getRequesterNoShowInfo } from '../cars/requester-noshow.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
+import { driverIssueReason, driverOdoRejectReason } from '../settings/driver-error-messages';
 import { assertSafeUpload } from '../util/upload-security';
 import {
   cleanupDriverMessages,
@@ -103,6 +105,8 @@ interface LegBackDraft {
 interface CardKeyboard {
   inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
 }
+
+const ODO_OPEN_STATUSES: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
 
 const KEY_TOKEN = 'telegram.bot_token';
 const KEY_ENABLED = 'telegram.enabled';
@@ -661,6 +665,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).msgReceivedAck });
       return;
     }
+    // W5 — a dashboard photo sent as a Telegram document must not be dropped
+    // silently while a car/ferry odometer capture is waiting for a photo.
+    if (u.message?.document) {
+      if (await this.handleOdoDocument(chatId, rec?.id).catch(() => false)) return;
+    }
     // 📸 media album: only the first photo of one media_group_id drives a flow;
     // the rest are stored in the inbound log and ignored (no duplicate captures).
     if (u.message?.media_group_id && u.message?.photo?.length) {
@@ -674,6 +683,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.seenMediaGroups.set(key, nowMs);
+    }
+    // P3 photo routing precedence (one owner per photo):
+    // 1) explicit armed/persisted car capture on a live, non-stale assignment;
+    // 2) open ferry trip; 3) old-leg/handover/issue drafts (below);
+    // 4) auto-derived car capture only when no open ferry exists and not stale.
+    if (u.message?.photo?.length) {
+      const routed = await this.routePhotoToOwner(
+        chatId,
+        u.message.photo,
+        captionKm,
+        rec?.id,
+        u.message.message_id,
+      ).catch((err) => {
+        this.logger.warn(`photo routing failed: ${(err as Error).message}`);
+        return false;
+      });
+      if (routed) return;
     }
     // 🏁 Old car return chat flow — dashboard photo → return odometer.
     let legBackDraft = this.pendingLegBack.get(chatId);
@@ -792,15 +818,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
-    // 🛣️ dashboard photo for an armed Ready / Back-at-office capture
-    // (the photo was just stored too — R2: consumed ≠ lost)
-    if (u.message?.photo?.length && this.pendingOdo.has(chatId)) {
-      await this.markInbound(rec?.id, 'ODOMETER');
-      await this.handleOdoPhoto(chatId, u.message.photo, captionKm, u.message.message_id).catch((err) =>
-        this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
-      );
-      return;
-    }
     // 🛣️ A dashboard photo can arrive with NO capture armed: the window expired,
     // a deploy cleared the in-memory map, or the driver sent it just before the
     // tap. Storing it silently left the bot mute and the trip without its kilo, so
@@ -810,9 +827,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // clear live trip. The photo still needs the odo:ok confirm before any write.
       const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
       if (auto && 'blocked' in auto) {
-        // A blocked car auto-odo reading must not swallow a photo that belongs to
-        // the driver's OPEN ferry trip (the blocked car flow will not store it).
-        if (await this.handleOpenFerryPhoto(chatId, u.message.photo, captionKm, rec?.id)) return;
         const tpl = await this.driverTemplates();
         const msg = this.autoBlockedMessage(tpl, auto);
         await this.markInbound(rec?.id, 'ODOMETER');
@@ -839,10 +853,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         );
         return;
       }
-    }
-    // 🚐 a photo for the driver's open ferry trip (the trip row holds the half-capture)
-    if (u.message?.photo?.length && this.ferryRef) {
-      if (await this.handleOpenFerryPhoto(chatId, u.message.photo, captionKm, rec?.id)) return;
     }
     if (!text) return;
     this.logger.log(`TG text update from ${chatId}: "${text}"`);
@@ -2582,6 +2592,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         startOdoKm: true,
         departedAt: true,
         endOdoKm: true,
+        requestId: true,
         startOdoAt: true,
         endOdoAt: true,
         assignedAt: true,
@@ -2633,7 +2644,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const tpl = await this.driverTemplates();
         const baseText = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
         const text = stage === 'READY' ? `${baseText}\n${tpl.odoDepartNext}` : baseText;
-        const keyboard = this.odoConfirmKeyboard(assignmentId, tpl);
+        const keyboard = this.odoConfirmKeyboard(assignmentId, tpl, this.currentOdoToken(chatId));
         if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, text, 'CONFIRM', keyboard);
         else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
@@ -2933,9 +2944,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async pendingPhotoFromDb(assignmentId: string): Promise<{ buffer: Buffer; size: number } | null> {
     const row = await this.prisma.carAssignment
-      .findUnique({ where: { id: assignmentId }, select: { pendingOdoPhoto: true } })
+      .findUnique({ where: { id: assignmentId }, select: { pendingOdoPhoto: true, pendingOdoStage: true, pendingOdoAt: true } })
       .catch(() => null);
-    return row?.pendingOdoPhoto ? this.readPendingPhoto(row.pendingOdoPhoto) : null;
+    if (!row?.pendingOdoPhoto) return null;
+    // P4: a photo is pending only while its stage is still armed and fresh; a
+    // rejected/cleared capture must never be read back as active input.
+    if (!row.pendingOdoStage || !['READY', 'BACK'].includes(row.pendingOdoStage)) return null;
+    if (!row.pendingOdoAt || Date.now() - new Date(row.pendingOdoAt).getTime() > ODO_FILE_TTL_MS) return null;
+    if (await this.pendingPhotoRejected(assignmentId)) return null;
+    return this.readPendingPhoto(row.pendingOdoPhoto);
   }
 
   /**
@@ -2947,12 +2964,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const since = new Date(Date.now() - ODO_FILE_TTL_MS);
     const a = await this.prisma.carAssignment
       .findFirst({
-        where: { pendingOdoStage: { not: null }, pendingOdoAt: { gte: since }, driver: { telegramChatId: chatId } },
+        where: {
+          pendingOdoStage: { in: ['READY', 'BACK'] },
+          pendingOdoAt: { gte: since },
+          releasedAt: null,
+          request: { status: { in: ODO_OPEN_STATUSES } },
+          driver: { telegramChatId: chatId },
+        },
         orderBy: { pendingOdoAt: 'desc' },
-        select: { id: true, pendingOdoStage: true, pendingOdoAt: true, pendingOdoPhoto: true, pendingOdoKm: true },
+        select: {
+          id: true, pendingOdoStage: true, pendingOdoAt: true, pendingOdoPhoto: true, pendingOdoKm: true,
+          releasedAt: true, request: { select: { status: true } },
+        },
       })
       .catch(() => null);
-    if (!a?.pendingOdoStage || !a.pendingOdoAt) return null;
+    if (!a?.pendingOdoStage || !a.pendingOdoAt || !['READY', 'BACK'].includes(a.pendingOdoStage)) return null;
+    const status = a.request?.status;
+    if (a.releasedAt != null || (status && !ODO_OPEN_STATUSES.includes(status))) {
+      await this.clearPending(a.id).catch(() => undefined);
+      return null;
+    }
     const entry: OdoPending = {
       assignmentId: a.id,
       stage: a.pendingOdoStage === 'READY' ? 'READY' : 'BACK',
@@ -2963,6 +2994,124 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (a.pendingOdoKm != null) entry.km = a.pendingOdoKm;
     this.pendingOdo.set(chatId, entry);
     return entry;
+  }
+
+  /**
+   * Whether an armed capture still belongs to a ride that may be recorded.
+   * Manual close / cancel / release end the ride; a live departure past the
+   * stale cutoff is refused (W2/P3); a legacy janitor-released row with an
+   * IN_PROGRESS request and a start reading remains a late-return gap.
+   */
+  private async pendingCaptureCheck(
+    assignmentId: string,
+  ): Promise<{ ok: boolean; stale: boolean; doc?: string }> {
+    const row = await (this.prisma as any).carAssignment
+      ?.findUnique?.({
+        where: { id: assignmentId },
+        select: {
+          releasedAt: true,
+          driverBackAtOfficeAt: true,
+          endOdoKm: true,
+          endOdoAt: true,
+          startOdoKm: true,
+          startOdoAt: true,
+          driverArrivedAt: true,
+          pendingOdoStage: true,
+          estimatedReturnAt: true,
+          requesterDelayUntil: true,
+          trip: { select: { status: true } },
+          request: {
+            select: {
+              status: true,
+              docNumber: true,
+              carRequest: { select: { endDate: true, sharedTripId: true } },
+            },
+          },
+        },
+      })
+      .catch(() => null);
+    if (!row) return { ok: false, stale: false };
+    if (row.endOdoKm != null || row.endOdoAt != null) return { ok: false, stale: false };
+    const status = row.request?.status;
+    if (status && ['CANCELLED', 'REJECTED', 'COMPLETED'].includes(status)) return { ok: false, stale: false };
+    if (row.releasedAt != null) {
+      return { ok: status === 'IN_PROGRESS' && row.startOdoKm != null, stale: false };
+    }
+    if (!status || ODO_OPEN_STATUSES.includes(status as WorkflowStatus)) {
+      const stale = await resolveStaleCarReturn(this.prisma, row).catch(() => ({ stale: false, doc: '—' }));
+      if (stale.stale) return { ok: false, stale: true, doc: stale.doc };
+    }
+    return { ok: true, stale: false };
+  }
+
+  /** Latest driver-rejection time for this request — older inbound messages cannot be reused. */
+  private async odoRejectionCutoff(requestId?: string | null): Promise<Date | null> {
+    if (!requestId) return null;
+    const auditLog = (this.prisma as any).auditLog;
+    if (typeof auditLog?.findFirst !== 'function') return null;
+    const row = await auditLog
+      .findFirst({
+        where: { action: 'CAR_ODOMETER_REJECTED', module: 'CARS', recordId: requestId },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      })
+      .catch(() => null);
+    return row?.createdAt ? new Date(row.createdAt) : null;
+  }
+
+  /** True when the assignment's pending photo is already kept as rejected evidence. */
+  private async pendingPhotoRejected(assignmentId: string): Promise<boolean> {
+    const auditLog = (this.prisma as any).auditLog;
+    if (typeof auditLog?.findFirst !== 'function') return false;
+    const row = await (this.prisma as any).carAssignment
+      ?.findUnique?.({
+        where: { id: assignmentId },
+        select: { requestId: true, pendingOdoPhoto: true },
+      })
+      .catch(() => null);
+    if (!row?.requestId || !row.pendingOdoPhoto) return false;
+    const rejected = await auditLog
+      .findFirst({
+        where: {
+          action: 'CAR_ODOMETER_REJECTED',
+          module: 'CARS',
+          recordId: row.requestId,
+          newValue: { path: ['photoName'], equals: row.pendingOdoPhoto },
+        },
+        select: { id: true },
+      })
+      .catch(() => null);
+    return !!rejected;
+  }
+
+  /**
+   * Atomically consume a confirm attempt before capture. The pending stage is
+   * changed to CLAIMED by one conditional UPDATE, so a second parallel tap
+   * (same process or another worker) cannot pass. On rejection the whole
+   * pending capture is cleared (P4) so the driver sends a new photo and number.
+   */
+  private async claimPendingOdo(assignmentId: string, pending: OdoPending): Promise<'db' | 'memory' | null> {
+    const model = this.prisma.carAssignment as any;
+    if (typeof model.updateMany === 'function') {
+      const res = await model
+        .updateMany({
+          // P4: consume this exact attempt, not just any BACK/READY capture on
+          // the assignment. A newer photo/number gets a new pendingOdoAt, so an
+          // old in-flight tap can never claim the newer attempt.
+          where: {
+            id: assignmentId,
+            pendingOdoStage: pending.stage,
+            pendingOdoAt: new Date(pending.at),
+          },
+          data: { pendingOdoStage: 'CLAIMED' },
+        })
+        .catch(() => null);
+      return res?.count === 1 ? 'db' : null;
+    }
+    const key = `${assignmentId}:${pending.stage}:${pending.at}`;
+    if (this.odoClaimInFlight.has(key)) return null;
+    this.odoClaimInFlight.add(key);
+    return 'memory';
   }
 
   /** Drop a capture: memory, the row's pending columns and the file on disk. */
@@ -3008,12 +3157,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private autoBlockedMessage(tpl: DriverTemplates, auto: { blocked: string; doc?: string }): string {
     if (auto.blocked === 'DEPART_FIRST') return tpl.gateDepartFirstToast;
     if (auto.blocked === 'NOTED_FIRST') return tpl.gateNotedFirstToast;
+    if (auto.blocked === 'STALE_CAR_RETURN') return fillTemplate(tpl.reminderStaleCarReturn, { doc: auto.doc ?? '—' });
     return fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
   }
 
   private async resolveAutoOdoTrip(
     chatId: string,
-  ): Promise<{ assignment: any; stage: 'READY' | 'BACK' } | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST'; doc?: string } | null> {
+  ): Promise<
+    | { assignment: any; stage: 'READY' | 'BACK' }
+    | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST' | 'STALE_CAR_RETURN'; doc?: string; assignmentId?: string }
+    | null
+  > {
     if (process.env.CAR_PHASE3_AUTO === '0') return null;
     const OPEN = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
     const driver = await this.prisma.driver
@@ -3039,8 +3193,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           driverArrivedAt: true,
           departedAt: true,
           startOdoKm: true,
+          startOdoAt: true,
           endOdoKm: true,
+          endOdoAt: true,
+          pendingOdoStage: true,
+          estimatedReturnAt: true,
+          requesterDelayUntil: true,
           assignedAt: true,
+          trip: { select: { status: true } },
           request: {
             select: {
               docNumber: true,
@@ -3073,7 +3233,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (windowOver(t)) return { blocked: 'DEPART_FIRST', doc };
         return null; // started/Ready but not departed yet and window open: no auto BACK
       }
-      if (windowOver(t) && t.endOdoKm == null) return { assignment: t, stage: 'BACK' };
+      if (windowOver(t) && t.endOdoKm == null) {
+        const stale = await resolveStaleCarReturn(this.prisma, t).catch(() => ({ stale: false }));
+        if (stale.stale) return { blocked: 'STALE_CAR_RETURN', doc, assignmentId: t.id };
+        return { assignment: t, stage: 'BACK' };
+      }
       return null;
     }
     // no unreleased live row: window-over gap on a released booking still open
@@ -3100,15 +3264,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return lines.join('\n');
   }
 
-  private odoConfirmKeyboard(assignmentId: string, tpl: DriverTemplates): CardKeyboard {
+  private odoConfirmKeyboard(assignmentId: string, tpl: DriverTemplates, token: string): CardKeyboard {
     return {
       inline_keyboard: [
         [
-          { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
-          { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
+          { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}:${token}` },
+          { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}:${token}` },
         ],
       ],
     };
+  }
+
+  /**
+   * Short attempt token for the confirm/fix buttons (P4): ties a card to one
+   * pending attempt. Telegram allows 64 bytes of callback_data, so the token
+   * stays <=20 ASCII bytes (base36 timestamp + 6-char attempt digest).
+   */
+  private odoAttemptToken(pending: Pick<OdoPending, 'assignmentId' | 'at' | 'photo'>): string {
+    const at = Number(pending.at) || 0;
+    const digest = createHash('sha256')
+      .update(`${pending.assignmentId}:${at}:${pending.photo?.size ?? 0}`)
+      .digest('hex')
+      .slice(0, 6);
+    return `${at.toString(36)}${digest}`;
+  }
+
+  private currentOdoToken(chatId: string): string {
+    const pending = this.pendingOdo.get(chatId);
+    return pending ? this.odoAttemptToken(pending) : '';
   }
 
   /**
@@ -3160,9 +3343,33 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * odometer — makes the pairing.
    */
   private async handleOdoCallback(data: string, chatId: string, callbackId: string) {
-    const [, action, assignmentId] = data.split(':');
+    const [, action, assignmentId, token] = data.split(':');
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending || pending.assignmentId !== assignmentId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
+      return;
+    }
+    const captureState = await this.pendingCaptureCheck(assignmentId);
+    if (!captureState.ok) {
+      if (captureState.stale) {
+        await this.discardPendingOdo(assignmentId).catch(() => this.clearPending(assignmentId));
+      } else {
+        await this.clearPending(assignmentId);
+      }
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
+      if (captureState.stale) {
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: fillTemplate((await this.driverTemplates()).reminderStaleCarReturn, { doc: captureState.doc ?? '—' }),
+        });
+      }
+      return;
+    }
+    // P4: a tap with a missing/expired/wrong attempt token (an older card or a
+    // newer photo/number invalidation) fails harmlessly and leaves the live
+    // pending attempt untouched.
+    const expectedToken = this.odoAttemptToken(pending);
+    if (!token || token !== expectedToken) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
       return;
     }
@@ -3178,13 +3385,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     const cleanMode = await this.cleanCardsEnabledFor(pending.stage, assignmentId);
     if (action === 'fix') {
-      this.pendingOdo.set(chatId, { ...pending, km: undefined });
-      void Promise.resolve()
-        .then(async () => {
-          await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { pendingOdoKm: null } });
-          await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
-        })
-        .catch(() => undefined);
+      // P4: odo:fix consumes the old attempt atomically too. Only the first
+      // tap can clear the number and rotate pendingOdoAt (new token); a second
+      // tap on the old card gets the expired toast and writes nothing.
+      const nowMs = Date.now();
+      const model = this.prisma.carAssignment as any;
+      if (typeof model.updateMany === 'function') {
+        const res = await model
+          .updateMany({
+            where: {
+              id: assignmentId,
+              pendingOdoStage: pending.stage,
+              pendingOdoAt: new Date(pending.at),
+            },
+            data: {
+              pendingOdoStage: pending.stage,
+              pendingOdoKm: null,
+              pendingOdoAt: new Date(nowMs),
+            },
+          })
+          .catch(() => null);
+        if (res?.count !== 1) {
+          await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
+          return;
+        }
+      } else {
+        const key = `${assignmentId}:${pending.stage}:${pending.at}`;
+        if (this.odoClaimInFlight.has(key)) {
+          await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
+          return;
+        }
+        this.odoClaimInFlight.add(key);
+      }
+      this.pendingOdo.set(chatId, { ...pending, km: undefined, at: nowMs });
+      // The old attempt key is dead once pendingOdoAt rotates; drop it so the
+      // memory fallback does not keep keys for the life of the process.
+      this.odoClaimInFlight.delete(`${assignmentId}:${pending.stage}:${pending.at}`);
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).fixNumberToast });
       const fixText = (await this.driverTemplates()).fixNumberPrompt;
       if (cleanMode) await this.editLegCardState(chatId, assignmentId, pending.stage, fixText, 'ASK_NUMBER');
@@ -3195,6 +3432,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const photo = pending.photo ?? (await this.pendingPhotoFromDb(assignmentId));
     if (km == null || !photo) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmNoNumberToast });
+      return;
+    }
+    const claim = await this.claimPendingOdo(assignmentId, pending);
+    if (!claim) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
       return;
     }
     try {
@@ -3220,21 +3462,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (e) {
       const reason = (e as Error).message || (await this.driverTemplates()).confirmFailedToast;
+      // P4: audit first (so the quarantined photo is kept as rejected evidence),
+      // then clear the pending capture; the old card must not confirm anything.
       await this.auditOdoRejection(assignmentId, pending.stage, km, reason);
+      await this.discardPendingOdo(assignmentId).catch(() => this.clearPending(assignmentId));
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
-      const rejectText = fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason });
+      const rejectText = this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates());
       if (cleanMode) {
-        const tpl = await this.driverTemplates();
-        const keyboard: CardKeyboard = {
-          inline_keyboard: [[{ text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` }]],
-        };
-        await this.editLegCardState(chatId, assignmentId, pending.stage, rejectText, 'ERROR', keyboard);
+        await this.editLegCardState(chatId, assignmentId, pending.stage, rejectText, 'ERROR');
         return;
       }
       await this.call('sendMessage', {
         chat_id: chatId,
         text: rejectText,
       });
+    } finally {
+      if (claim === 'memory') this.odoClaimInFlight.delete(`${assignmentId}:${pending.stage}:${pending.at}`);
     }
   }
 
@@ -3267,6 +3510,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const trips = await this.prisma.carAssignment.findMany({
       where: {
         driverId: driver.id,
+        releasedAt: null,
+        endOdoKm: null,
+        request: { status: { in: ODO_OPEN_STATUSES } },
         OR: [{ driverBackAtOfficeAt: { gte: since } }, { driverArrivedAt: { gte: since } }],
       },
       orderBy: { assignedAt: 'desc' },
@@ -3278,11 +3524,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         driverArrivedAt: true,
         driverBackAtOfficeAt: true,
         releasedAt: true,
-        request: { select: { carRequest: { select: { endDate: true } } } },
+        request: { select: { status: true, carRequest: { select: { endDate: true } } } },
       },
     }).catch(() => []);
     const now = Date.now();
     for (const t of trips) {
+      if (t.releasedAt != null || t.endOdoKm != null) continue;
+      if (t.request?.status && !ODO_OPEN_STATUSES.includes(t.request.status)) continue;
       // The window is over — released, or the planned end has passed. A photo that
       // arrives after that is the RETURN reading: the car is home, and if the
       // departure kilo is missing too, the earlier reading is the one that got lost.
@@ -3310,7 +3558,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private async recentOdoNumber(
     chatId: string,
-    a: { assignedAt: Date | null; startOdoAt: Date | null; endOdoAt: Date | null },
+    a: { requestId?: string | null; assignedAt: Date | null; startOdoAt: Date | null; endOdoAt: Date | null },
   ): Promise<number | null> {
     const floor = [
       a.assignedAt?.getTime() ?? 0,
@@ -3318,6 +3566,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       a.endOdoAt?.getTime() ?? 0,
       Date.now() - 6 * 60 * 60_000,
     ];
+    const sinceMs = Math.max(...floor);
+    const cutoff = await this.odoRejectionCutoff(a.requestId);
+    const afterRejection = cutoff != null && cutoff.getTime() >= sinceMs;
     const row = await this.prisma.telegramInboundMessage
       .findFirst({
         where: {
@@ -3328,7 +3579,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           kind: { in: ['TEXT', 'PHOTO'] },
           announcementId: null,
           text: { not: null },
-          receivedAt: { gte: new Date(Math.max(...floor)) },
+          receivedAt: afterRejection ? { gt: cutoff! } : { gte: new Date(sinceMs) },
         },
         orderBy: { receivedAt: 'desc' },
         select: { text: true },
@@ -3337,6 +3588,47 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // 4+ digits: a 1-3 digit stray is a quantity, not a dashboard reading
     const digits = (row?.text ?? '').replace(/[,\s]/g, '');
     return /^\d{4,7}$/.test(digits) ? Number(digits) : null;
+  }
+
+  /**
+   * P3 photo routing precedence (one owner per photo). Returns true when the
+   * photo was consumed or answered by a clear stale-car/ferry instruction.
+   */
+  private async routePhotoToOwner(
+    chatId: string,
+    photos: { file_id: string; file_size?: number }[],
+    captionKm: number | null,
+    inboundId?: string | null,
+    messageId?: number,
+  ): Promise<boolean> {
+    const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId).catch(() => null));
+    if (pending) {
+      const check = await this.pendingCaptureCheck(pending.assignmentId);
+      if (check.ok) {
+        await this.markInbound(inboundId, 'ODOMETER');
+        await this.handleOdoPhoto(chatId, photos, captionKm, messageId).catch((err) =>
+          this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
+        );
+        return true;
+      }
+      if (check.stale) {
+        await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
+        if (this.ferryRef && (await this.ferryRef.hasOpenTrip(chatId).catch(() => false))) {
+          if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId)) return true;
+        }
+        await this.markInbound(inboundId, 'ODOMETER');
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: fillTemplate((await this.driverTemplates()).reminderStaleCarReturn, { doc: check.doc ?? '—' }),
+        });
+        return true;
+      }
+      await this.clearPending(pending.assignmentId);
+    }
+    if (this.ferryRef && (await this.ferryRef.hasOpenTrip(chatId).catch(() => false))) {
+      if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId)) return true;
+    }
+    return false;
   }
 
   /**
@@ -3363,6 +3655,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * W5 — the driver sent the dashboard photo as a Telegram *document* instead of
+   * a Photo. We do not ingest document bytes; reply clearly with the next step
+   * when an odometer capture is waiting (car pending/auto, old-leg/handover/issue
+   * photo step, or an open ferry trip).
+   */
+  private async handleOdoDocument(chatId: string, inboundId?: string | null): Promise<boolean> {
+    let waiting = this.pendingOdo.has(chatId);
+    if (!waiting) {
+      waiting =
+        this.pendingLegBack.has(chatId) ||
+        this.pendingHandover.get(chatId)?.step === 'PHOTO' ||
+        this.pendingIssue.get(chatId)?.step === 'PHOTO';
+    }
+    if (!waiting && this.ferryRef) {
+      waiting = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
+    }
+    if (!waiting) waiting = !!(await this.loadPending(chatId).catch(() => null));
+    if (!waiting) waiting = !!(await this.resolveAutoOdoTrip(chatId).catch(() => null));
+    if (!waiting) return false;
+    await this.markInbound(inboundId, 'ODOMETER');
+    await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).odoDocumentAsPhoto });
+    return true;
+  }
+
+  /**
    * Driver sent the dashboard photo: keep it until the number arrives — unless the
    * number came with it as the caption, in which case the reading is recorded now.
    */
@@ -3374,6 +3691,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ) {
     const pending = this.pendingOdo.get(chatId);
     if (!pending) return;
+    const captureState = await this.pendingCaptureCheck(pending.assignmentId);
+    if (!captureState.ok) {
+      if (captureState.stale) {
+        await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
+      } else {
+        await this.clearPending(pending.assignmentId);
+      }
+      return;
+    }
     // Phase 3D guard: reject before fetching/storing/tracking when another trip is live.
     const blocked = await this.checkOdoGuard(pending.assignmentId);
     if (blocked) {
@@ -3416,7 +3742,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const km = captionKm;
         this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true);
         const text = this.autoConfirmText(tpl, pending.stage, km);
-        const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
+        const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
         if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
         else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
@@ -3432,7 +3758,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const text = pending.auto
         ? this.autoConfirmText(tpl, pending.stage, pending.km)
         : [fillTemplate(tpl.photoConfirmText, { km: pending.km.toLocaleString() }), ...(pending.stage === 'READY' ? [tpl.odoDepartNext] : [])].join('\n');
-      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
+      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
       if (cleanMode) {
         await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
         return;
@@ -3456,7 +3782,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleIssueText(chatId: string, draft: IssueDraft, text: string) {
     const tpl = await this.driverTemplates();
     const value = text.trim();
-    const skip = /^skip$/i.test(value);
+    const skip = /^(skip|ကျော်)$/i.test(value);
     if (draft.step === 'LOCATION') {
       draft.location = skip ? undefined : value.slice(0, 500);
       draft.step = 'PHOTO';
@@ -3499,7 +3825,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
       await this.call('sendMessage', { chat_id: chatId, text: tpl.issueReported });
     } catch (e) {
-      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || tpl.issueReportFailed });
+      await this.call('sendMessage', { chat_id: chatId, text: driverIssueReason((e as Error).message, tpl.issueReportFailed) });
     }
   }
 
@@ -4066,12 +4392,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * earlier trip's photo must not become this trip's evidence).
    */
   private async recentOdoPhoto(chatId: string, assignmentId: string): Promise<{ buffer: Buffer; size: number } | null> {
-    const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId }, select: { assignedAt: true } });
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: { assignedAt: true, requestId: true },
+    });
     if (!a) return null;
     const windowStart = new Date(Date.now() - 6 * 60 * 60_000);
     const since = a.assignedAt && a.assignedAt > windowStart ? a.assignedAt : windowStart;
+    const cutoff = await this.odoRejectionCutoff(a.requestId ?? null);
+    const afterRejection = cutoff != null && cutoff.getTime() >= since.getTime();
     const row = await this.prisma.telegramInboundMessage.findFirst({
-      where: { chatId, kind: 'PHOTO', photoFileId: { not: null }, announcementId: null, receivedAt: { gte: since } },
+      where: {
+        chatId,
+        kind: 'PHOTO',
+        photoFileId: { not: null },
+        announcementId: null,
+        receivedAt: afterRejection ? { gt: cutoff! } : { gte: since },
+      },
       orderBy: { receivedAt: 'desc' },
       select: { photoFileId: true },
     });
@@ -4084,6 +4421,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // P8 — a capture survives a deploy: the row still says which trip is waiting
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending) return false;
+    const captureState = await this.pendingCaptureCheck(pending.assignmentId);
+    if (!captureState.ok) {
+      if (captureState.stale) {
+        await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: fillTemplate((await this.driverTemplates()).reminderStaleCarReturn, { doc: captureState.doc ?? '—' }),
+        });
+        return true;
+      }
+      await this.clearPending(pending.assignmentId);
+      return false;
+    }
     const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     if (text === '/cancel') {
       await this.clearPending(pending.assignmentId);
@@ -4108,9 +4458,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return true;
     }
     // the photo may have arrived BEFORE the tap armed this capture (or before a
-    // re-arm) — it is already in the inbound log, so use it rather than nagging
+    // re-arm) — it is already in the inbound log, so use it rather than nagging.
+    // A rejected photo is evidence for Administration, never fresh driver input.
     let photo: { buffer: Buffer; size: number } | undefined = pending.photo;
-    if (!photo) {
+    const rejectedPending = await this.pendingPhotoRejected(pending.assignmentId).catch(() => false);
+    if (rejectedPending) {
+      photo = undefined;
+      if (pending.photo) this.pendingOdo.set(chatId, { ...pending, photo: undefined, at: Date.now() });
+    }
+    if (!photo && !rejectedPending) {
       photo = (await this.recentOdoPhoto(chatId, pending.assignmentId).catch(() => null)) ?? undefined;
       if (!photo) photo = (await this.pendingPhotoFromDb(pending.assignmentId)) ?? undefined;
       if (photo) this.pendingOdo.set(chatId, { ...pending, photo, at: Date.now() });
@@ -4147,7 +4503,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const tpl = await this.driverTemplates();
       this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true);
       const text = this.autoConfirmText(tpl, pending.stage, km);
-      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
+      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
       if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
       else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
       return true;
@@ -5084,7 +5440,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const driver = normalizeDriverTemplates(driverTpl);
     const stageWord = stage === 'READY' ? driver.odoStageStart : driver.odoStageEnd;
     const templates = { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric };
-    const base = { stage: stageWord, km: km.toLocaleString(), reason };
+    // Driver copy is always Burmese, even though the raw English reason stays
+    // on the audit row / Admin Web UI (CAR_ODOMETER_REJECTED).
+    const base = { stage: stageWord, km: km.toLocaleString(), reason: driverOdoRejectReason(reason) };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
     const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
     if (m) {
@@ -5163,14 +5521,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           fillTemplate(pending.stage === 'READY' ? (await this.driverTemplates()).recordSuccessReady : (await this.driverTemplates()).recordSuccessBack, { km: km.toLocaleString() }),
       });
     } catch (e) {
-      // keep the capture armed so the driver can correct the number
-      this.armOdo(chatId, pending.assignmentId, pending.stage, photo, undefined);
       const reason = (e as Error).message || (await this.driverTemplates()).odoFailFallback;
       // The driver saw this ⚠️ in Telegram — now Administration must see it too:
       // without a trail the desk learned about a stuck capture only when the
       // driver phoned (CAR-202612-0029: 235,211 rejected against the typo'd
       // 253,195 departure, trip parked IN_PROGRESS with nobody knowing why).
       await this.auditOdoRejection(pending.assignmentId, pending.stage, km, reason);
+      // P4: a rejection clears the pending capture (row, leg mirror, memory and
+      // non-evidence file); the audit above keeps the photo as rejected evidence.
+      await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
       const rejectText = this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates());
       if (cleanMode) {
         await this.editLegCardState(chatId, pending.assignmentId, pending.stage, rejectText, 'ERROR');
@@ -5645,6 +6004,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * throws on failure; memory and the pending photo file are only touched after
    * the DB update succeeds.
    */
+  /** Clear every dangling car pending capture for a driver after a ferry starts. */
+  async discardDanglingCarPendingForDriver(driverId: string): Promise<void> {
+    const model: any = (this.prisma as any)?.carAssignment;
+    if (typeof model?.findMany !== 'function') return;
+    const rows = await model
+      .findMany({ where: { driverId, pendingOdoStage: { not: null } }, select: { id: true } })
+      .catch(() => []);
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!row?.id) continue;
+      await this.discardPendingOdo(row.id).catch(() => this.clearPending(row.id));
+    }
+  }
+
   async discardPendingOdo(
     assignmentId: string,
     opts?: { dbAlreadyCleared?: boolean; photoName?: string | null },
@@ -8789,6 +9161,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private static readonly ODO_TTL_MS = 3 * 60 * 60_000;
   /** 🛣️ odometer capture armed for this chat: waiting for the photo, then the kilo. */
   private pendingOdo = new Map<string, OdoPending>();
+  /** Fallback confirm-claim lock for unit mocks without carAssignment.updateMany. */
+  private odoClaimInFlight = new Set<string>();
   /** 📸 one media album (media_group_id) is handled once per chat for 10 minutes. */
   private seenMediaGroups = new Map<string, number>();
   /**

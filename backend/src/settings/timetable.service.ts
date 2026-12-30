@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
+import { staleReturnAfterMinutes, STALE_RETURN_AFTER_KEY } from '../cars/overdue.util';
 
 /**
  * Company Time Table — the office hours used company-wide.
@@ -180,6 +181,30 @@ export class TimetableService {
     const row = await this.prisma.systemSetting.findUnique({ where: { key: FLEET_BUFFER_KEY } });
     const n = row?.value == null ? NaN : Number(JSON.parse(row.value));
     return Number.isFinite(n) && n >= 0 && n <= 240 ? n : DEFAULT_FLEET_BUFFER_MINUTES;
+  }
+
+  /** W7 — minutes after the effective return end before a live ride reads overdue.
+   *  Default 240 (4 hours); 0 = flag as soon as the effective end passes. */
+  async staleReturnAfterMinutes(): Promise<number> {
+    return staleReturnAfterMinutes(this.prisma);
+  }
+
+  /** Set the stale-return threshold (0–1440 minutes). Audited. */
+  async setStaleReturnAfterMinutes(minutes: number, actor: { userId: string; username: string }): Promise<number> {
+    const n = Math.round(Number(minutes));
+    if (!Number.isFinite(n) || n < 0 || n > 1440) throw new BadRequestException('Stale return threshold must be 0–1440 minutes');
+    const before = await this.staleReturnAfterMinutes();
+    await this.prisma.systemSetting.upsert({
+      where: { key: STALE_RETURN_AFTER_KEY },
+      update: { value: JSON.stringify(n) },
+      create: { key: STALE_RETURN_AFTER_KEY, value: JSON.stringify(n) },
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'FLEET_STALE_RETURN_UPDATED', module: 'SETTINGS', recordId: STALE_RETURN_AFTER_KEY,
+      oldValue: { minutes: before }, newValue: { minutes: n },
+    });
+    return n;
   }
 
   /** Set the hand-back buffer (0–240 minutes; 0 disables the hint). */

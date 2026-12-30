@@ -10,6 +10,7 @@ import { fillTemplate } from '../settings/odo-reject-templates';
 import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/yangon-time';
 
 import { resolveDriverTemplates } from '../settings/driver-templates';
+import { driverFerryReason } from '../settings/driver-error-messages';
 /**
  * P7 — the two ferry notifications of docs/FERRY_TRIP_PLAN.md §11, wired exactly
  * as §11.2 (stall card + driver reminder + 24 h auto-cancel) and §11.3 (17:40
@@ -221,7 +222,12 @@ export class FerryRemindersService {
       // Wording comes from Settings -> Driver Messages (same cache pattern as
       // FerryTelegramService); values are escaped — the card is sent as HTML.
       const tpl = await this.driverTpl();
-      const reason = escapeHtml(trip.rejectedOdoReason ?? tpl.ferryRejectedReasonFallback);
+      // The stored/audit reason is English for Administration; the driver gets Burmese.
+      const reason = escapeHtml(
+        trip.rejectedOdoReason
+          ? driverFerryReason(trip.rejectedOdoReason)
+          : tpl.ferryRejectedReasonFallback,
+      );
       const text = fillTemplate(tpl.ferryRejectedOdoNudge, { vehicleNo, km, reason });
       const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries

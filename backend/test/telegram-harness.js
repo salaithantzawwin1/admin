@@ -182,6 +182,17 @@ const photoUpdate = (chatId, fileId = 'file-9', caption, extra = {}) => ({
   },
 });
 
+const documentUpdate = (chatId, fileName = 'odometer.jpg', extra = {}) => ({
+  update_id: 1,
+  message: {
+    message_id: extra.message_id ?? 3,
+    chat: { id: chatIdOf(chatId) },
+    from: { id: chatIdOf(chatId), username: 'tester', first_name: 'Tester' },
+    document: { file_id: 'doc-9', file_name: fileName, mime_type: 'image/jpeg' },
+    ...extra,
+  },
+});
+
 const callbackUpdate = (chatId, data, callbackId = 'cb-1', messageId, extra = {}) => ({
   update_id: 1,
   callback_query: {
@@ -208,5 +219,6 @@ module.exports = {
   dispatchUpdates,
   messageUpdate,
   photoUpdate,
+  documentUpdate,
   callbackUpdate,
 };

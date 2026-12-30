@@ -189,11 +189,14 @@ async function main() {
       const card = h.calls.find((c) => c.payload?.reply_markup);
       assert.ok(card, 'a confirm card is sent');
       const buttons = card.payload.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
-      assert.deepStrictEqual(buttons, [`odo:ok:${ASSIGN}`, `odo:fix:${ASSIGN}`]);
+      assert.strictEqual(buttons.length, 2);
+      assert.ok(buttons[0].startsWith(`odo:ok:${ASSIGN}:`), 'confirm button carries the attempt token');
+      assert.ok(buttons[1].startsWith(`odo:fix:${ASSIGN}:`), 'fix button carries the attempt token');
+      assert.ok(buttons.every((d: string) => Buffer.byteLength(d, 'ascii') <= 64), 'callback_data fits 64 bytes');
       assert.strictEqual(h.captures.length, 0, 'the pairing is the driver\'s call');
 
       // tapping ✓ records it and clears the pending row
-      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${ASSIGN}`, 'cb-1', 71));
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, buttons[0], 'cb-1', 71));
       assert.strictEqual(h.captures.length, 1);
       assert.strictEqual(h.captures[0].km, 341363);
       assert.strictEqual(h.captures[0].stage, 'BACK');

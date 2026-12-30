@@ -38,7 +38,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
 const { TelegramService } = require('../src/telegram/telegram.service');
 const {
-  bindTelegramApi, dispatchUpdate, photoUpdate, withTelegramConfig,
+  bindTelegramApi, dispatchUpdate, photoUpdate, documentUpdate, withTelegramConfig,
 } = require('./telegram-harness');
 
 const PHOTO = Buffer.from('fake-jpeg');
@@ -81,7 +81,21 @@ function makeDb() {
         return rows.map(({ id, vehicleNo, brandModel, currentMileage }) => ({ id, vehicleNo, brandModel, currentMileage }));
       },
     },
-    carAssignment: { findMany: async () => [] },
+    carAssignment: {
+      findMany: async () => [],
+      findFirst: async ({ where }: any) =>
+        where?.driverId && db.liveCar && db.liveCar.driverId === where.driverId ? db.liveCar : null,
+    },
+    carTripLeg: {
+      findFirst: async ({ where }: any) => {
+        const leg = db.returningLeg;
+        if (!leg) return null;
+        if (where?.driverId && leg.driverId !== where.driverId) return null;
+        if (where?.status && leg.status !== where.status) return null;
+        if (where?.driverBackAtOfficeAt === null && leg.driverBackAtOfficeAt != null) return null;
+        return leg;
+      },
+    },
     ferryTrip: {
       findFirst: async ({ where }: any) => {
         const trip = db.trips.find((t) => t.driverId === where.driverId && t.status === where.status);
@@ -186,6 +200,7 @@ function makeHarness(seed: (db: any) => void) {
   seed(db);
   const ferry = makeFerry(db);
   const sent: any[] = [];
+  const cleanup: string[] = [];
   const telegram: any = {
     ferryRef: null,
     sendRaw: async (chatId: string, text: string, extra: any = {}) => {
@@ -193,6 +208,9 @@ function makeHarness(seed: (db: any) => void) {
       return true;
     },
     mirrorToUser: async () => undefined,
+    discardDanglingCarPendingForDriver: async (driverId: string) => {
+      cleanup.push(driverId);
+    },
   };
   const permissions: any = { usersWithPermissions: async () => ['admin-1'] };
   const notifications: any = {
@@ -204,7 +222,7 @@ function makeHarness(seed: (db: any) => void) {
   const build = () => new FerryTelegramService(db.prisma, ferry, telegram, notifications, permissions);
   const bot = build();
   bot.wire();
-  return { db, ferry, telegram, notifications, bot, build, sent, last: () => sent[sent.length - 1] };
+  return { db, ferry, telegram, notifications, bot, build, sent, cleanup, last: () => sent[sent.length - 1] };
 }
 
 async function main() {
@@ -255,6 +273,133 @@ async function main() {
     const empty = makeHarness((db) => db.driver(CHAT));
     await empty.bot.handleCommand(CHAT);
     assert.match(empty.last().text, /အားနေသော ကား မရှိပါ/);
+  });
+
+  // ---- W2: one driver, one trip — a live car trip blocks the ferry picker/pick ----
+  await test('W2: /ferry hides the picker while a car trip is out, and names the doc + car in Burmese', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.liveCar = {
+      id: 'car-live', driverId: 'drv-' + CHAT, releasedAt: null, driverBackAtOfficeAt: null,
+      endOdoAt: null, startOdoKm: 1000, startOdoAt: new Date(), driverArrivedAt: new Date(),
+      pendingOdoStage: null, trip: { status: 'STARTED' },
+      request: { docNumber: 'CAR-202612-0105' }, vehicle: { vehicleNo: '5P8390' },
+    };
+    await h.bot.handleCommand(CHAT);
+    assert.strictEqual(h.sent.length, 1, 'one guided message, no picker');
+    assert.ok(!h.last().extra.reply_markup, 'no ferry picker while the car trip is open');
+    assert.match(h.last().text, /CAR-202612-0105/);
+    assert.match(h.last().text, /5P8390/);
+    assert.match(h.last().text, /Back at Office/);
+    assert.ok(h.last().text.includes('/ferry'));
+    assert.ok(!/is on a car assignment/i.test(h.last().text), 'no raw English guard');
+    assert.strictEqual(h.ferry.calls.length, 0, 'FerryService.startForDriver is not called');
+  });
+
+  await test('W2: a Noted/Ready car assignment that has not left is not offered for /ferry', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.liveCar = {
+      id: 'car-held', driverId: 'drv-' + CHAT, releasedAt: null, driverBackAtOfficeAt: null,
+      endOdoAt: null, startOdoKm: null, startOdoAt: null, driverArrivedAt: null,
+      pendingOdoStage: null, trip: { status: 'NOT_STARTED' },
+      request: { docNumber: 'CAR-202612-0106' }, vehicle: { vehicleNo: '2P2942' },
+    };
+    await h.bot.handleCommand(CHAT);
+    assert.ok(!h.last().extra.reply_markup, 'no picker before the held assignment is released');
+    assert.match(h.last().text, /CAR-202612-0106/);
+    assert.match(h.last().text, /Administration/);
+    assert.match(h.last().text, /သတ်မှတ်ထားဆဲ/);
+    assert.strictEqual(h.ferry.calls.length, 0);
+  });
+
+  await test('W2: an old picker card cannot start a ferry trip while a car trip is live', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.liveCar = {
+      id: 'car-live', driverId: 'drv-' + CHAT, releasedAt: null, driverBackAtOfficeAt: null,
+      endOdoAt: null, startOdoKm: 1000, startOdoAt: new Date(), driverArrivedAt: new Date(),
+      pendingOdoStage: null, trip: { status: 'STARTED' },
+      request: { docNumber: 'CAR-202612-0105' }, vehicle: { vehicleNo: '5P8390' },
+    };
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(h.ferry.calls.length, 0, 'startForDriver is never reached');
+    assert.match(h.last().text, /CAR-202612-0105/);
+    assert.match(h.last().text, /Back at Office/);
+    assert.ok(h.last().text.includes('/ferry'));
+  });
+
+  await test('W2: an open ferry trip blocks a second pick from an old card', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    const started = h.ferry.calls.filter((c) => c[0] === 'startForDriver').length;
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(h.ferry.calls.filter((c) => c[0] === 'startForDriver').length, started, 'no second trip started');
+    assert.match(h.last().text, /မပိတ်ရသေးသော ဖယ်ရီခရီးစဉ်/);
+  });
+
+  await test('W2: an old RETURNING leg blocks /ferry before the picker and gives Burmese guidance', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.returningLeg = {
+      id: 'leg-old', driverId: 'drv-' + CHAT, status: 'RETURNING', driverBackAtOfficeAt: null,
+    };
+    await h.bot.handleCommand(CHAT);
+    assert.strictEqual(h.sent.length, 1, 'one guided message, no picker');
+    assert.ok(!h.last().extra.reply_markup, 'no ferry picker while the old car is returning');
+    assert.match(h.last().text, /ကားအဟောင်း/);
+    assert.match(h.last().text, /Back at Office/);
+    assert.ok(h.last().text.includes('/ferry'));
+    assert.strictEqual(h.ferry.calls.length, 0, 'FerryService.startForDriver is not called');
+  });
+
+  await test('W2: a stale ferry:pick callback is blocked while the old car leg is RETURNING', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.returningLeg = {
+      id: 'leg-old', driverId: 'drv-' + CHAT, status: 'RETURNING', driverBackAtOfficeAt: null,
+    };
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(h.ferry.calls.length, 0, 'startForDriver is never reached');
+    assert.match(h.last().text, /ကားအဟောင်း/);
+    assert.match(h.last().text, /Back at Office/);
+  });
+
+  await test('W2: a successful ferry start clears dangling car pending captures for the driver', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.deepStrictEqual(h.cleanup, ['drv-' + CHAT], 'dangling car pending cleared after startForDriver');
+  });
+
+  await test('W2: a service-level English guard is translated for the driver', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.ferry.startForDriver = async () => {
+      throw new Error('Driver 4242 is still bringing an old car back to the office — finish that first');
+    };
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.match(h.last().text, /ကားအဟောင်းကို ရုံးသို့ ပြန်ပို့ရန်/);
+    assert.ok(!/still bringing/i.test(h.last().text), 'no raw English service guard');
   });
 
   await test('the pick opens the row and takes the car; the photo and number arrive in either order', async () => {
@@ -484,7 +629,8 @@ async function main() {
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
     await h.bot.handleText(CHAT, '45210');
     await h.bot.handleText(CHAT, '100');
-    assert.match(h.last().text, /⛔ .*cannot be less than the departure/);
+    assert.match(h.last().text, /⛔ .*စထွက်ချိန် odometer ဂဏန်း.*ထက် နည်းနေပါသည်/);
+    assert.ok(!/cannot be less than/i.test(h.last().text), 'no raw English ferry guard');
     assert.strictEqual(h.db.trips[0].status, 'OPEN');
     assert.strictEqual(h.db.trips[0].endOdoKm, null);
   });
@@ -642,6 +788,56 @@ async function main() {
     assert.strictEqual(ferryPhotos[0].captionKm, 180749, 'the caption number reaches the ferry handler');
     assert.strictEqual(ferryPhotos[0].chatId, CHAT);
     assert.deepStrictEqual(marks, [['row-1', 'ODOMETER']], 'the inbound row is marked handled once');
+  });
+
+  await test('W5: ferry preflight keys are editable defaults and used by the ferry bot', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
+    const keys = ['ferryLiveCarBlock', 'ferryCarHeldBlock', 'ferryOldLegBlock', 'ferryOpenTripBlock'];
+    for (const k of keys) assert.ok(typeof (DEFAULT_DRIVER_TEMPLATES as any)[k] === 'string' && (DEFAULT_DRIVER_TEMPLATES as any)[k].length > 0, `${k} has a default`);
+    const dto = fs.readFileSync(path.join(__dirname, '../src/settings/settings.controller.ts'), 'utf8');
+    const bot = fs.readFileSync(path.join(__dirname, '../src/cars/ferry-telegram.service.ts'), 'utf8');
+    const fe = path.join(process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src'), 'pages', 'Settings.tsx');
+    const settings = fs.readFileSync(fe, 'utf8');
+    for (const k of keys) {
+      assert.ok(dto.includes(k + '?:'), `${k} in DTO`);
+      assert.ok(settings.includes(k), `${k} in Settings editor`);
+      assert.ok(bot.includes(k), `${k} used by ferry bot`);
+    }
+  });
+
+  await test('W5: a document sent while an open ferry trip waits for a photo gets a clear send-as-Photo reply', async () => {
+    const calls: any[] = [];
+    const marks: any[] = [];
+    let photoCalls = 0;
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma, { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    svc.inbound = {
+      capture: async () => ({ id: 'row-doc', announcementId: null }),
+      markHandled: async (id: string, by: string) => { marks.push([id, by]); },
+    };
+    svc.ferryRef = {
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+      hasOpenTrip: async () => true,
+      handlePhoto: async () => { photoCalls++; return true; },
+    };
+    bindTelegramApi(svc, calls);
+    await dispatchUpdate(svc, documentUpdate(CHAT, 'dashboard.pdf', { caption: '180749', message_id: 13500 }));
+    const sent = calls.filter((c: any) => c.method === 'sendMessage').map((c: any) => String(c.payload?.text ?? ''));
+    assert.ok(sent.some((t: string) => t.includes('Document') && t.includes('Photo')), 'clear Burmese send-as-Photo guidance');
+    assert.strictEqual(photoCalls, 0, 'document is not passed to the ferry photo capture');
+    assert.deepStrictEqual(marks, [['row-doc', 'ODOMETER']], 'inbound document marked handled');
   });
 
   await test('wire() hands the poll loop all six hooks', async () => {

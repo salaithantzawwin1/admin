@@ -457,7 +457,7 @@ async function main() {
     const nudge = w.sent.find((m) => m.text.includes('342,329'));
     assert.ok(nudge, 'the driver is told which number was refused');
     assert.strictEqual(nudge.chat, 'chat-1');
-    assert.ok(nudge.text.includes('cannot be less than the departure reading'), 'and why');
+    assert.ok(nudge.text.includes('ပြန်ရောက် odometer ဂဏန်း 342,329 km သည် စထွက်ချိန် odometer ဂဏန်း 342,423 km ထက် နည်းနေပါသည်'), 'and why, in Burmese');
     assert.ok(nudge.text.startsWith('⏳ <b>သတိပေးချက် — CAR-1234</b>'), 'the car nudge shape: a titled card');
     assert.ok(nudge.text.includes('/cancel'), 'and the way out');
     assert.ok(w.trips[0].rejectedNudgeAt, 'the marker is written after the send');
@@ -506,7 +506,7 @@ async function main() {
     });
     await w.service.ferryStallGuard();
     assert.strictEqual(w.sent.length, 1, 'one message sent');
-    assert.strictEqual(w.sent[0].text, '🚦 <b>TEST-NUDGE CAR-1234</b>\nRefused 9,950 km — bad &amp; &lt;number&gt; — re-send please');
+    assert.strictEqual(w.sent[0].text, '🚦 <b>TEST-NUDGE CAR-1234</b>\nRefused 9,950 km — ဖယ်ရီခရီးစဉ်ကို ဆက်လုပ်မရပါ — Administration ကို အကြောင်းကြားပါ။ — re-send please');
     assert.ok(w.trips[0].rejectedNudgeAt, 'marker written after the send');
   });
 

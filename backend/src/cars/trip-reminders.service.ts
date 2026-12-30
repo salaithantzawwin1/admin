@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
-import { driverHasOpenReturnLeg, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, requestHasOpenReturnLeg, vehicleHasOpenReturnLeg } from './overdue.util';
+import { driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, requestHasOpenReturnLeg, vehicleHasOpenReturnLeg } from './overdue.util';
 import { legModelEnabled, syncLegForAssignment } from './leg-model';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
@@ -101,9 +101,7 @@ export class TripRemindersService {
         /* fall back to the row's own values */
       }
     }
-    let end = planned;
-    for (const t of [eta, delay]) if (t && (!end || t > end)) end = t;
-    return { plannedEnd: planned, end };
+    return { plannedEnd: planned, end: effectiveReturnEnd(planned, eta, delay) };
   }
 
   /** Plan §16 R7 — send a tracked, deduped driver reminder via TelegramService. */

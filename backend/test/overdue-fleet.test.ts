@@ -32,7 +32,9 @@ function test(name: string, fn: () => void | Promise<void>) {
 const { CarsService } = require('../src/cars/cars.service');
 const { findDriverClash } = require('../src/cars/driver-clash.util');
 const { FleetService } = require('../src/fleet/fleet.service');
-const { outOnRoadWhere } = require('../src/cars/overdue.util');
+const { outOnRoadWhere, effectiveReturnEnd, resolveReturnOverdue, DEFAULT_STALE_RETURN_AFTER_MINUTES } = require('../src/cars/overdue.util');
+const fs = require('fs');
+const path = require('path');
 
 const minsAgo = (m: number) => new Date(Date.now() - m * 60000);
 
@@ -40,14 +42,24 @@ const minsAgo = (m: number) => new Date(Date.now() - m * 60000);
 const heldRide = (over: Record<string, unknown> = {}) => ({
   vehicleId: 'v-held', driverId: 'd-held',
   releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null,
-  startOdoKm: 341626, startOdoAt: minsAgo(240), driverArrivedAt: minsAgo(230),
+  startOdoKm: 341626, startOdoAt: minsAgo(420), driverArrivedAt: minsAgo(410),
   estimatedReturnAt: null, trip: null,
-  request: { docNumber: 'CAR-202611-0039', carRequest: { endDate: minsAgo(180), sharedTripId: null } },
+  request: { docNumber: 'CAR-202611-0039', carRequest: { endDate: minsAgo(300), sharedTripId: null } },
+  ...over,
+});
+
+/** A STARTED trip: its trip row says STARTED and departure evidence is recorded. */
+const startedRide = (over: Record<string, unknown> = {}) => ({
+  requestId: 'r-started', vehicleId: 'v-started', driverId: 'd-started',
+  releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null,
+  startOdoKm: 341626, startOdoAt: minsAgo(480), driverArrivedAt: minsAgo(470),
+  estimatedReturnAt: null, requesterDelayUntil: null, trip: { status: 'STARTED' },
+  request: { status: 'IN_PROGRESS', carRequest: { startDate: minsAgo(600), endDate: minsAgo(300), sharedTripId: null } },
   ...over,
 });
 
 /** FleetService with the four queries listVehicles()/listDrivers()/busyDriverIds() make. */
-function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[]; ferryDrivers?: any[] } = {}) {
+function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[]; groupRides?: any[]; ferryDrivers?: any[] } = {}) {
   const rideQueries: any[] = [];
   const prisma: any = {
     vehicle: { findMany: async () => opts.vehicles ?? [] },
@@ -55,6 +67,8 @@ function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[]; ferryDr
     carRequest: { findMany: async () => [] },
     carAssignment: {
       findMany: async (p: any) => {
+        // W7 shared-group lookup runs a second query with sharedTripId.
+        if (p?.where?.request?.carRequest?.sharedTripId) return opts.groupRides ?? [];
         rideQueries.push(p.where);
         return opts.rides ?? [];
       },
@@ -72,9 +86,14 @@ function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[]; ferryDr
 }
 
 /** CarsService with prisma shaped for requesterFleetOverview(). */
-function overview(rides: any[]) {
+function overview(rides: any[], groupRides: any[] = []) {
   const prisma: any = {
-    carAssignment: { findMany: async (p: any) => (p.where.driverBackAtOfficeAt ? [] : rides) },
+    carAssignment: {
+      findMany: async (p: any) => {
+        if (p?.where?.request?.carRequest?.sharedTripId) return groupRides;
+        return p.where.driverBackAtOfficeAt ? [] : rides;
+      },
+    },
     carRequest: { findMany: async () => [] },
     vehicle: { findMany: async () => [{ id: 'v-held', vehicleNo: '9F1213', brandModel: 'HiAce', status: 'IN_USE' }] },
     vehicleUnavailability: { findMany: async () => [] },
@@ -103,7 +122,7 @@ async function main() {
         { id: 'v-held', vehicleNo: '9F1213', status: 'IN_USE' },
         { id: 'v-idle', vehicleNo: '2P2942', status: 'AVAILABLE' },
       ],
-      rides: [{ vehicleId: 'v-held', trip: null }],
+      rides: [heldRide({ vehicleId: 'v-held' })],
     });
     const rows = await t.svc.listVehicles();
     const byId = Object.fromEntries(rows.map((r: any) => [r.id, r]));
@@ -122,6 +141,82 @@ async function main() {
     const [row] = await t.svc.listVehicles();
     assert.strictEqual(row.status, 'IN_USE');
     assert.strictEqual(row.overdueReturn, false, 'the mileage close-out is a different stage');
+  });
+
+  await test('listVehicles: a STARTED trip past the configurable stale threshold reads IN_USE + overdueReturn', async () => {
+    const t = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started' })],
+    });
+    const [row] = await t.svc.listVehicles();
+    assert.strictEqual(row.status, 'IN_USE');
+    assert.strictEqual(row.overdueReturn, true, 'CAR-0105 case: STARTED trip past effective end + 4h is overdue');
+  });
+
+  await test('listVehicles: a STARTED trip inside the 4-hour stale window is not flagged yet', async () => {
+    const t = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started', request: { status: 'IN_PROGRESS', carRequest: { endDate: minsAgo(180), sharedTripId: null } } })],
+    });
+    const [row] = await t.svc.listVehicles();
+    assert.strictEqual(row.overdueReturn, false, '180 minutes past end is below the default 240-minute threshold');
+  });
+
+  await test('listVehicles: requester delay keeps a STARTED trip not overdue until the delay ends', async () => {
+    const t = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started', requesterDelayUntil: new Date(Date.now() + 30 * 60000) })],
+    });
+    assert.strictEqual((await t.svc.listVehicles())[0].overdueReturn, false, 'future requesterDelayUntil extends the effective end');
+    const t2 = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started', requesterDelayUntil: minsAgo(300) })],
+    });
+    assert.strictEqual((await t2.svc.listVehicles())[0].overdueReturn, true, 'past delay + past end + threshold is overdue');
+  });
+
+  await test('listVehicles: shared-group latest end keeps a STARTED trip not overdue while a peer still runs', async () => {
+    const group = 'group-w7';
+    const groupFuture = [{
+      estimatedReturnAt: null, requesterDelayUntil: null,
+      request: { carRequest: { endDate: new Date(Date.now() + 2 * 3600000), sharedTripId: group } },
+    }];
+    const t = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started', request: { status: 'IN_PROGRESS', carRequest: { endDate: minsAgo(400), sharedTripId: group } } })],
+      groupRides: groupFuture,
+    });
+    assert.strictEqual((await t.svc.listVehicles())[0].overdueReturn, false, 'shared group latest end is 2h in the future');
+    const t2 = fleet({
+      vehicles: [{ id: 'v-started', vehicleNo: '9F1213', status: 'IN_USE' }],
+      rides: [startedRide({ vehicleId: 'v-started', request: { status: 'IN_PROGRESS', carRequest: { endDate: minsAgo(400), sharedTripId: group } } })],
+      groupRides: [{ estimatedReturnAt: minsAgo(350), requesterDelayUntil: minsAgo(340), request: { carRequest: { endDate: minsAgo(360), sharedTripId: group } } }],
+    });
+    assert.strictEqual((await t2.svc.listVehicles())[0].overdueReturn, true, 'all shared-group ends are past + threshold');
+  });
+
+  await test('requesterFleetOverview: STARTED stale trip is flagged with the same shared rule', async () => {
+    const t = overview([startedRide({ vehicleId: 'v-held' })]);
+    const [row] = await t.svc.requesterFleetOverview();
+    assert.strictEqual(row.status, 'IN_USE');
+    assert.strictEqual(row.overdueReturn, true, 'requester overview uses the same STARTED stale flag');
+  });
+
+  await test('resolveReturnOverdue: threshold is configurable (0 flags at effective end)', async () => {
+    const row = startedRide({ request: { status: 'IN_PROGRESS', carRequest: { endDate: minsAgo(5), sharedTripId: null } } });
+    const db = { carAssignment: { findMany: async () => [] } };
+    assert.strictEqual((await resolveReturnOverdue(db, row)).overdueReturn, false, 'default 240-minute threshold');
+    assert.strictEqual((await resolveReturnOverdue(db, row, { staleAfterMinutes: 0 })).overdueReturn, true, '0-minute threshold flags right at effective end');
+    assert.strictEqual(DEFAULT_STALE_RETURN_AFTER_MINUTES, 240);
+    const end = effectiveReturnEnd(minsAgo(60), minsAgo(30), new Date(Date.now() + 10 * 60000));
+    assert.ok(end && end.getTime() > Date.now(), 'effective end uses the latest date');
+  });
+
+  await test('CarPanel uses the server overdueReturn/effectiveReturnAt verdict, not a local rideEnd check', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/CarPanel.tsx'), 'utf8');
+    assert.ok(src.includes('const overdueReturn = !!car.overdueReturn;'), 'CarPanel renders the server verdict');
+    assert.ok(src.includes('car.effectiveReturnAt'), 'CarPanel displays the server effective return end');
+    assert.ok(!src.includes('rideEnd.getTime() < Date.now()'), 'CarPanel no longer computes its own overdue timestamp');
   });
 
   await test('listDrivers: a STARTED trip past its planned end keeps ON_TRIP + the live ETA pill data', async () => {

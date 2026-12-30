@@ -10,6 +10,8 @@ import { yangonShort } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { SAME_PHOTO_REASON } from './odometer-capture.service';
+import { driverHasOpenReturnLeg, isOutOnRoad, liveRideWhere } from './overdue.util';
+import { driverFerryReason, driverOdoRejectReason } from '../settings/driver-error-messages';
 
 /**
  * `/ferry` in Telegram — the driver's start leg (docs/FERRY_TRIP_PLAN.md §12 P3).
@@ -100,6 +102,14 @@ export class FerryTelegramService {
       return true;
     }
 
+    // W2: a live car trip (or a returning old car) owns the driver first.
+    // Do not show the ferry picker until that car work is closed.
+    const carBlock = await this.liveCarBlockMessage(driver.id);
+    if (carBlock) {
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(carBlock) }));
+      return true;
+    }
+
     const cars = await this.freeCars();
     if (!cars.length) {
       await this.say(chatId, (await this.tpl()).ferryNoCars);
@@ -135,12 +145,28 @@ export class FerryTelegramService {
       return true;
     }
     if (action !== 'pick' || !value) return false;
+    // An old picker card must not start a second trip while a ferry trip is open.
+    const openTrip = await this.openTripOf(driver.id);
+    if (openTrip) {
+      const tp = await this.tpl();
+      await this.say(chatId, fillTemplate(tp.ferryError, { reason: escapeHtml(tp.ferryOpenTripBlock) }));
+      return true;
+    }
+    // W2: repeat the live car preflight on the pick callback (the card may be old).
+    const carBlock = await this.liveCarBlockMessage(driver.id);
+    if (carBlock) {
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(carBlock) }));
+      return true;
+    }
     try {
       await this.ferry.startForDriver(driver.id, value, DRIVER_ACTOR);
     } catch (e) {
-      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason((e as Error).message)) }));
       return true;
     }
+    // W2/P3: a new ferry trip must not be outranked by a dangling car capture
+    // left on a stale/released assignment for this driver.
+    await this.telegram.discardDanglingCarPendingForDriver?.(driver.id).catch(() => undefined);
     await this.say(chatId, (await this.tpl()).ferryAskPhoto);
     return true;
   }
@@ -199,10 +225,10 @@ export class FerryTelegramService {
         const stageWord = startDone ? tp.odoStageEnd : tp.odoStageStart;
         const kmWord = leg.km != null ? leg.km.toLocaleString() : '';
         const tpl = tp.rejectSamePhotoFerry;
-        await this.say(chatId, fillTemplate(tpl, { stage: stageWord, km: kmWord, reason: escapeHtml(msg) }));
+        await this.say(chatId, fillTemplate(tpl, { stage: stageWord, km: kmWord, reason: escapeHtml(driverOdoRejectReason(msg)) }));
         return true;
       }
-      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(msg) }));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason(msg)) }));
       return true;
     }
   }
@@ -241,7 +267,7 @@ export class FerryTelegramService {
       else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
-      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason((e as Error).message)) }));
       return true;
     }
   }
@@ -276,6 +302,54 @@ export class FerryTelegramService {
       where: { telegramChatId: chatId },
       select: { id: true, name: true, status: true },
     });
+  }
+
+  /**
+   * W2 preflight: return the Burmese reason the ferry picker/pick is blocked
+   * while the driver still has live car work. Missing delegates in legacy test
+   * doubles fall through so `FerryService.startForDriver` stays the backstop.
+   */
+  private async liveCarBlockMessage(driverId: string): Promise<string | null> {
+    try {
+      const model: any = this.prisma?.carAssignment;
+      const row =
+        typeof model?.findFirst === 'function'
+          ? await model
+              .findFirst({
+                where: { driverId, ...liveRideWhere },
+                select: {
+                  id: true,
+                  releasedAt: true,
+                  driverBackAtOfficeAt: true,
+                  endOdoAt: true,
+                  startOdoKm: true,
+                  startOdoAt: true,
+                  driverArrivedAt: true,
+                  pendingOdoStage: true,
+                  request: { select: { docNumber: true } },
+                  vehicle: { select: { vehicleNo: true } },
+                  trip: { select: { status: true } },
+                },
+              })
+              .catch(() => null)
+          : null;
+      if (row) {
+        const doc = row.request?.docNumber ?? '—';
+        const vehicleNo = row.vehicle?.vehicleNo ?? '—';
+        const out = row.trip?.status === 'STARTED' || isOutOnRoad(row);
+        const tpl = await this.tpl();
+        return fillTemplate(out ? tpl.ferryLiveCarBlock : tpl.ferryCarHeldBlock, {
+          doc,
+          vehicleNo,
+        });
+      }
+      if (await driverHasOpenReturnLeg(this.prisma, driverId)) {
+        return (await this.tpl()).ferryOldLegBlock;
+      }
+    } catch {
+      /* keep startForDriver as the race-safe backstop */
+    }
+    return null;
   }
 
   private async openTripOf(driverId: string) {

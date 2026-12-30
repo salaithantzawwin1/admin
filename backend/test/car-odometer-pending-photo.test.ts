@@ -42,9 +42,10 @@ function test(name: string, fn: () => void | Promise<void>) {
 const { TelegramService } = require('../src/telegram/telegram.service');
 const { CarsService } = require('../src/cars/cars.service');
 
-const BURMESE_START = 'Start Kilo က';
-const BURMESE_END_CHECK = 'END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ';
-const PHOTO_KEPT = 'ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ';
+const BURMESE_START = 'စထွက်ချိန် odometer ဂဏန်း';
+const BURMESE_END_CHECK = 'စထွက်ချိန်ထက် နည်းနေပါသည်';
+const NEW_PHOTO_REQUIRED = 'ဓာတ်ပုံအသစ်';
+const OLD_PHOTO_UNUSED = 'ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ';
 
 function buildCarsService(prisma: any, audit?: any) {
   const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
@@ -101,17 +102,18 @@ function panelSrc(rel: string): string {
 
 (async () => {
   // ---- 1) Burmese reject sentence ----
-  await test('odoRejectedText BACK below departure -> Burmese with both numbers + photo-kept', async () => {
+  await test('odoRejectedText BACK below departure -> Burmese with both numbers + new photo required', async () => {
     const svc = Object.create(TelegramService.prototype);
     const reason = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
     const t = svc.odoRejectedText('BACK', 342329, reason);
-    assert.ok(t.includes(`${BURMESE_START} "342,423 km"`), t);
-    assert.ok(t.includes(`END Kilo က "342,329 km"`), t);
+    assert.ok(t.includes(`${BURMESE_START}က "342,423 km"`), t);
+    assert.ok(t.includes('ပြန်ရောက် odometer ဂဏန်း 342,329 km'), t);
     assert.ok(t.includes(BURMESE_END_CHECK), t);
-    assert.ok(t.includes(PHOTO_KEPT), t);
+    assert.ok(t.includes(NEW_PHOTO_REQUIRED), t);
+    assert.ok(t.includes(OLD_PHOTO_UNUSED), t);
     assert.ok(t.includes(`/cancel`), t);
-    // the English guard stays, in brackets, for Administration / the audit trail
-    assert.ok(t.includes(`(${reason})`), t);
+    // the driver message is Burmese; the raw English reason stays on the audit row
+    assert.ok(!t.includes('Return reading'), t);
   });
 
   await test('odoRejectedText READY below last return -> Burmese with the last return', async () => {
@@ -120,25 +122,28 @@ function panelSrc(rel: string): string {
     const t = svc.odoRejectedText('READY', 235211, reason);
     assert.ok(t.includes('253,195 km'), t);
     assert.ok(t.includes(BURMESE_START), t);
-    assert.ok(t.includes(PHOTO_KEPT), t);
-    assert.ok(t.includes(`(${reason})`), t);
+    assert.ok(t.includes(NEW_PHOTO_REQUIRED), t);
+    assert.ok(t.includes(OLD_PHOTO_UNUSED), t);
+    assert.ok(!t.includes('Departure reading'), t);
   });
 
-  await test('odoRejectedText same-photo refusal -> new-photo wording, no photo-kept claim', async () => {
+  await test('odoRejectedText same-photo refusal -> new-photo wording, no old-photo reuse', async () => {
     const svc = Object.create(TelegramService.prototype);
     const { SAME_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
     const t = svc.odoRejectedText('BACK', 149575, SAME_PHOTO_REASON);
     assert.ok(t.includes('149,575'), t);
-    assert.ok(!t.includes(PHOTO_KEPT), t);
+    assert.ok(!t.includes(OLD_PHOTO_UNUSED), t);
     assert.ok(t.includes('ပုံအသစ်'), t);
   });
 
-  await test('odoRejectedText generic refusal -> Burmese + reason + photo-kept', async () => {
+  await test('odoRejectedText generic refusal -> Burmese + reason + new photo required', async () => {
     const svc = Object.create(TelegramService.prototype);
     const t = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer');
     assert.ok(t.includes('100 km'), t);
-    assert.ok(t.includes(PHOTO_KEPT), t);
-    assert.ok(t.includes('Attach a photo of the odometer'), t);
+    assert.ok(t.includes(NEW_PHOTO_REQUIRED), t);
+    assert.ok(t.includes(OLD_PHOTO_UNUSED), t);
+    assert.ok(t.includes('odometer ဓာတ်ပုံကို ပူးတွဲပို့ပါ။'), t);
+    assert.ok(!t.includes('Attach a photo'), t);
   });
 
   // ---- 2/3) pending photo endpoint + reuse — real temp upload tree ----

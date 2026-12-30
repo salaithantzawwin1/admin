@@ -461,19 +461,19 @@ async function main() {
   await test('Report Issue chat flow templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
     const expected: Record<string, string> = {
       btnReportIssue: '🔧 Report Issue',
-      issueAskLocation: '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.',
-      issueAskPhoto: '📸 Send a photo of the dashboard or breakdown (or type Skip).',
-      issueAskEndOdo: '🔢 Send the car A end odometer reading in km (or type Skip).',
-      issueAskLocationFirst: 'Send the location first (text), or type Skip.',
-      issueAskEndOdoNumber: 'Send the end odometer number (km), or type Skip.',
-      issuePhotoTooBig: 'Photo too large (max 5 MB). Send a smaller photo or type Skip.',
-      issuePhotoGetFailed: 'Could not get the photo — send it again or type Skip.',
-      issueEndOdoNeedsPhoto: 'A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.',
-      issueEndOdoInvalid: 'Enter the car A end odometer as whole kilometres (or type Skip).',
-      issueReported: '✅ Issue reported — waiting for Administration to assign a replacement car.',
-      issueReportFailed: 'Could not report issue',
-      issueCancelled: 'Report Issue cancelled.',
-      issueStartToast: 'Send the location…',
+      issueAskLocation: '🔧 ပြဿနာ တင်ပြရန် — ကားပျက်သွားသည့် နေရာကို ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip ဟု ရိုက်ပါ)။ ရပ်ရန် /cancel ကို ရိုက်ပါ။',
+      issueAskPhoto: '📸 ဒက်ရှ်ဘုတ် သို့မဟုတ် ပျက်စီးသည့်နေရာ၏ ဓာတ်ပုံကို ပို့ပါ (သို့မဟုတ် ကျော်ရန် Skip ဟု ရိုက်ပါ)။',
+      issueAskEndOdo: '🔢 ကား A ၏ ပြီးဆုံး odometer ဂဏန်းကို ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။',
+      issueAskLocationFirst: 'နေရာကို အရင် စာသားဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။',
+      issueAskEndOdoNumber: 'ပြီးဆုံး odometer ဂဏန်းကို (km) ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။',
+      issuePhotoTooBig: '⚠️ ဓာတ်ပုံ ကြီးလွန်းပါသည် (အများဆုံး 5 MB) — ပိုသေးသော ဓာတ်ပုံ ပို့ပါ သို့မဟုတ် ကျော်ရန် Skip။',
+      issuePhotoGetFailed: '⚠️ ဓာတ်ပုံကို ရယူ၍ မရပါ — ထပ်ပို့ပါ သို့မဟုတ် ကျော်ရန် Skip။',
+      issueEndOdoNeedsPhoto: 'ပြီးဆုံး odometer အတွက် ဓာတ်ပုံ လိုအပ်ပါသည် — ဓာတ်ပုံမပါဘဲ တင်ပြရန် Skip ဟု ရိုက်ပါ၊ သို့မဟုတ် /cancel ပြီး ပြဿနာ တင်ပြရန် ကို ပြန်နှိပ်ကာ ဓာတ်ပုံပို့ပါ။',
+      issueEndOdoInvalid: 'ကား A ၏ ပြီးဆုံး odometer ဂဏန်းကို ကိန်းပြည့် ကီလိုမီတာဖြင့် ရိုက်ထည့်ပါ (သို့မဟုတ် ကျော်ရန် Skip)။',
+      issueReported: '✅ ပြဿနာ တင်ပြပြီးပါပြီ — Administration မှ အစားထိုးကားကို စီစဉ်ပေးမည်ကို စောင့်ပါ။',
+      issueReportFailed: 'ပြဿနာ တင်ပြ၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ သို့မဟုတ် Administration ကို အကြောင်းကြားပါ',
+      issueCancelled: 'ပြဿနာ တင်ပြမှုကို ပယ်ဖျက်ပြီးပါပြီ။',
+      issueStartToast: 'နေရာကို ရိုက်ထည့်ပါ…',
     };
     const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
     const settings = fs.readFileSync(path.join(feBase, 'pages', 'Settings.tsx'), 'utf8');

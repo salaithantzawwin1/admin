@@ -518,7 +518,8 @@ async function main() {
       // photo arrives → confirm card → driver taps ✓ — finishes on B only
       await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${B}`, 'cb-restart', 71));
+      const token = h.svc.odoAttemptToken(h.svc.pendingOdoState(CHAT));
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${B}:${token}`, 'cb-restart', 71));
       await flush();
 
       assert.strictEqual(h.captures.length, 1, 'one reading recorded after restart');
@@ -609,13 +610,13 @@ async function main() {
     }
   });
 
-  await test('a rejected reading (BACK < start) writes CAR_ODOMETER_REJECTED and re-arms for a correction', async () => {
+  await test('a rejected reading (BACK < start) writes CAR_ODOMETER_REJECTED and clears the pending capture (P4)', async () => {
     // CAR-202612-0029: start typo 253,195 recorded; the driver's true 235,211
     // BACK reading was refused. The ⚠️ reached the driver but left no trail:
     // Administration could not see why the trip sat IN_PROGRESS. The refusal
     // must now land as a CAR_ODOMETER_REJECTED audit row (stage/km/reason),
-    // the driver still gets his ⚠️, and the capture stays armed so he can
-    // re-send once the desk fixes the start kilo.
+    // the driver still gets his ⚠️, and the rejected pending capture is cleared
+    // so the rejected photo can never be reused (P4).
     const a = tripRow(A, {
       startOdoKm: 253195,
       driverArrivedAt: new Date(now - 2 * HOUR),
@@ -629,6 +630,7 @@ async function main() {
       await flush();
       const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending && pending.stage === 'BACK', 'photo arms the BACK capture');
+      const expectedPhoto = h.store[A].pendingOdoPhoto;
       const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
       h.svc.odoRef.capture = async () => { throw new Error(reason); };
 
@@ -644,11 +646,14 @@ async function main() {
       assert.strictEqual(rejected[0].newValue.km, 235211);
       assert.strictEqual(rejected[0].newValue.reason, reason);
       assert.strictEqual(rejected[0].newValue.via, 'telegram');
-      assert.strictEqual(rejected[0].newValue.photoName, h.store[A].pendingOdoPhoto, 'the refusal audit keeps the photo name for the trip log');
+      assert.strictEqual(rejected[0].newValue.photoName, expectedPhoto, 'the refusal audit keeps the photo name for the trip log');
       assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-0029'), 'open panels repaint at once');
       assert.ok(h.replies().some((t) => t.includes('⚠️')), 'the driver still gets his warning');
-      const rearmed = h.svc.pendingOdoState(CHAT);
-      assert.ok(rearmed, 'capture re-armed so the driver can correct the number');
+      assert.ok(h.replies().some((t) => /ဓာတ်ပုံအသစ်/.test(t)), 'the warning asks for a new dashboard photo');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT), undefined, 'rejected capture is cleared');
+      assert.strictEqual(h.store[A].pendingOdoStage, null, 'pending stage cleared on rejection');
+      assert.strictEqual(h.store[A].pendingOdoPhoto, null, 'pending photo cleared on rejection');
+      assert.strictEqual(h.store[A].pendingOdoKm, null, 'pending km cleared on rejection');
       assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
     } finally {
       h.restore();
@@ -671,13 +676,15 @@ async function main() {
       assert.strictEqual(h.captures.length, 0, 'number alone records nothing');
       await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      const card = h.calls.find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${A}`));
+      const card = h.calls.find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${A}:`));
       assert.ok(card, 'the photo + number pair produces the confirm card');
       assert.strictEqual(h.captures.length, 0, 'nothing recorded before odo:ok');
+      const okData = card.payload.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith(`odo:ok:${A}:`)).callback_data;
+      const expectedPhoto = h.store[A].pendingOdoPhoto;
 
       const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
       h.svc.odoRef.capture = async () => { throw new Error(reason); };
-      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${A}`, 'cb-ok-reject', 71));
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, okData, 'cb-ok-reject', 71));
       await flush();
 
       const rejected = h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED');
@@ -690,10 +697,17 @@ async function main() {
       assert.strictEqual(rejected[0].newValue.km, 235211);
       assert.strictEqual(rejected[0].newValue.reason, reason);
       assert.strictEqual(rejected[0].newValue.via, 'telegram');
-      assert.strictEqual(rejected[0].newValue.photoName, h.store[A].pendingOdoPhoto, 'the confirm-card refusal also keeps the photo name');
+      assert.strictEqual(rejected[0].newValue.photoName, expectedPhoto, 'the confirm-card refusal also keeps the photo name');
       assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-ok-reject'), 'open panels repaint at once');
-      assert.ok(h.replies().some((t) => t.includes(reason)), 'the driver gets the same retry prompt');
-      assert.ok(h.svc.pendingOdoState(CHAT), 'capture stays armed for a retry');
+      const replyTexts = h.calls
+        .filter((c: any) => ['sendMessage', 'editMessageText', 'answerCallbackQuery'].includes(c.method))
+        .map((c: any) => String(c.payload?.text ?? ''));
+      assert.ok(replyTexts.some((t) => t.includes('ပြန်ရောက် odometer ဂဏန်း 235,211 km') && t.includes('စထွက်ချိန် odometer ဂဏန်းက "253,195 km"')), 'driver gets the detailed Burmese rejection');
+      assert.ok(!replyTexts.some((t) => t.includes(reason)), 'raw English reason is not sent to the driver');
+      assert.ok(!h.svc.pendingOdoState(CHAT), 'rejected capture is cleared');
+      assert.strictEqual(h.store[A].pendingOdoStage, null, 'pending stage cleared on rejection');
+      assert.strictEqual(h.store[A].pendingOdoPhoto, null, 'pending photo cleared on rejection');
+      assert.strictEqual(h.store[A].pendingOdoKm, null, 'pending km cleared on rejection');
       assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
     } finally {
       h.restore();

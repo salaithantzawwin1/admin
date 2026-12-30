@@ -137,6 +137,10 @@ interface CarRequest {
   } | null;
   /** §23 Phase B — leg history (old returning vehicle/driver block) */
   legs?: CarTripLeg[];
+  /** W7 — server-computed overdue-return verdict (same rule as Fleet) */
+  overdueReturn?: boolean;
+  /** W7 — server-computed effective return end (planned end, ETA, requester delay, shared group) */
+  effectiveReturnAt?: string | null;
 }
 
 interface CarTripLeg {
@@ -163,6 +167,8 @@ interface Vehicle {
   capacity?: number;
   /** departure recorded, no return yet — the server holds the car IN_USE */
   overdueReturn?: boolean;
+  /** W7 — server-computed effective return end (planned end, ETA, requester delay, shared group) */
+  effectiveReturnAt?: string | null;
 }
 interface Driver {
   id: string;
@@ -1050,29 +1056,12 @@ export function CarPanel({
     if (ok) toast('Return ETA saved — driver & Administration notified');
     setReqEtaBusy(false);
   };
-  // Overdue return = departure recorded (Ready tap / departure km / a STARTED
-  // trip), no return yet, and the EFFECTIVE end (the driver's ⏰ ETA wins when
-  // it is later than the planned end) already passed. Same rule the server's
-  // `isOutOnRoad` + effectiveEnd pair uses to hold the car.
-  const rideDeparted = !!liveAssignment && (
-    liveAssignment.startOdoKm != null ||
-    liveAssignment.startOdoAt != null ||
-    liveAssignment.driverArrivedAt != null ||
-    trip?.status === 'STARTED'
-  );
-  const rideEnd = liveAssignment ? new Date(liveAssignment.estimatedReturnAt ?? car.endDate) : null;
-  const overdueReturn = !!(
-    liveAssignment &&
-    rideDeparted &&
-    !liveAssignment.driverBackAtOfficeAt &&
-    // a recorded BACK reading (OdometerBox) already closes the ride for the
-    // server — `outOnRoadWhere` requires endOdoAt = null — so offering the
-    // manual close here only ever ended in a 409 "already closed"
-    liveAssignment.endOdoAt == null &&
-    rideEnd &&
-    !Number.isNaN(rideEnd.getTime()) &&
-    rideEnd.getTime() < Date.now()
-  );
+  // W7 — the server returns ONE overdue verdict for Fleet and CarPanel. It uses
+  // the shared effective end (planned end, driver ETA, requester delay and the
+  // shared group's latest end), includes STARTED trips, and applies the
+  // configurable stale threshold. CarPanel only renders that verdict.
+  const rideEnd = car.effectiveReturnAt ? new Date(car.effectiveReturnAt) : null;
+  const overdueReturn = !!car.overdueReturn;
   // the departure reading the modal validates against (assignment or trip row)
   const departureKm = liveAssignment?.startOdoKm ?? trip?.startMileage ?? null;
   // Administration fleet-plan controls: cancel or shift time on live requests
@@ -2985,7 +2974,7 @@ export function TripProgress({
         {overdueReturn && (
           <span
             className="px-2 py-0.5 rounded-full border border-red-300 bg-red-50 text-red-700 text-xs font-semibold whitespace-nowrap"
-            title={`Departure recorded, no return — the return window ended ${fmtDateTime(car.assignment?.estimatedReturnAt ?? car.endDate)}`}
+            title={`Departure recorded, no return — the return window ended ${fmtDateTime(car.effectiveReturnAt ?? car.endDate)}`}
           >
             ⚠ Overdue return
           </span>
