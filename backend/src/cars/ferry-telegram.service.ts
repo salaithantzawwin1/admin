@@ -195,12 +195,8 @@ export class FerryTelegramService {
     if (endComplete) return false;
     const waitingNumber = startDone ? !!trip.endOdoPhoto : !!trip.startOdoPhoto;
     if (waitingNumber && captionKm == null) {
-      await this.say(
-        chatId,
-        startDone
-          ? (await this.tpl()).ferryAskNumber
-          : (await this.tpl()).ferryStartNumberMissing,
-      );
+      if (startDone) await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
+      else await this.say(chatId, (await this.tpl()).ferryStartNumberMissing);
       return true;
     }
     try {
@@ -208,7 +204,8 @@ export class FerryTelegramService {
         ? await this.ferry.attachEnd(trip.id, leg, DRIVER_ACTOR, driver.id)
         : await this.ferry.attachStart(trip.id, leg, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, (await this.tpl()).ferryAskNumber);
+        if (startDone) await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
+        else await this.say(chatId, (await this.tpl()).ferryAskNumber);
         return true;
       }
       if (startDone) await this.finishEnd(chatId, trip.id);
@@ -219,7 +216,7 @@ export class FerryTelegramService {
       if (msg === SAME_PHOTO_REASON && startDone) {
         // END leg with no number: the picture cannot close anything — ask for
         // the number, which is what closes the return leg now
-        await this.say(chatId, (await this.tpl()).ferryAskNumber);
+        await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
         return true;
       }
       if (msg === SAME_PHOTO_REASON) {
@@ -415,6 +412,11 @@ export class FerryTelegramService {
 
   private async askNext(chatId: string, trip: { startOdoPhoto: string | null; startOdoKm: number | null }) {
     await this.say(chatId, !trip.startOdoPhoto ? (await this.tpl()).ferryAskPhoto : (await this.tpl()).ferryAskNumber);
+  }
+
+  private async sayReturnNumber(chatId: string, vehicleNo: string) {
+    const tpl = await this.tpl();
+    await this.say(chatId, fillTemplate(tpl.ferryAskReturnNumber, { vehicleNo: escapeHtml(vehicleNo) }));
   }
 
   /**

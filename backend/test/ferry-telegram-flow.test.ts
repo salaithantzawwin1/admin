@@ -581,7 +581,7 @@ async function main() {
 
     await h.bot.handleCommand(CHAT);
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
-    assert.match(h.last().text, /ဂဏန်း/, 'photo-first asks for the number');
+    assert.match(h.last().text, /🔢 CAR-1 ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ/, 'photo-first asks for the number with the vehicle');
     assert.strictEqual(h.db.trips[0].status, 'OPEN');
 
     await h.bot.handleText(CHAT, '45268');
@@ -637,9 +637,9 @@ async function main() {
     await h.bot.handleText(CHAT, '45210');
 
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
-    assert.match(h.last().text, /ဂဏန်း/, 'the first return photo asks for the number');
+    assert.match(h.last().text, /🔢 CAR-1 ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ/, 'the first return photo asks for the number with the vehicle');
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
-    assert.match(h.last().text, /ဂဏန်း/, 'a second one still asks for it — never silence');
+    assert.match(h.last().text, /🔢 CAR-1 ရဲ့ End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ/, 'a second one still asks for it — never silence');
     assert.strictEqual(h.db.trips[0].status, 'OPEN');
   });
 
