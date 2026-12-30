@@ -448,14 +448,14 @@ function buildReplacementMock() {
   await test('Telegram Report Issue collects location, photo and End Odometer', async () => {
     const h = buildTelegramIssue();
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue', 777));
-    assert.match(h.toast(), /Send the location/);
-    assert.match(h.last(), /location where the car broke down/);
+    assert.match(h.toast(), /နေရာကို ရိုက်ထည့်ပါ/);
+    assert.match(h.last(), /ကားပျက်သွားသည့် နေရာကို ရိုက်ထည့်ပါ/);
 
     await dispatchUpdate(h.svc, messageUpdate('4242', 'Highway 2, near mile 5'));
-    assert.match(h.last(), /Send a photo/);
+    assert.match(h.last(), /ဓာတ်ပုံကို ပို့ပါ/);
 
     await dispatchUpdate(h.svc, photoUpdate('4242', 'file-9'));
-    assert.match(h.last(), /end odometer/);
+    assert.match(h.last(), /ပြီးဆုံး odometer ဂဏန်းကို/);
 
     await dispatchUpdate(h.svc, messageUpdate('4242', '45,210'));
     assert.strictEqual(h.issueCalls.length, 1, 'issueRef called once');
@@ -466,25 +466,25 @@ function buildReplacementMock() {
     assert.strictEqual(details.location, 'Highway 2, near mile 5');
     assert.strictEqual(details.endOdoKm, 45210);
     assert.strictEqual(details.photo.buffer.toString(), 'jpeg-bytes');
-    assert.match(h.last(), /Issue reported/);
+    assert.match(h.last(), /ပြဿနာ တင်ပြပြီးပါပြီ/);
   });
 
   await test('Telegram Report Issue skip path and /cancel', async () => {
     const h = buildTelegramIssue();
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue', 777));
     await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
-    assert.match(h.last(), /Send a photo/);
+    assert.match(h.last(), /ဓာတ်ပုံကို ပို့ပါ/);
     await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
-    assert.match(h.last(), /end odometer/);
+    assert.match(h.last(), /ပြီးဆုံး odometer ဂဏန်းကို/);
     await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
     assert.strictEqual(h.issueCalls.length, 1);
     assert.deepStrictEqual(h.issueCalls[0][3], {}, 'no details when all skipped');
-    assert.match(h.last(), /Issue reported/);
+    assert.match(h.last(), /ပြဿနာ တင်ပြပြီးပါပြီ/);
 
     const c = buildTelegramIssue();
     await dispatchUpdate(c.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue2', 777));
     await dispatchUpdate(c.svc, messageUpdate('4242', '/cancel'));
-    assert.match(c.last(), /cancelled/);
+    assert.match(c.last(), /ပယ်ဖျက်ပြီးပါပြီ/);
     assert.strictEqual(c.issueCalls.length, 0, '/cancel clears draft without reporting');
   });
 

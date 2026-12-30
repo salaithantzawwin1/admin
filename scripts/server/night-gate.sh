@@ -142,6 +142,7 @@ if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" "
     -v "$DIR/backend/test:/app/test:ro" \
     -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
     -v "$DIR/frontend/src:/fe/src:ro" \
+    -v "$DIR/frontend/src:/frontend/src:ro" \
     -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
     -e CLAMAV_HOST=ams-test-clamav-1 \
     -e CLAMAV_ENABLED=true \
@@ -207,6 +208,7 @@ if [ -z "${GATE_SUITES:-}" ] && [ "$GATE_RC" = "0" ]; then
       -v "$DIR/backend/test:/app/test:ro" \
       -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
       -v "$DIR/frontend/src:/fe/src:ro" \
+      -v "$DIR/frontend/src:/frontend/src:ro" \
       -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
       -e CLAMAV_HOST=ams-test-clamav-1 \
       -e CLAMAV_ENABLED=true \
