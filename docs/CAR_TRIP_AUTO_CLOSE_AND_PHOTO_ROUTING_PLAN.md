@@ -1,8 +1,28 @@
 # Car Trip Auto-Close, Stale-Return Handoff & Telegram Photo Routing — Implementation Plan
 
-Status: proposed (docs-only, not implemented) — updated 2026-12-30 with live Testing findings (§9)
+Status: proposed (docs-only, not implemented) — updated 2026-12-30 with live Testing findings (§9), edge-case checks (§11), and progress tracker
 Date: 2026-12-30
 Owner: Administration / Fleet (AMS)
+
+## Progress tracker (updated 2026-12-30)
+
+| Item | Status | Evidence / next step |
+| --- | --- | --- |
+| Plan created and linked | Done | Commit `4d41dd6`; linked from `CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §24.15 |
+| Testing live pass 1 (human-error matrix) | Done | §9; gate 166/166 + Phase1 8/8; human-error matrix 19 pass / 4 fail; recorded in `1c4eea5` |
+| Weakness register W1–W4 | Done | §10; commit `7e5ad34`; current update adds W5 and edge-case results |
+| Testing edge-case pass 2 | Done | §11; 8 pass / 1 fail (W5 confirmed) |
+| Production read-only risk scan | Done | §11.3; no Production data changed |
+| W1 rejected-photo reuse fix | Open / not implemented | P4 first: clear pending on reject, fresh photo required, attempt token, reject wording |
+| W2 `/ferry` live-car preflight | Open / not implemented | P2/P3: no picker while old car trip is live; guided close first; photo owner precedence |
+| W3 late return photo after number-first close | Open / not implemented | P3/P4: attach within agreed window and audit, or reply clearly; window = open question 4 |
+| W4 live Ferry E2E repair | Open / not implemented | P5: real image fixture, dynamic odometer values, current D2 assertions, fix harness; add to Testing gate |
+| W5 document-as-photo edge case | Open / not implemented | P3/P4: accept valid image documents or reply clearly; no silent drop; see §10–§11 |
+| `MAX_TRIP_KM = 200` policy/config | Open — business decision | §11.2 and open question 5; make configurable if outstation >200 km is possible |
+| CAR-0105 / 2P2942 data repair | Awaiting approval | §5 runbook; not executed |
+| Production deploy of fixes | Not started | Separate approval after Testing verification; backup/migration check/rollback target required |
+
+Progress log: `4d41dd6` plan created; `1c4eea5` Testing findings §9; `7e5ad34` weakness register §10; this update adds W5, edge-case pass §11, and this tracker.
 
 Related plans and records:
 
@@ -217,6 +237,8 @@ Tests are written first for Phases 1–4 and must fail against current code, the
 2. Should the `/ferry` handoff automatically resume the ferry picker after the old car closes, or tell the driver to send `/ferry` again? (Plan default: ask for `/ferry` again; no hidden state.)
 3. Approve the manual data repair in §5 for CAR-202612-0105’s wrong end photo and the missing 30-Dec-2026 2P2942 ferry entry.
 4. How long after a return number closes a ferry trip should a late dashboard photo still attach to that trip as evidence? (Recommended: at least the existing capture TTL, e.g. 15–30 minutes, with an audit row; see §9.4.)
+5. Is an outstation trip longer than 200 km expected? If yes, confirm the policy and make `MAX_TRIP_KM` configurable; it is currently hard-coded to 200 in car capture, ferry capture/correction, and handover checks (§11.2).
+6. Should the bot accept an odometer image sent as a Telegram document (“send as file”), or reply with a clear “send it as Photo” instruction? (Recommended: accept a valid image through the same validation path, or at least always reply; see W5 in §10–§11.)
 
 ---
 
@@ -276,7 +298,7 @@ Additional finding from the live run: the rejection message currently tells the 
 
 ## 10. Weakness register — confirmed findings to fix (recorded 2026-12-30)
 
-These four weaknesses were confirmed live on Testing `:8030` (`ec6246e`) and are accepted into this plan. None is fixed in code yet; this section is the implementation checklist. See §9.2–§9.4 for the commands, fixture details, and raw evidence.
+These five weaknesses were confirmed live on Testing `:8030` (`ec6246e`) and are accepted into this plan. None is fixed in code yet; this section is the implementation checklist. See §9.2–§9.4 and §11 for the commands, fixture details, and raw evidence.
 
 | ID | Severity | Confirmed weakness | Required behaviour / fix | Plan phase |
 | --- | --- | --- | --- | --- |
@@ -284,6 +306,7 @@ These four weaknesses were confirmed live on Testing `:8030` (`ec6246e`) and are
 | **W2** | High | **`/ferry` shows the car picker before checking the driver’s live car trip.** A driver with a stale STARTED car saw `/ferry` picker; only after picking a ferry car did the bot say “U Aung Kyaw is on a car assignment right now — finish that trip first”. A ferry dashboard photo sent in this state was auto-armed as the old car’s BACK pending photo, not as ferry capture. | Before sending the `/ferry` picker, check the driver’s live car assignment and open return leg. If the old car trip is live: show no picker; send one clear message naming the document/car and tell the driver to close the old car first, then send `/ferry` again. If the car already left, arm/guide the normal car Back-at-Office capture. Repeat the check on `ferry:pick` callback; keep `FerryService.startForDriver` guard as backstop. Once an OPEN ferry exists, the ferry owns its photos; a stale STARTED car must not auto-BACK from arbitrary photos (stale cutoff / blocked `STALE_CAR_RETURN`). | **P2 / P3** |
 | **W3** | High (human error) | **Ferry return number first, dashboard photo later = photo silently lost.** A valid return number alone closed the trip (current D2 amended rule). A dashboard photo sent just after close got no reply and `endOdoPhoto` stayed `null`; the trip is left without return-photo evidence. | If a return dashboard photo arrives shortly after the return number closed the trip (same driver/chat, within the agreed window), attach it to that CLOSED trip as return evidence and audit `FERRY_END_PHOTO_LATE`. If it cannot be attached (window expired, no matching trip, wrong driver), reply clearly with the next step; never drop it in silence. Keep the number-first close rule. | **P3 / P4** (open question 4 sets the window) |
 | **W4** | Medium (test process) | **Live Ferry E2E script is stale and its harness hides errors.** Stock `verify-ferry-e2e.js` used a 1×1 JPEG rejected by minimum image validation (“too small … (0 KB)”), hard-coded odometer values that violate `MAX_TRIP_KM = 200` against current seed last readings (and the seed itself has `YGN-5678 currentMileage=45,268` vs last return `12,016`), and asserted the old rule “return number alone leaves trip OPEN”. The `finally` block calls `process.exit(1)` when earlier checks failed, which hid the correction exception and skipped checks. Result: unit gate green (166/166) while live E2E is red (15 pass / 14 fail). | Repair `scripts/server/verify-ferry-e2e.js`: use a real dashboard-sized photo fixture (e.g. existing ~61 KB JPEG); derive odometer start/end from the vehicle’s actual last recorded return or reset the fixture baseline; align assertions with D2 amended and explicitly cover number-first/late-photo behaviour; fix `finally` to print any exception before exiting; add live ferry E2E to the Testing gate or scheduled smoke. Fix the seed `currentMileage`/last-return mismatch or make tests independent of it. | **P5** (test harness) |
+| **W5** | Medium (human error) | **Dashboard photo sent as a Telegram document (“send as file”) is silently ignored.** In the open-ferry live check, sending the odometer image as a document produced no bot reply and `startOdoPhoto` stayed `null` (`startOdoKm` null). Inspection shows the photo branch only reads `message.photo`; the same pattern applies to car odometer captures, so the car flow is likely affected too. | Detect image documents in the odometer/ferry capture paths (or reply immediately if documents are not accepted): either process a valid JPEG/PNG document through the same validation/capture path, or send a clear instruction to resend as a normal Photo. Never leave the driver without a reply; label the inbound message as handled/rejected in the audit/inbound log. | **P3 / P4** |
 
 ### 10.1 Acceptance notes for the register
 
@@ -291,4 +314,45 @@ These four weaknesses were confirmed live on Testing `:8030` (`ec6246e`) and are
 - **W2:** `/ferry` with a live car assignment never shows the picker; `ferry:pick` callback rechecks; after the old car closes, `/ferry` works; ferry photo never becomes car BACK pending.
 - **W3:** return-number-first then photo inside window attaches to the closed trip and writes an audit row; late photo outside window still gets a clear reply (no silence).
 - **W4:** live E2E is green on Testing with realistic fixtures/current rules; harness reports its own exceptions; run is part of the repeatable Testing gate.
+- **W5:** a photo sent as a document either enters the same validated capture flow or gets a clear “send as Photo” reply; no silent drop; covered for car and ferry.
 - These weaknesses remain **open** until a code/test change is implemented and verified on Testing; Production deployment still needs separate approval (backup, migration check, `deploy-prod.sh`, rollback target).
+
+---
+
+## 11. Additional edge-case checks and Production read-only scan (2026-12-30)
+
+Environment: Testing `:8030` build `ec6246e`; Production `:80` build `ec6246e` was read-only. No data was changed and no deploy was run. Testing baseline was restored after the checks (docs 92, car_requests 47, car_assignments 35, car_trip_legs 38, car_trips 21, ferry_trips 3, open ferries 0; all three vehicles `AVAILABLE`; both drivers `AVAILABLE` with original chat ids; health OK).
+
+### 11.1 Edge-case pass on Testing — 8 passed / 1 failed
+
+| Check | Result | Observation |
+| --- | --- | --- |
+| Non-driver sends `/ferry` | **PASS** | Bot refused with a clear driver-only message; no picker or ferry row. |
+| Assign a driver who has an open ferry trip | **PASS** | HTTP 409: “Driver is out on an open ferry trip — finish or cancel it before assigning”. |
+| Assign a vehicle that has an open ferry trip | **PASS** | HTTP 409: “Vehicle YGN-1234 is out on an open ferry trip — close it before assigning”. |
+| Send odometer photo as a Telegram document while ferry is open | **FAIL — W5 confirmed** | No bot reply; `startOdoPhoto` stayed `null` and `startOdoKm` stayed `null`. Code inspection: Telegram handling checks `message.photo`; image documents are stored in inbound log but not routed to capture. |
+| Admin manual close below departure reading | **PASS** | HTTP 400; assignment `endOdoKm` stayed null and `releasedAt` stayed null (no partial write). |
+| Admin manual close `estimated=true` with short reason | **PASS** | HTTP 400 because an estimated reading needs a reason of at least 5 characters. |
+| Employee without `cars.assign` calls manual close | **PASS** | HTTP 403 “You do not have permission to perform this action”. |
+| Valid manual close, then second close | **PASS** | First close HTTP 201 (`endOdoKm=12056`); second close HTTP 409, no second write. |
+
+### 11.2 Potential risks and business decisions
+
+- **`MAX_TRIP_KM = 200` is hard-coded** in `CarsService` (`cars.service.ts:88`), `FerryService` (`ferry.service.ts:102`, used by start/end/correction), and handover checking (`cars.service.ts:5003`). A real trip longer than 200 km (outstation / long-distance trip) would be rejected with “more than 200 km above …”. Production history currently has no trip over the limit (max recorded car distance 105 km; max ferry distance 83 km), so there is no current data incident, but the policy must be confirmed. If outstation >200 km is possible, make the limit configurable via the existing settings mechanism and document the reason for any exception.
+- **Testing seed mileage mismatch remains:** `YGN-5678 currentMileage=45,268` vs last recorded return `12,016`; `YGN-9012 currentMileage=30,150` vs last recorded return `0`. Production is clean (see §11.3). Fix the Testing seed or make E2E derive values from the actual last recorded return (W4).
+
+### 11.3 Production read-only scan (build `ec6246e`, no writes)
+
+- **Open car rides at check time: 3** — `CAR-202612-0108` (`9F1213`, Lay Win, start odo 343,033), `CAR-202612-0107` (`5P8390`, Naing Naing Tun, start odo 168,249), `CAR-202612-0106` (`4E2241`, Kyaw Thiha Maw, start odo 235,930). None was older than 4 hours past departure at check time; **open ferries: 0; pending odometer rows: 0.**
+- **Watch item:** `CAR-202612-0106` has `trip.status=STARTED`, `startOdoKm=235,930`, but `departedAt=null`. If the driver returns without tapping Depart, Back capture is blocked until Depart is recorded or Administration uses manual close. No stale-4 h incident yet; monitor.
+- **Vehicle mileage data is healthy:** all 5 Production vehicles have `currentMileage` equal to their last recorded return (difference 0). Production history has **0** recorded trips over 200 km (car max 105 km, ferry max 83 km).
+- **Closed ferry trips with end km but no end photo: 2.** `6P5997` (ended 30-Dec, note “Ended by Administration: Fixing”; audit shows `FERRY_TRIP_ENDED` and later `FERRY_TRIP_CORRECTED` adding end km 180,720) is an Administration data-fix state, not new W3 proof. `2P2942` (ended 14-Dec, start 149,802 → end 149,830, no note) is an older evidence gap. Neither was modified by this scan.
+- **Rejected odometer audits in the last 30 days: 13**, of which 9 had a later `CAR_ODOMETER_RECORDED` within 24 hours. Only `CAR-202612-0105` has a stored `photoName` on the rejection audit (`3f6e219f-…jpg`); this scan did not find file evidence of W1 photo reuse in the other Production rows, but the 13/9 rejection-then-record pattern shows the W1 risk is live and the P4 fix is still required.
+- **Production build unchanged:** backend `ec6246e`, startedAt `2026-12-30T03:51:59.147Z`; no deploy, migration, or Production data change.
+
+### 11.4 Next steps after this pass
+
+1. Implement **W1 / P4** first (reject clears pending, fresh photo required, attempt token, wording), then **W2 / P2/P3** (`/ferry` preflight + photo owner), **W3 / P3/P4** (late return photo), and **W5 / P3/P4** (document edge case).
+2. Decide open questions 4 (late-photo window), 5 (>200 km policy/config), and 6 (document acceptance).
+3. Repair W4 E2E script and add live Testing smoke to the repeatable gate.
+4. Keep this Progress tracker updated as each item moves from Open to Done.
