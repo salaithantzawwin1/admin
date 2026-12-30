@@ -861,6 +861,67 @@ async function main() {
     assert.deepStrictEqual(marks, [['row-late', 'ODOMETER']], 'late photo inbound marked handled');
   });
 
+  await test('W3: a live car trip photo is not sent to an old CLOSED ferry trip (no expired reply, CAR-202612-0237)', async () => {
+    const calls: any[] = [];
+    const marks: any[] = [];
+    const latePhotos: any[] = [];
+    let carUpdates = 0;
+    const liveRow = {
+      id: 'asg-live', driverId: 'drv-ferry', requestId: 'req-live', releasedAt: null,
+      driverBackAtOfficeAt: null, driverNotedAt: new Date(), driverArrivedAt: new Date(),
+      departedAt: new Date(), startOdoKm: 341920, startOdoAt: new Date(), endOdoKm: null, endOdoAt: null,
+      pendingOdoStage: null, estimatedReturnAt: null, requesterDelayUntil: null, assignedAt: new Date(),
+      trip: { status: 'STARTED' },
+      request: {
+        docNumber: 'CAR-202612-0237', status: 'IN_PROGRESS',
+        carRequest: { endDate: new Date(Date.now() + 24 * 60 * 60_000), sharedTripId: null },
+      },
+    };
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+      driver: {
+        findFirst: async (args: any) => (args?.where?.telegramChatId ? { id: 'drv-ferry' } : null),
+      },
+      carAssignment: {
+        findMany: async () => [liveRow],
+        findFirst: async () => null,
+        findUnique: async () => null,
+        update: async () => { carUpdates++; return {}; },
+        updateMany: async () => { carUpdates++; return { count: 0 }; },
+      },
+      telegramInboundMessage: { findFirst: async () => null },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma, { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    svc.inbound = {
+      capture: async () => ({ id: 'row-live-car', announcementId: null }),
+      markHandled: async (id: string, by: string) => { marks.push([id, by]); },
+    };
+    svc.ferryRef = {
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+      hasOpenTrip: async () => false,
+      handlePhoto: async () => false,
+      hasLatePhoto: async () => false,
+      handleLatePhoto: async (chatId: string, photo: any) => {
+        latePhotos.push({ chatId, size: photo.buffer.length });
+        return true;
+      },
+    };
+    bindTelegramApi(svc, calls, { fileBytes: Buffer.from('car-dashboard-photo') });
+    await dispatchUpdate(svc, photoUpdate(CHAT, 'file-car', undefined, { message_id: 13494 }));
+    assert.strictEqual(latePhotos.length, 0, 'the old ferry late handler is not called');
+    assert.strictEqual(calls.filter((c) => c.method === 'sendMessage').length, 0, 'no ferry expired message is sent');
+    assert.strictEqual(marks.length, 0, 'the photo stays unowned for the live car capture');
+    assert.strictEqual(carUpdates, 0, 'no car capture row is re-armed');
+  });
+
   await test('W5: ferry preflight keys are editable defaults and used by the ferry bot', async () => {
     const fs = require('node:fs');
     const path = require('node:path');

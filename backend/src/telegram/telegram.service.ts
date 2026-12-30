@@ -3769,6 +3769,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     inboundId?: string | null,
   ): Promise<boolean> {
     if (!this.ferryRef?.handleLatePhoto) return false;
+    // A live car trip owns the driver's dashboard photo (for example a photo sent
+    // before the Back tap). Do not ask an old CLOSED ferry trip about it: that
+    // answered EXPIRED on CAR-202612-0237 while the car trip was IN_PROGRESS.
+    // A recent in-window ferry gap is still a real W3 owner and keeps its reply.
+    const driver = await this.prisma.driver
+      .findFirst({ where: { telegramChatId: chatId }, select: { id: true } })
+      .catch(() => null);
+    if (driver?.id && (await driverLiveAssignment(this.prisma, driver.id).catch(() => null))) {
+      const recentGap = this.ferryRef.hasLatePhoto
+        ? await this.ferryRef.hasLatePhoto(chatId).catch(() => false)
+        : false;
+      if (!recentGap) return false;
+    }
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
     const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
     if (!photo) return false;
