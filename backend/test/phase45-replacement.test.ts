@@ -252,6 +252,18 @@ function buildReplacementMock() {
     assert.ok(err && err.status === 400 && /No issue is reported/i.test(err.message), err?.message);
   });
 
+  await test('assignReplacement(): refuses a replacement driver with an OPEN ferry trip', async () => {
+    const { svc } = buildReplacementMock();
+    svc.prisma.ferryTrip = {
+      findFirst: async (args: any) => (args?.where?.driverId === 'd1' ? { id: 'ferry-1' } : null),
+    };
+    let err: any = null;
+    try {
+      await svc.assignReplacement('r1', { vehicleId: 'v2', driverId: 'd1', reason: 'Swap car' }, ACTOR);
+    } catch (e) { err = e; }
+    assert.ok(err && /open ferry/i.test(err.message), `open ferry must block replacement, got: ${err?.message}`);
+  });
+
   await test('assignReplacement(): old car goes UNDER_MAINTENANCE, maintenance record created, fresh cycle, audit + notifications + Telegram card', async () => {
     const { svc, audits, changeLogs, updates, sends, notified } = buildReplacementMock();
     const res = await svc.assignReplacement('r1', { vehicleId: 'v2', driverId: 'd1', reason: 'Swap car' }, ACTOR);

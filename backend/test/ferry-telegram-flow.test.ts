@@ -36,6 +36,10 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
+const { TelegramService } = require('../src/telegram/telegram.service');
+const {
+  bindTelegramApi, dispatchUpdate, photoUpdate, withTelegramConfig,
+} = require('./telegram-harness');
 
 const PHOTO = Buffer.from('fake-jpeg');
 const CHAT = '4242';
@@ -582,6 +586,62 @@ async function main() {
     assert.strictEqual(await h.bot.hasOpenTrip(CHAT), true);
     await h.bot.handleText(CHAT, '/cancel');
     assert.strictEqual(await h.bot.hasOpenTrip(CHAT), false, 'a cancelled trip is no longer open');
+  });
+
+  await test('an open ferry photo is not swallowed by the car auto-odo NOTED_FIRST block', async () => {
+    const calls: any[] = [];
+    const marks: any[] = [];
+    const ferryPhotos: any[] = [];
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+      driver: {
+        findFirst: async (args: any) => (args?.where?.telegramChatId ? { id: 'drv-ferry' } : null),
+      },
+      carAssignment: {
+        findMany: async (args: any) => {
+          if (!args?.where?.driverId) return [];
+          return [{
+            id: 'as-car', driverId: 'drv-ferry', requestId: 'req-car',
+            releasedAt: null, driverBackAtOfficeAt: null, driverNotedAt: null,
+            driverArrivedAt: null, departedAt: null, startOdoKm: null, endOdoKm: null,
+            assignedAt: new Date(),
+            request: {
+              docNumber: 'CAR-202612-0106', status: 'IN_PROGRESS',
+              carRequest: { endDate: new Date(Date.now() + 24 * 3600_000), sharedTripId: null },
+            },
+          }];
+        },
+        findUnique: async () => null,
+      },
+      telegramInboundMessage: { findFirst: async () => null },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma, { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    svc.inbound = {
+      capture: async () => ({ id: 'row-1', announcementId: null }),
+      markHandled: async (id: string, by: string) => { marks.push([id, by]); },
+    };
+    svc.ferryRef = {
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+      hasOpenTrip: async () => true,
+      handlePhoto: async (chatId: string, photo: any, captionKm?: number | null) => {
+        ferryPhotos.push({ chatId, size: photo.buffer.length, captionKm });
+        return true;
+      },
+    };
+    bindTelegramApi(svc, calls, { fileBytes: Buffer.from('ferry-return-photo') });
+    await dispatchUpdate(svc, photoUpdate(CHAT, 'file-180749', '180749', { message_id: 13492 }));
+    assert.strictEqual(ferryPhotos.length, 1, 'the open ferry handler receives the photo');
+    assert.strictEqual(ferryPhotos[0].captionKm, 180749, 'the caption number reaches the ferry handler');
+    assert.strictEqual(ferryPhotos[0].chatId, CHAT);
+    assert.deepStrictEqual(marks, [['row-1', 'ODOMETER']], 'the inbound row is marked handled once');
   });
 
   await test('wire() hands the poll loop all six hooks', async () => {

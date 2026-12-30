@@ -6,6 +6,7 @@ import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { CarsService } from './cars.service';
 import { openReturnLegDriverIds, openReturnLegVehicleIds, outOnRoadWhere } from './overdue.util';
+import { openFerryDriverIds } from './ferry-availability.util';
 import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
@@ -1039,6 +1040,8 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
           })).map((x) => x.driverId),
           // Plan §23: old driver of a swap is still bringing the old car back
           ...(await openReturnLegDriverIds(this.prisma)),
+          // a driver out on an OPEN ferry trip cannot take a car trip
+          ...(await openFerryDriverIds(this.prisma)),
         ].filter(Boolean)
       : [];
     const drivers = await this.prisma.driver.findMany({

@@ -39,6 +39,8 @@ function makeAssign(opts: {
   sharedTripId?: string | null;
   liveRows?: any[];
   txLiveRows?: any[];
+  ferryDriver?: boolean;
+  txFerryDriver?: boolean;
 } = {}) {
   const start = new Date(Date.now() + 5 * 24 * 60 * MIN);
   const end = new Date(start.getTime() + 2 * 60 * MIN);
@@ -59,6 +61,10 @@ function makeAssign(opts: {
     vehicle: { update: async () => ({}) },
     driver: { update: async () => ({}) },
     carTrip: { findUnique: async () => null, upsert: async () => ({}) },
+    ferryTrip: {
+      findFirst: async (args: any) =>
+        opts.txFerryDriver && args?.where?.driverId ? { id: 'ferry-tx' } : null,
+    },
   };
   const prisma: any = {
     requestDocument: {
@@ -78,6 +84,10 @@ function makeAssign(opts: {
       findMany: async (args: any) => (args?.where?.driverId ? liveRows : []),
     },
     carRequest: { findFirst: async () => null, findMany: async () => [] },
+    ferryTrip: {
+      findFirst: async (args: any) =>
+        opts.ferryDriver && args?.where?.driverId ? { id: 'ferry-1' } : null,
+    },
     $transaction: async (fn: any) => { counters.tx++; return fn(tx); },
   };
   const notifications: any = { notify: async () => ({}), notifyMany: async () => ({}) };
@@ -139,6 +149,25 @@ async function main() {
     assert.strictEqual(counters.upserts, 0, 'second assign does not write');
   });
 
+  await test('assign() refuses a driver with an OPEN ferry trip before any write', async () => {
+    const { svc, counters } = makeAssign({ ferryDriver: true });
+    await assert.rejects(
+      () => svc.assign('r1', { vehicleId: 'v1', driverId: 'd1' }, ACTOR),
+      (e: any) => /open ferry/i.test(e.message),
+    );
+    assert.strictEqual(counters.tx, 0, 'nothing is written while the driver holds an open ferry trip');
+  });
+
+  await test('assign() re-checks a driver open ferry trip inside the transaction (race)', async () => {
+    const { svc, counters } = makeAssign({ txFerryDriver: true });
+    await assert.rejects(
+      () => svc.assign('r1', { vehicleId: 'v1', driverId: 'd1' }, ACTOR),
+      (e: any) => /open ferry/i.test(e.message),
+    );
+    assert.strictEqual(counters.tx, 1, 'tx ran');
+    assert.strictEqual(counters.upserts, 0, 'second assign does not write');
+  });
+
   await test('assign() self-drive (no driver) is unaffected', async () => {
     const { svc, counters } = makeAssign({ liveRows: [liveRow('CAR-202612-0077')] });
     await svc.assign('r1', { vehicleId: 'v1' }, ACTOR);
@@ -174,6 +203,9 @@ async function main() {
       driver: {
         findMany: async (args: any) => { driverArgs = args; return []; },
       },
+      ferryTrip: {
+        findMany: async () => [{ driverId: 'd-ferry' }],
+      },
     };
     const svc: any = new TelegramCarActionsService(
       prisma,
@@ -186,6 +218,7 @@ async function main() {
     (svc as any).pickTokens.set('tok', { requestId: 'r1', vehicleId: 'v1' });
     await svc.handleAction('wfa:pv:tok', 'chat-1', 'cb');
     assert.ok(driverArgs.where.id.notIn.includes('d-live'), 'driver with another live trip is hidden');
+    assert.ok(driverArgs.where.id.notIn.includes('d-ferry'), 'driver with an open ferry trip is hidden');
     assert.ok(!driverArgs.where.id.notIn.includes('d-peer'), 'same convoy group peer stays available');
     assert.strictEqual(sends.length, 1, 'picker sent');
   });

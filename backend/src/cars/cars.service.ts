@@ -21,7 +21,7 @@ import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS } from './leg-model';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
 import { getRequesterNoShowInfo } from './requester-noshow.util';
-import { hasOpenFerryTrip } from './ferry-availability.util';
+import { driverHasOpenFerryTrip, hasOpenFerryTrip } from './ferry-availability.util';
 import { lastVehicleReading } from './vehicle-reading.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
@@ -1681,6 +1681,12 @@ export class CarsService {
     if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
     }
+    // Driver open-ferry guard: the vehicle may be free while the driver is still
+    // out on another vehicle's OPEN ferry trip — do not put the same driver on a
+    // car trip until that ferry trip is closed or cancelled.
+    if (data.driverId && (await driverHasOpenFerryTrip(this.prisma, data.driverId))) {
+      throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
+    }
     if (data.driverId && (await driverHasOpenReturnLeg(this.prisma, data.driverId, { excludeRequestId: requestId }))) {
       throw new ConflictException('Driver is still bringing an old car back to the office — pick another driver');
     }
@@ -1773,6 +1779,9 @@ export class CarsService {
       await this.assertVehicleNotHeld(tx, data.vehicleId, vehicle.vehicleNo, txPartner ? { requestId: txPartner.requestId, sharedTripId: txPartner.sharedTripId } : null);
       if (await hasOpenFerryTrip(tx, data.vehicleId)) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+      }
+      if (data.driverId && (await driverHasOpenFerryTrip(tx, data.driverId))) {
+        throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
       }
       if (data.driverId && (await driverHasOpenReturnLeg(tx, data.driverId, { excludeRequestId: requestId }))) {
         throw new ConflictException('Driver is still bringing an old car back to the office — pick another driver');
@@ -3594,6 +3603,10 @@ export class CarsService {
         );
       }
     }
+    // Driver open-ferry guard for the replacement driver (same rule as assign).
+    if (data.driverId && (await driverHasOpenFerryTrip(this.prisma, data.driverId))) {
+      throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
+    }
     // planned-absence guard for the replacement driver (same rule as assign)
     if (data.driverId && data.driverId !== assignment.driverId) {
       const start = request.carRequest.startDate;
@@ -3636,6 +3649,9 @@ export class CarsService {
     let handoverOldLegId: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+      if (data.driverId && (await driverHasOpenFerryTrip(tx, data.driverId))) {
+        throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
+      }
       if (handoverMode === 'NONE' || handoverMode === 'SWAP') {
         // overlap re-check for the NEW vehicle (excluding this request's own booking).
         // Same "Back at Office" exemption as assign()/overlaps(): a vehicle whose
@@ -4623,6 +4639,9 @@ export class CarsService {
     if (await hasOpenFerryTrip(this.prisma, vehicleId)) {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
     }
+    if (newDriverId && (await driverHasOpenFerryTrip(this.prisma, newDriverId))) {
+      throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
+    }
     const blocked = await this.prisma.vehicleUnavailability.findFirst({
       where: { vehicleId, status: 'ACTIVE', startsAt: { lt: cr.endDate }, endsAt: { gt: cr.startDate } },
       select: { startsAt: true, endsAt: true, reason: true },
@@ -4645,6 +4664,9 @@ export class CarsService {
     const maintenanceCode = await this.numbering.next('MRC', now, 2);
     let maintenanceAssetCode = '';
     await this.prisma.$transaction(async (tx) => {
+      if (newDriverId && (await driverHasOpenFerryTrip(tx, newDriverId))) {
+        throw new ConflictException('Driver is out on an open ferry trip — finish or cancel it before assigning');
+      }
       const maintenance = await this.openVehicleMaintenance(tx, {
         vehicleId: oldVehicleId,
         vehicle: oldVehicle,

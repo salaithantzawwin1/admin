@@ -810,6 +810,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // clear live trip. The photo still needs the odo:ok confirm before any write.
       const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
       if (auto && 'blocked' in auto) {
+        // A blocked car auto-odo reading must not swallow a photo that belongs to
+        // the driver's OPEN ferry trip (the blocked car flow will not store it).
+        if (await this.handleOpenFerryPhoto(chatId, u.message.photo, captionKm, rec?.id)) return;
         const tpl = await this.driverTemplates();
         const msg = this.autoBlockedMessage(tpl, auto);
         await this.markInbound(rec?.id, 'ODOMETER');
@@ -837,22 +840,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
-    // 🚐 a photo for the driver's open ferry start (the trip row holds the half-capture)
+    // 🚐 a photo for the driver's open ferry trip (the trip row holds the half-capture)
     if (u.message?.photo?.length && this.ferryRef) {
-      const hasTrip = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
-      if (hasTrip) {
-        const best = [...u.message.photo].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
-        const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
-        if (photo) {
-          const handled = await this.ferryRef
-            .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
-            .catch(() => false);
-          if (handled) {
-            await this.markInbound(rec?.id, 'ODOMETER');
-            return;
-          }
-        }
-      }
+      if (await this.handleOpenFerryPhoto(chatId, u.message.photo, captionKm, rec?.id)) return;
     }
     if (!text) return;
     this.logger.log(`TG text update from ${chatId}: "${text}"`);
@@ -3347,6 +3337,29 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // 4+ digits: a 1-3 digit stray is a quantity, not a dashboard reading
     const digits = (row?.text ?? '').replace(/[,\s]/g, '');
     return /^\d{4,7}$/.test(digits) ? Number(digits) : null;
+  }
+
+  /**
+   * Route a dashboard photo to the driver's OPEN ferry trip when one is open.
+   * Returns true when the ferry handler consumed the photo.
+   */
+  private async handleOpenFerryPhoto(
+    chatId: string,
+    photos: { file_id: string; file_size?: number }[],
+    captionKm: number | null,
+    inboundId?: string | null,
+  ): Promise<boolean> {
+    if (!this.ferryRef) return false;
+    const hasTrip = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
+    if (!hasTrip) return false;
+    const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+    const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
+    if (!photo) return false;
+    const handled = await this.ferryRef
+      .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
+      .catch(() => false);
+    if (handled) await this.markInbound(inboundId, 'ODOMETER');
+    return handled;
   }
 
   /**

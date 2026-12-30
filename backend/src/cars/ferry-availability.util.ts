@@ -22,6 +22,46 @@ export async function hasOpenFerryTrip(prisma: any, vehicleId: string | null | u
   }
 }
 
+/**
+ * True when this driver has an OPEN ferry trip (the driver is out on the ferry run).
+ * The car flow must not assign the driver while a ferry trip still holds the driver.
+ * Missing/mocked Prisma delegates fall back to false so legacy unit harnesses keep
+ * working; a lookup error fails safe (true).
+ */
+export async function driverHasOpenFerryTrip(prisma: any, driverId: string | null | undefined): Promise<boolean> {
+  if (!driverId) return false;
+  const findFirst = prisma?.ferryTrip?.findFirst;
+  if (typeof findFirst !== 'function') return false;
+  try {
+    const row = await findFirst.call(prisma.ferryTrip, {
+      where: { driverId, status: 'OPEN' },
+      select: { id: true },
+    });
+    return !!row;
+  } catch {
+    return true; // conservative: never assign a driver when the ferry lookup failed
+  }
+}
+
+/** Driver ids currently out on an OPEN ferry trip — pickers must exclude them. */
+export async function openFerryDriverIds(prisma: any): Promise<string[]> {
+  const findMany = prisma?.ferryTrip?.findMany;
+  if (typeof findMany !== 'function') return [];
+  try {
+    const rows = await findMany.call(prisma.ferryTrip, {
+      where: { status: 'OPEN' },
+      select: { driverId: true },
+    });
+    return Array.isArray(rows)
+      ? rows
+          .map((r: any) => r?.driverId)
+          .filter((id: any): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Cars the ferry picker may show: in service, no live assignment, no open ferry. */
 export async function listFerryFreeCars(prisma: any) {
   const [rides, ferries, returningLegs] = await Promise.all([

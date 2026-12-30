@@ -47,7 +47,7 @@ const heldRide = (over: Record<string, unknown> = {}) => ({
 });
 
 /** FleetService with the four queries listVehicles()/listDrivers()/busyDriverIds() make. */
-function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[] } = {}) {
+function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[]; ferryDrivers?: any[] } = {}) {
   const rideQueries: any[] = [];
   const prisma: any = {
     vehicle: { findMany: async () => opts.vehicles ?? [] },
@@ -59,6 +59,7 @@ function fleet(opts: { vehicles?: any[]; drivers?: any[]; rides?: any[] } = {}) 
         return opts.rides ?? [];
       },
     },
+    ferryTrip: { findMany: async () => opts.ferryDrivers ?? [] },
     vehicleDocument: { findMany: async () => [] },
   };
   const svc: any = new FleetService(
@@ -153,6 +154,12 @@ async function main() {
     const t = fleet({ rides: [{ driverId: 'd-held' }] });
     const ids = await t.svc.busyDriverIds(new Date(), new Date(Date.now() + 86400000));
     assert.deepStrictEqual(ids, ['d-held']);
+  });
+
+  await test('busyDriverIds: a driver on an OPEN ferry trip is busy', async () => {
+    const t = fleet({ ferryDrivers: [{ driverId: 'd-ferry' }] });
+    const ids = await t.svc.busyDriverIds(new Date(), new Date(Date.now() + 86400000));
+    assert.ok(ids.includes('d-ferry'), 'open-ferry driver must be excluded from the picker');
   });
 
   await test('requesterFleetOverview: a held car stays IN_USE with the overdue flag', async () => {

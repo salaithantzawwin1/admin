@@ -177,6 +177,18 @@ function buildReassignMock() {
     assert.strictEqual(audit.newValue.reason, 'Replacement driver assigned');
   });
 
+  await test('reassign(): refuses a replacement driver with an OPEN ferry trip', async () => {
+    const { svc, prisma } = buildReassignMock();
+    prisma.ferryTrip = {
+      findFirst: async (args: any) => (args?.where?.driverId === 'd2' ? { id: 'ferry-1' } : null),
+    };
+    let err: any = null;
+    try {
+      await svc.reassign('r1', { vehicleId: 'v2', driverId: 'd2', reason: 'Driver change' }, ACTOR);
+    } catch (e) { err = e; }
+    assert.ok(err && /open ferry/i.test(err.message), `open ferry must block reassign, got: ${err?.message}`);
+  });
+
   await test('reassign(): saves trip_change_logs.reason even when car.leg_model is off', async () => {
     process.env.CAR_LEG_MODEL = '0';
     const { svc, audits, changeLogs } = buildReassignMock();

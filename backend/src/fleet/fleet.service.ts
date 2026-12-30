@@ -15,6 +15,7 @@ import { VehiclePhotosService } from './vehicle-photos.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { legModelEnabled } from '../cars/leg-model';
 import { isHeldRide, liveRideWhere, openReturnLegDriverIds, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere } from '../cars/overdue.util';
+import { openFerryDriverIds } from '../cars/ferry-availability.util';
 
 /**
  * A convoy writes one `car_trips` row per assignment (same numbers, one shared
@@ -745,7 +746,7 @@ export class FleetService {
    * yet "Back at Office") — CarPanel and the Telegram picker both exclude them.
    */
   async busyDriverIds(start: Date, end: Date): Promise<string[]> {
-    const [windows, held] = await Promise.all([
+    const [windows, held, returning, ferries] = await Promise.all([
       this.prisma.carRequest.findMany({
         where: {
           status: 'IN_PROGRESS',
@@ -760,8 +761,9 @@ export class FleetService {
       // yet the driver is provably still on the road
       this.prisma.carAssignment.findMany({ where: outOnRoadWhere, select: { driverId: true } }),
       openReturnLegDriverIds(this.prisma).then((ids) => ids.map((driverId) => ({ driverId }))),
+      openFerryDriverIds(this.prisma).then((ids) => ids.map((driverId) => ({ driverId }))),
     ]);
-    const rows = [...windows, ...held];
+    const rows = [...windows, ...held, ...returning, ...ferries];
     return [...new Set(rows.map((r) => r.driverId).filter(Boolean) as string[])];
   }
 
