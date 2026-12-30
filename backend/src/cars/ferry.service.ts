@@ -762,8 +762,9 @@ export class FerryService {
     };
   }
 
-  /** W3: true while the driver's latest closed return has no photo and is still
-   *  inside the late-photo window (used by the document edge reply). */
+  /** W3: true when the driver has an unphotographed closed return inside the
+   *  late-photo window (used by the document edge reply). A newer photographed
+   *  trip must not hide that gap. */
   async hasLateEndPhoto(driverId: string): Promise<boolean> {
     const cutoff = new Date(Date.now() - LATE_END_PHOTO_WINDOW_MIN * 60_000);
     const trip = await this.prisma.ferryTrip.findFirst({
@@ -823,14 +824,7 @@ export class FerryService {
       endOdoKm: latest.endOdoKm ?? undefined,
     };
     if (!noPhoto) return { state: latest.endOdoPhoto ? 'ALREADY' : 'EXPIRED', ...base };
-    const endedMs = latest.endedAt instanceof Date ? latest.endedAt.getTime() : 0;
-    if (!endedMs || Date.now() - endedMs > LATE_END_PHOTO_WINDOW_MIN * 60_000) {
-      return { state: 'EXPIRED', ...base };
-    }
     if (!photo?.buffer?.length) return { state: 'NO_TRIP', ...base };
-    if (latest.startOdoPhoto && (await this.isSameAsOther(photo, latest.startOdoPhoto))) {
-      return { state: 'SAME_PHOTO', ...base };
-    }
     let stored: string;
     try {
       const saved = await this.storePhoto(photo, null, latest.startOdoPhoto);

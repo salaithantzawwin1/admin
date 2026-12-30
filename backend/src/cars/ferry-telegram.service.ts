@@ -74,7 +74,7 @@ export class FerryTelegramService {
       handleText: (chatId, text) => this.handleText(chatId, text),
       handleCancel: (chatId) => this.handleCancel(chatId),
       hasOpenTrip: (chatId) => this.hasOpenTrip(chatId),
-      handleLatePhoto: (chatId, photo, captionKm) => this.handleLatePhoto(chatId, photo, captionKm),
+      handleLatePhoto: (chatId, photo) => this.handleLatePhoto(chatId, photo),
       hasLatePhoto: (chatId) => this.hasLatePhoto(chatId),
     };
   }
@@ -309,7 +309,6 @@ export class FerryTelegramService {
   async handleLatePhoto(
     chatId: string,
     photo: { buffer: Buffer; size: number },
-    _captionKm?: number | null,
   ): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;

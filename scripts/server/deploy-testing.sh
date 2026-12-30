@@ -150,7 +150,7 @@ cleanup_ferry_gate() {
 if ! docker cp "$DIR/scripts/server/verify-ferry-e2e.js" "ams-test-backend-1:$FERRY_SCRIPT_REMOTE" > "$GATE_LOG" 2>&1 \
   || ! docker exec -e CLAMAV_ENABLED=false ams-test-backend-1 \
       node "$FERRY_SCRIPT_REMOTE" >> "$GATE_LOG" 2>&1 \
-  || ! grep -Eq '[0-9]+ passed, 0 failed' "$GATE_LOG"; then
+  || ! grep -Eq '[1-9][0-9]* passed, 0 failed' "$GATE_LOG"; then
   cat "$GATE_LOG"
   cleanup_ferry_gate
   echo "ERROR: live ferry E2E failed on testing."
@@ -164,7 +164,7 @@ if ! docker cp "$DIR/scripts/server/verify-ferry-e2e.js" "ams-test-backend-1:$FE
   echo "       (the revert is a local commit, so the stack is rebuilt from it; the gate runs again)"
   exit 1
 fi
-grep -E '[0-9]+ passed, 0 failed' "$GATE_LOG" | tail -1
+grep -E '[1-9][0-9]* passed, 0 failed' "$GATE_LOG" | tail -1
 cleanup_ferry_gate
 echo "   OK — ferry E2E passed and restored its temp fixtures"
 

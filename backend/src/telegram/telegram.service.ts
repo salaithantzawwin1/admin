@@ -270,7 +270,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     handleText(chatId: string, text: string): Promise<boolean>;
     handleCancel(chatId: string): Promise<boolean>;
     hasOpenTrip(chatId: string): Promise<boolean>;
-    handleLatePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean>;
+    handleLatePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean>;
     hasLatePhoto(chatId: string): Promise<boolean>;
   };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
@@ -858,7 +858,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // W3: last owner for a photo with no live car/ferry capture/draft — a
       // late return dashboard photo after a number-first ferry close. It never
       // re-arms a closed car trip.
-      const lateFerry = await this.handleLateFerryPhoto(chatId, u.message.photo, captionKm, rec?.id).catch((err) => {
+      const lateFerry = await this.handleLateFerryPhoto(chatId, u.message.photo, rec?.id).catch((err) => {
         this.logger.warn(`late ferry photo failed: ${(err as Error).message}`);
         return false;
       });
@@ -3672,7 +3672,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleLateFerryPhoto(
     chatId: string,
     photos: { file_id: string; file_size?: number }[],
-    captionKm: number | null,
     inboundId?: string | null,
   ): Promise<boolean> {
     if (!this.ferryRef?.handleLatePhoto) return false;
@@ -3680,7 +3679,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
     if (!photo) return false;
     const handled = await this.ferryRef
-      .handleLatePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
+      .handleLatePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length })
       .catch(() => false);
     if (handled) await this.markInbound(inboundId, 'ODOMETER');
     return handled;
