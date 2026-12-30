@@ -166,7 +166,8 @@ export class FerryService {
     };
   }
 
-  /** The table's filter → Prisma where — the CSV export uses the very same rules. */
+  /** The table's filter → Prisma where — the CSV export uses the very same rules.
+   *  The date range follows the list date: endedAt for a closed trip, startedAt for an open one. */
   private whereOf(filter: FerryListFilter): Prisma.FerryTripWhereInput {
     const where: Prisma.FerryTripWhereInput = {};
     if (filter.status) {
@@ -178,9 +179,13 @@ export class FerryService {
     if (filter.driverId) where.driverId = filter.driverId;
     if (filter.vehicleId) where.vehicleId = filter.vehicleId;
     if (filter.from || filter.to) {
-      where.startedAt = {};
-      if (filter.from) where.startedAt.gte = parseDay(filter.from, 'from');
-      if (filter.to) where.startedAt.lte = parseDay(filter.to, 'to', true);
+      const range: Prisma.DateTimeFilter = {};
+      if (filter.from) range.gte = parseDay(filter.from, 'from');
+      if (filter.to) range.lte = parseDay(filter.to, 'to', true);
+      where.OR = [
+        { endedAt: { ...range, not: null } },
+        { endedAt: null, startedAt: range },
+      ];
     }
     return where;
   }

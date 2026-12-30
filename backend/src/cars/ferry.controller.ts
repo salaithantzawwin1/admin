@@ -66,9 +66,9 @@ export class FerryController {
   }
 
   /**
-   * One page of the table with filters: `from`, `to` (YYYY-MM-DD on the start
-   * date), driver, car, status, plus `page` / `pageSize` (default 1 / 100,
-   * clamped to 200). The response is `{ items, total, page, pageSize }`, so the
+   * One page of the table with filters: `from`, `to` (YYYY-MM-DD; closed trips
+   * use endedAt, open trips use startedAt), driver, car, status, plus `page` /
+   * `pageSize` (default 1 / 100, clamped to 200). The response is `{ items, total, page, pageSize }`, so the
    * table can say what it has not loaded yet — it used to stop at 500 rows in
    * silence.
    */

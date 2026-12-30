@@ -11,7 +11,8 @@
  *  - `total` counts the whole filtered set, not the page — it is what lets the
  *    table say "Showing 100 of 253";
  *  - page / pageSize are clamped and a junk page falls back to 1;
- *  - every filter shapes the page AND the total;
+ *  - every filter shapes the page AND the total (date range uses endedAt for
+ *    closed trips and startedAt for open trips);
  *  - a row still carries its derived distance.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/ferry-list.test.ts
@@ -43,6 +44,10 @@ const TRIPS = 253;
 /** Just enough of Prisma's `where` for the two queries `list()` makes. */
 function matches(row: any, where: any): boolean {
   for (const [key, cond] of Object.entries(where ?? {})) {
+    if (key === 'OR' && Array.isArray(cond)) {
+      if (!cond.some((part: any) => matches(row, part))) return false;
+      continue;
+    }
     const value = row[key];
     if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
       for (const [op, arg] of Object.entries(cond as any)) {
@@ -193,15 +198,37 @@ async function main() {
     // Yangon-day window of parseDay cannot change the answer
     const day = (d: string) => new Date(d + 'T12:00:00.000Z').getTime();
     const trips = [
-      trip(1, { startedAt: new Date(day('2026-12-01')) }),
-      trip(2, { startedAt: new Date(day('2026-12-02')) }),
-      trip(3, { startedAt: new Date(day('2026-12-03')) }),
+      trip(1, { startedAt: new Date(day('2026-12-01')), endedAt: new Date(day('2026-12-01') + HOUR) }),
+      trip(2, { startedAt: new Date(day('2026-12-02')), endedAt: new Date(day('2026-12-02') + HOUR) }),
+      trip(3, { startedAt: new Date(day('2026-12-03')), endedAt: new Date(day('2026-12-03') + HOUR) }),
     ];
     const { svc } = makeWorld(trips);
     const res = await svc.list({ from: '2026-12-02', to: '2026-12-02' }, 1, 10);
     assert.strictEqual(res.total, 1, 'one trip started on 2 Dec');
     assert.strictEqual(res.items.length, 1);
     assert.strictEqual(res.items[0].id, 'tr-002');
+  });
+
+  await test('a closed overnight trip is filtered by its end date', async () => {
+    const trips = [
+      trip(10, {
+        status: 'CLOSED',
+        startedAt: new Date('2026-12-29T11:08:57.730Z'),
+        endedAt: new Date('2026-12-30T03:01:38.748Z'),
+      }),
+      trip(11, {
+        status: 'OPEN',
+        startedAt: new Date('2026-12-30T00:43:12.546Z'),
+        endedAt: null,
+        endOdoKm: null,
+      }),
+    ];
+    const { svc } = makeWorld(trips);
+    const dec30 = await svc.list({ from: '2026-12-30', to: '2026-12-30' }, 1, 10);
+    assert.strictEqual(dec30.total, 2, 'closed trip belongs to 30 Dec and open trip starts 30 Dec');
+    assert.deepStrictEqual(dec30.items.map((t: any) => t.id).sort(), ['tr-010', 'tr-011']);
+    const dec29 = await svc.list({ from: '2026-12-29', to: '2026-12-29' }, 1, 10);
+    assert.strictEqual(dec29.total, 0, 'the closed trip no longer appears on its start date');
   });
 
   await test('a refused status is a 400, before any query', async () => {

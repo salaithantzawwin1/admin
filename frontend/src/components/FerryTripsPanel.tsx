@@ -74,6 +74,11 @@ function isManual(trip: { correctionNote: string | null }) {
   return (trip.correctionNote ?? '').startsWith('Manual entry:');
 }
 
+/** Closed trips belong to the day they closed; open trips to the day they started. */
+function listStamp(trip: { startedAt: string; endedAt: string | null }) {
+  return trip.endedAt ?? trip.startedAt;
+}
+
 /** "3 h 12 min" — how long an OPEN trip has been waiting for its return leg. */
 function waitingFor(iso: string) {
   const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -338,9 +343,9 @@ export function FerryTripsPanel({
    */
   const runLabel = (() => {
     const byDay = new Map<string, string[]>();
-    const ordered = [...rows].sort((a, b) => +new Date(a.startedAt) - +new Date(b.startedAt));
+    const ordered = [...rows].sort((a, b) => +new Date(listStamp(a)) - +new Date(listStamp(b)));
     for (const t of ordered) {
-      const day = fmtDate(t.startedAt);
+      const day = fmtDate(listStamp(t));
       byDay.set(day, [...(byDay.get(day) ?? []), t.id]);
     }
     const out = new Map<string, string>();
@@ -613,9 +618,9 @@ export function FerryTripsPanel({
         {rows.map((t) => (
           <tr key={t.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpenId(t.id)}>
             <td className="px-4 py-2.5 whitespace-nowrap">
-              {fmtDate(t.startedAt)}
+              {fmtDate(listStamp(t))}
               <div className="text-[10px] text-gray-400">
-                {fmtTime(t.startedAt)}
+                {fmtTime(listStamp(t))}
                 {runLabel.get(t.id) && <span className="ml-1 text-gray-500">· {runLabel.get(t.id)}</span>}
               </div>
             </td>
