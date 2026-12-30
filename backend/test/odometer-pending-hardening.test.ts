@@ -104,7 +104,7 @@ function tripRow(id: string, seed: Record<string, unknown> = {}) {
   } as any;
 }
 
-function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (ctx: any) => Promise<any>; } = {}) {
+function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (ctx: any) => Promise<any>; captureId?: string; } = {}) {
   const store: Record<string, any> = {};
   for (const r of rows) store[r.id] = r;
   const calls: any[] = [];
@@ -114,7 +114,12 @@ function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (
   const gateCalls: any[] = [];
   const fetchedFileIds: string[] = [];
   const inboundQueries: any[] = [];
+  const inboundWrites: any[] = [];
   const inbound = opts.inbound ?? [];
+  for (const m of inbound) {
+    if (m.id == null) m.id = `in-${inbound.indexOf(m) + 1}`;
+    if (m.odoUse == null) m.odoUse = 'NONE';
+  }
   const auditLog = opts.auditLog ?? { findFirst: async () => null, create: async () => ({}) };
 
   const prisma: any = {
@@ -129,6 +134,7 @@ function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (
         const where = args?.where ?? {};
         let list = inbound.filter((m: any) => {
           if (m.chatId !== where.chatId) return false;
+          if (where.odoUse && (m.odoUse ?? 'NONE') !== where.odoUse) return false;
           if (where.kind?.in && !where.kind.in.includes(m.kind)) return false;
           if (where.kind && typeof where.kind === 'string' && m.kind !== where.kind) return false;
           if (where.text && typeof where.text === 'object' && where.text.not === null && m.text == null) return false;
@@ -145,6 +151,31 @@ function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (
         const picked: any = {};
         for (const k of Object.keys(args.select)) picked[k] = row[k];
         return picked;
+      },
+      updateMany: async (args: any) => {
+        const where = args?.where ?? {};
+        let count = 0;
+        for (const m of inbound) {
+          if (m.odoUse == null) m.odoUse = 'NONE';
+          if (where.id != null) {
+            if (typeof where.id === 'object' && Array.isArray(where.id.in)) {
+              if (!where.id.in.includes(m.id)) continue;
+            } else if (m.id !== where.id) continue;
+          }
+          if (where.chatId != null && m.chatId !== where.chatId) continue;
+          if (where.odoUse != null && m.odoUse !== where.odoUse) continue;
+          if (where.odoOwnerType != null && m.odoOwnerType !== where.odoOwnerType) continue;
+          if (where.odoOwnerId != null && m.odoOwnerId !== where.odoOwnerId) continue;
+          if (where.odoStage != null && m.odoStage !== where.odoStage) continue;
+          if (
+            where.odoAttemptAt instanceof Date &&
+            (!(m.odoAttemptAt instanceof Date) || m.odoAttemptAt.getTime() !== where.odoAttemptAt.getTime())
+          ) continue;
+          Object.assign(m, args.data);
+          count++;
+        }
+        inboundWrites.push({ ...args, count });
+        return { count };
       },
     },
     carAssignment: {
@@ -209,7 +240,7 @@ function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (
     { usersWithPermissions: async () => [] } as any,
     { publish: () => undefined } as any,
   );
-  svc.inbound = { capture: async () => ({ id: 'row-1', announcementId: null }), markHandled: async () => undefined };
+  svc.inbound = { capture: async () => ({ id: opts.captureId ?? 'row-1', announcementId: null }), markHandled: async () => undefined };
   bindTelegramApi(svc, calls);
   svc.fetchPhoto = async (fileId: string) => {
     fetchedFileIds.push(fileId);
@@ -243,6 +274,8 @@ function build(rows: any[], opts: { auditLog?: any; inbound?: any[]; capture?: (
     gateCalls,
     fetchedFileIds,
     inboundQueries,
+    inboundWrites,
+    inbound,
     answers: () => calls.filter((c) => c.method === 'answerCallbackQuery'),
     restore: () => { removeDir(); },
   };
@@ -648,25 +681,139 @@ async function main() {
     }
   });
 
-  await test('confirm/fix callback_data fits Telegram 64 bytes and token <=20 ASCII bytes', async () => {
+  await test('inbound marker: rejected capture marks its inbound row REJECTED and later lookups skip it', async () => {
+    writePending(DOUBLE_PHOTO, 'rej-marker');
+    const row = tripRow(A, {
+      pendingOdoStage: 'BACK',
+      pendingOdoPhoto: DOUBLE_PHOTO,
+      pendingOdoKm: 46000,
+      pendingOdoAt: new Date(now - 2 * 60_000),
+      driverBackAtOfficeAt: new Date(now - 30 * 60_000),
+    });
+    const rowB = tripRow(B, {
+      pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoKm: null, pendingOdoAt: null,
+    });
+    const inboundRow = {
+      id: 'in-rej', chatId: CHAT, kind: 'PHOTO', text: '46000', photoFileId: 'file-rej',
+      receivedAt: new Date(now - 3 * 60_000), announcementId: null,
+      odoUse: 'PENDING', odoOwnerType: 'CAR', odoOwnerId: A, odoStage: 'BACK',
+      odoAttemptAt: new Date(row.pendingOdoAt), odoUsedAt: null,
+    };
+    const h = build([row, rowB], {
+      inbound: [inboundRow],
+      capture: async () => { throw new Error('reading below departure'); },
+    });
+    try {
+      const loaded = await h.svc.loadPending(CHAT);
+      const token = h.svc.odoAttemptToken(loaded);
+      await h.svc.handleOdoCallback(`odo:ok:${A}:${token}`, CHAT, 'cb-rej-marker');
+      assert.strictEqual(inboundRow.odoUse, 'REJECTED', 'the rejected input row is marked REJECTED');
+      assert.ok(inboundRow.odoUsedAt instanceof Date, 'REJECTED row records when');
+      const recent = await h.svc.recentOdoPhoto(CHAT, B);
+      assert.strictEqual(recent, null, 'a later car capture cannot pick the rejected photo');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('inbound marker: car capture claims its photo/number PENDING then marks them CONSUMED on success', async () => {
+    const row = tripRow(A, {
+      pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoKm: null, pendingOdoAt: null,
+      driverBackAtOfficeAt: new Date(now - 30 * 60_000),
+    });
+    // Rows exist before the tap but are older than assignedAt, so this tap does
+    // not prefill them; they are claimed only when the photo/number arrive.
+    const inbound = [
+      { id: 'in-photo', chatId: CHAT, kind: 'PHOTO', text: null, photoFileId: 'file-new', receivedAt: new Date(now - 24 * 60 * 60_000), announcementId: null, odoUse: 'NONE' },
+      { id: 'in-text', chatId: CHAT, kind: 'TEXT', text: '46002', photoFileId: null, receivedAt: new Date(now - 24 * 60 * 60_000), announcementId: null, odoUse: 'NONE' },
+    ];
+    const h = build([row], { inbound });
+    try {
+      h.svc.inbound.capture = async (input: any) => ({ id: input.photo ? 'in-photo' : 'in-text', announcementId: null });
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${A}:BACK`, 'cb-arm', 777));
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-new', undefined, { message_id: 81 }));
+      await flush();
+      assert.strictEqual(inbound[0].odoUse, 'PENDING', 'the incoming photo is claimed by the attempt');
+      assert.strictEqual(inbound[0].odoOwnerType, 'CAR');
+      assert.strictEqual(inbound[0].odoOwnerId, A);
+      assert.strictEqual(inbound[0].odoStage, 'BACK');
+      assert.strictEqual(inbound[0].odoAttemptAt.getTime(), h.store[A].pendingOdoAt.getTime());
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '46002', { message_id: 82 }));
+      await flush();
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded');
+      assert.strictEqual(inbound[0].odoUse, 'CONSUMED', 'photo row consumed after success');
+      assert.strictEqual(inbound[1].odoUse, 'CONSUMED', 'number row consumed after success');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('inbound marker: ferry-consumed and earlier consumed photos are skipped; a fresh photo is claimed once', async () => {
+    const rowA = tripRow(A, {
+      pendingOdoStage: 'BACK', pendingOdoPhoto: null, pendingOdoKm: null, pendingOdoAt: new Date(now - 2 * 60_000),
+    });
+    const rowB = tripRow(B, {
+      pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoKm: null, pendingOdoAt: null,
+    });
+    const inbound = [
+      { id: 'in-ferry', chatId: CHAT, kind: 'PHOTO', text: null, photoFileId: 'file-ferry', receivedAt: new Date(now - 10_000), announcementId: null, odoUse: 'NONE' },
+      { id: 'in-used', chatId: CHAT, kind: 'PHOTO', text: null, photoFileId: 'file-used', receivedAt: new Date(now - 5_000), announcementId: null, odoUse: 'CONSUMED', odoOwnerType: 'CAR', odoOwnerId: B, odoStage: 'READY' },
+      { id: 'in-fresh', chatId: CHAT, kind: 'PHOTO', text: null, photoFileId: 'file-fresh', receivedAt: new Date(now - 1_000), announcementId: null, odoUse: 'NONE' },
+    ];
+    const h = build([rowA, rowB], { inbound });
+    try {
+      h.svc.ferryRef = {
+        handleCommand: async () => false, handleCallback: async () => false, handlePhoto: async () => true,
+        handleText: async () => false, handleCancel: async () => false, hasOpenTrip: async () => true,
+        handleLatePhoto: async () => false, hasLatePhoto: async () => false,
+      };
+      await h.svc.handleOpenFerryPhoto(CHAT, [{ file_id: 'file-ferry', file_size: 10 }], null, 'in-ferry');
+      assert.strictEqual(inbound[0].odoUse, 'CONSUMED', 'ferry photo is marked CONSUMED');
+      assert.strictEqual(inbound[0].odoOwnerType, 'FERRY');
+      h.fetchedFileIds.length = 0;
+      const loaded = await h.svc.loadPending(CHAT);
+      assert.ok(loaded && loaded.assignmentId === A, 'capture loaded');
+      await h.svc.handleOdoText(CHAT, '46003', 82, 'in-text');
+      assert.strictEqual(h.fetchedFileIds.includes('file-ferry'), false, 'ferry photo not fetched for car capture');
+      assert.strictEqual(h.fetchedFileIds.includes('file-used'), false, 'consumed photo not fetched for car capture');
+      assert.ok(h.fetchedFileIds.includes('file-fresh'), 'fresh unowned photo is used');
+      assert.strictEqual(inbound[2].odoUse, 'CONSUMED', 'fresh photo row consumed after record');
+      assert.strictEqual(inbound[2].odoOwnerId, A);
+      assert.strictEqual(inbound[1].odoUse, 'CONSUMED', 'earlier consumed row unchanged');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('confirm/fix callback_data fits Telegram 64 bytes and token <=19 ASCII bytes (odo:fix boundary)', async () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const pending = { assignmentId: id, at: Date.now(), photo: { buffer: Buffer.from('x'), size: 1234 } };
+    const tpl = require('../src/settings/driver-templates').DEFAULT_DRIVER_TEMPLATES;
     const h = build([]);
     try {
       const token = h.svc.odoAttemptToken(pending);
-      assert.ok(token.length > 0 && token.length <= 20, `token length ${token.length} <= 20`);
+      assert.ok(token.length > 0 && token.length <= 19, `token length ${token.length} <= 19`);
       assert.ok(/^[0-9a-z]+$/.test(token), 'token is ASCII base36/hex');
-      const kb = h.svc.odoConfirmKeyboard(
-        id,
-        require('../src/settings/driver-templates').DEFAULT_DRIVER_TEMPLATES,
-        token,
-      );
+      const kb = h.svc.odoConfirmKeyboard(id, tpl, token);
       const buttons = kb.inline_keyboard.flat().map((b: any) => b.callback_data);
       assert.strictEqual(buttons.length, 2);
       assert.strictEqual(buttons[0], `odo:ok:${id}:${token}`);
       assert.strictEqual(buttons[1], `odo:fix:${id}:${token}`);
       for (const data of buttons) {
         assert.ok(Buffer.byteLength(data, 'ascii') <= 64, `${data.length} bytes fit 64`);
+      }
+      // Boundary: 45-byte odo:fix prefix + 19-byte token = exactly 64 bytes.
+      const maxKb = h.svc.odoConfirmKeyboard(id, tpl, 'a'.repeat(19));
+      const maxButtons = maxKb.inline_keyboard.flat().map((b: any) => b.callback_data);
+      assert.strictEqual(Buffer.byteLength(maxButtons[0], 'ascii'), 63, 'odo:ok at max token is 63 bytes');
+      assert.strictEqual(Buffer.byteLength(maxButtons[1], 'ascii'), 64, 'odo:fix at max token is exactly 64 bytes');
+      assert.throws(() => h.svc.odoConfirmKeyboard(id, tpl, 'a'.repeat(20)), /64-byte limit/, 'a 20-byte token would make odo:fix 65 bytes and is rejected');
+      const futureToken = h.svc.odoAttemptToken({ ...pending, at: new Date('2500-01-01T00:00:00Z').getTime() });
+      assert.ok(futureToken.length <= 19, `far-future token length ${futureToken.length} <= 19`);
+      const futureButtons = h.svc.odoConfirmKeyboard(id, tpl, futureToken).inline_keyboard.flat().map((b: any) => b.callback_data);
+      for (const data of futureButtons) {
+        assert.ok(Buffer.byteLength(data, 'ascii') <= 64, 'far-future callback_data fits 64 bytes');
       }
     } finally {
       h.restore();

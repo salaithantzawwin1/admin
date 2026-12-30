@@ -1034,6 +1034,15 @@ model TelegramInboundMessage {
   handledBy         InboundMessageHandledBy @default(GENERAL)
   state             InboundMessageState     @default(NEW)
   direction         MessageDirection        @default(IN) // OUT = an admin reply
+  /// P4 per-message odometer ownership: NONE / PENDING / CONSUMED / REJECTED / VOID.
+  /// `handledBy` is only a coarse label and cannot stop a consumed or rejected
+  /// photo/number from being offered again to another capture attempt.
+  odoUse            String                  @default("NONE")
+  odoOwnerType      String?                 // CAR or FERRY
+  odoOwnerId        String?                 // car assignment id or ferry owner id
+  odoStage          String?                 // READY or BACK
+  odoAttemptAt      DateTime?
+  odoUsedAt         DateTime?
   readById          String?                 @db.Uuid
   readAt            DateTime?
   receivedAt        DateTime                @default(now())
@@ -1044,6 +1053,8 @@ model TelegramInboundMessage {
   @@index([announcementId, receivedAt])
   @@index([chatId, receivedAt])
   @@index([state, receivedAt])
+  @@index([chatId, odoUse, receivedAt], map: "tg_inbound_odo_use_idx")
+  @@index([odoOwnerType, odoOwnerId, odoStage, odoAttemptAt], map: "tg_inbound_odo_owner_idx")
   @@map("telegram_inbound_messages")
 }
 
