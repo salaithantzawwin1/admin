@@ -8600,11 +8600,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   resolveMirrorMessagesInBackground(input: {
     requestId: string;
     notificationTypes?: string[];
-    now?: Date;
   }): void {
-    void Promise.resolve()
-      .then(() => this.resolveMirrorMessages(input))
-      .catch((e) => this.logger.warn(`telegram retention background resolve failed: ${(e as Error).message}`));
+    void this.resolveMirrorMessages(input).catch((e) =>
+      this.logger.warn(`telegram retention background resolve failed: ${(e as Error).message}`),
+    );
   }
 
   /**

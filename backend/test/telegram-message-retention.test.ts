@@ -436,21 +436,29 @@ function build(opts: {
     }
   });
 
-
-  await test('background resolution returns immediately and runs cleanup asynchronously', async () => {
+  await test('background resolution starts cleanup without waiting and logs failure', async () => {
     const h = build();
     try {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
       let called = 0;
       h.svc.resolveMirrorMessages = async () => {
         called++;
-        return new Promise(() => {}); // a hung Telegram cleanup must never block the caller
+        await pending;
+        return { matched: 0, checked: 0, deleted: 0, failed: 0, skipped: 0 };
       };
-      const started = Date.now();
       const ret = h.svc.resolveMirrorMessagesInBackground({ requestId: 'req-bg', notificationTypes: ['APPROVED'] });
       assert.strictEqual(ret, undefined, 'returns void immediately');
-      assert.ok(Date.now() - started < 100, 'call does not wait for cleanup');
+      assert.strictEqual(called, 1, 'cleanup starts without waiting for settlement');
+      release();
       await new Promise((resolve) => setImmediate(resolve));
-      assert.strictEqual(called, 1, 'cleanup still starts in the background');
+
+      const warnings: string[] = [];
+      h.svc.logger.warn = (message: string) => warnings.push(String(message));
+      h.svc.resolveMirrorMessages = async () => { throw new Error('cleanup boom'); };
+      h.svc.resolveMirrorMessagesInBackground({ requestId: 'req-err' });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(warnings.some((w) => w.includes('cleanup boom')), 'background failure is logged');
     } finally {
       h.restore();
     }
