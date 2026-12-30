@@ -171,6 +171,29 @@ const ok = (name, cond, extra) => {
     ok('the evening run closes on the return number alone (D2 amended)', evening.status === 'CLOSED' && evening.endOdoKm === endB && evening.endOdoPhoto === null, `${evening.startOdoKm} → ${evening.endOdoKm}`);
     ok('the day now has two runs, different drivers and cars', evening.driverId !== trip.driverId && evening.vehicleId !== trip.vehicleId);
 
+    // ------------------------------------------------------------ W3 late return photo
+    console.log('\n— W3 late return photo after number-first close —');
+    const closedAtMs = evening.endedAt.getTime();
+    said.length = 0;
+    const lateHandled = await bot.handleLatePhoto(CHAT_B, PHOTO2);
+    evening = await byId(evening.id);
+    ok('a late return photo inside the window is consumed and attached once', lateHandled === true && !!evening.endOdoPhoto, evening.endOdoPhoto || 'no photo');
+    ok('the late photo reply confirms the attach without changing the reading', /ထည့်သွင်းပြီး/.test(lastSay(CHAT_B)) && evening.endOdoKm === endB && evening.status === 'CLOSED' && evening.endedAt.getTime() === closedAtMs, `${evening.endOdoKm} km`);
+    const lateAudit = await prisma.auditLog.findFirst({ where: { recordId: evening.id, action: 'FERRY_END_PHOTO_LATE' }, orderBy: { createdAt: 'desc' } });
+    ok('the late attach is audited as FERRY_END_PHOTO_LATE', !!lateAudit && lateAudit.newValue?.late === true, lateAudit ? 'audit row found' : 'missing audit');
+    const attachedName = evening.endOdoPhoto;
+    await bot.handleLatePhoto(CHAT_B, PHOTO);
+    evening = await byId(evening.id);
+    ok('a second late photo gets the already-photographed reply and never overwrites', /ရှိပြီးဖြစ်ပါသည်/.test(lastSay(CHAT_B)) && evening.endOdoPhoto === attachedName && evening.endOdoKm === endB, `${evening.endOdoPhoto}`);
+    let wrongDriverHandled = false;
+    try {
+      wrongDriverHandled = await bot.handleLatePhoto(CHAT_A, PHOTO2);
+    } catch {
+      wrongDriverHandled = false;
+    }
+    const untouched = await byId(evening.id);
+    ok('another driver gets a clear reply and cannot touch this trip', wrongDriverHandled === true && untouched.endOdoPhoto === attachedName && /ရှိပြီးဖြစ်ပါသည်|မတွေ့ပါ/.test(lastSay(CHAT_A)), lastSay(CHAT_A).slice(0, 60));
+
     // ------------------------------------------------------------ wrong-car correction
     console.log('\n— wrong-car correction (sysadmin) —');
     const oldRemaining = (await lastVehicleReading(prisma, carB.id, { excludeTripId: evening.id }))?.km ?? null;
@@ -179,7 +202,7 @@ const ok = (name, cond, extra) => {
     await ferry.correct(evening.id, { vehicleId: carC.id, note: 'e2e: the evening run took the other car' }, ACTOR);
     const moved = await byId(evening.id);
     ok('the trip moved to the right car', moved.vehicleId === carC.id);
-    ok('the departure photo travelled with it (number-only return has no end photo)', !!moved.startOdoPhoto && moved.endOdoPhoto === null);
+    ok('both photos travelled with the corrected car (including the late return photo)', !!moved.startOdoPhoto && !!moved.endOdoPhoto);
     ok('the readings travelled too', moved.startOdoKm === startB && moved.endOdoKm === endB);
     const oldCar = await vehicleOf(carB.id);
     const newCar = await vehicleOf(carC.id);

@@ -44,6 +44,16 @@ export interface FerryActor {
 
 export type FerryStage = 'START' | 'END';
 export type FerryStatus = 'OPEN' | 'CLOSED' | 'CANCELLED';
+export type LateEndPhotoState = 'READY' | 'EXPIRED' | 'ALREADY' | 'SAME_PHOTO' | 'NO_TRIP';
+export interface LateEndPhotoResult {
+  state: LateEndPhotoState;
+  tripId?: string;
+  vehicleNo?: string;
+  endOdoKm?: number;
+}
+
+/** W3: how long a late return photo can be attached after a number-first close. */
+export const LATE_END_PHOTO_WINDOW_MIN = 30;
 
 const STATUSES: FerryStatus[] = ['OPEN', 'CLOSED', 'CANCELLED'];
 
@@ -750,6 +760,101 @@ export class FerryService {
       complete: true,
       distanceKm: trip.startOdoKm != null ? nextKm - trip.startOdoKm : null,
     };
+  }
+
+  /** W3: true while the driver's latest closed return has no photo and is still
+   *  inside the late-photo window (used by the document edge reply). */
+  async hasLateEndPhoto(driverId: string): Promise<boolean> {
+    const cutoff = new Date(Date.now() - LATE_END_PHOTO_WINDOW_MIN * 60_000);
+    const trip = await this.prisma.ferryTrip.findFirst({
+      where: {
+        driverId,
+        status: 'CLOSED',
+        endOdoKm: { not: null },
+        endOdoPhoto: null,
+        endedAt: { gte: cutoff },
+      },
+      select: { id: true },
+    });
+    return !!trip;
+  }
+
+  /**
+   * W3: attach a late return dashboard photo after the return NUMBER closed
+   * the trip. It only fills endOdoPhoto on the same driver's most recent CLOSED
+   * trip that still lacks one; a newer already-photographed trip must not mask
+   * an older no-photo trip inside the window. It keeps endOdoKm/status untouched,
+   * never overwrites an existing photo, and audits FERRY_END_PHOTO_LATE. The
+   * atomic update guards a concurrent administration follow-up photo or second
+   * late upload.
+   */
+  async attachLateEndPhoto(
+    driverId: string,
+    photo: { buffer: Buffer; size?: number },
+    actor: FerryActor,
+  ): Promise<LateEndPhotoResult> {
+    const orderBy: Prisma.FerryTripOrderByWithRelationInput[] = [{ endedAt: 'desc' }, { startedAt: 'desc' }];
+    const include = { vehicle: { select: { vehicleNo: true } } };
+    const cutoff = new Date(Date.now() - LATE_END_PHOTO_WINDOW_MIN * 60_000);
+    // Priority: an unphotographed closed trip still inside the window, even if
+    // a newer trip already has its photo. Only when no such gap exists fall back
+    // to the latest closed trip so an old expired gap cannot hide the newer
+    // trip's ALREADY reply.
+    const noPhoto = await this.prisma.ferryTrip.findFirst({
+      where: {
+        driverId,
+        status: 'CLOSED',
+        endOdoKm: { not: null },
+        endOdoPhoto: null,
+        endedAt: { gte: cutoff },
+      },
+      orderBy,
+      include,
+    });
+    const latest = noPhoto ?? await this.prisma.ferryTrip.findFirst({
+      where: { driverId, status: 'CLOSED', endOdoKm: { not: null } },
+      orderBy,
+      include,
+    });
+    if (!latest) return { state: 'NO_TRIP' };
+    const base = {
+      tripId: latest.id,
+      vehicleNo: latest.vehicle?.vehicleNo,
+      endOdoKm: latest.endOdoKm ?? undefined,
+    };
+    if (!noPhoto) return { state: latest.endOdoPhoto ? 'ALREADY' : 'EXPIRED', ...base };
+    const endedMs = latest.endedAt instanceof Date ? latest.endedAt.getTime() : 0;
+    if (!endedMs || Date.now() - endedMs > LATE_END_PHOTO_WINDOW_MIN * 60_000) {
+      return { state: 'EXPIRED', ...base };
+    }
+    if (!photo?.buffer?.length) return { state: 'NO_TRIP', ...base };
+    if (latest.startOdoPhoto && (await this.isSameAsOther(photo, latest.startOdoPhoto))) {
+      return { state: 'SAME_PHOTO', ...base };
+    }
+    let stored: string;
+    try {
+      const saved = await this.storePhoto(photo, null, latest.startOdoPhoto);
+      if (!saved) return { state: 'NO_TRIP', ...base };
+      stored = saved;
+    } catch (e) {
+      if ((e as Error).message === SAME_PHOTO_REASON) return { state: 'SAME_PHOTO', ...base };
+      throw e;
+    }
+    const updated = await this.prisma.ferryTrip.updateMany({
+      where: { id: latest.id, status: 'CLOSED', endOdoPhoto: null, endOdoKm: { not: null } },
+      data: { endOdoPhoto: stored, lastActivityAt: new Date() },
+    });
+    if (updated.count === 0) return { state: 'ALREADY', ...base };
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_END_PHOTO_LATE',
+      module: 'CARS',
+      recordId: latest.id,
+      oldValue: { endOdoKm: latest.endOdoKm, endOdoPhoto: null, status: 'CLOSED' },
+      newValue: { endOdoKm: latest.endOdoKm, endOdoPhoto: stored, status: 'CLOSED', late: true },
+    });
+    return { state: 'READY', ...base };
   }
 
   /** The driver clears his own mis-start (P4 `/cancel`). */

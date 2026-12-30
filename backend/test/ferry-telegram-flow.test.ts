@@ -192,6 +192,27 @@ function makeFerry(db: any) {
   };
   ferry.attachStart = leg('start');
   ferry.attachEnd = leg('end');
+  const LATE_MS = 30 * 60_000;
+  const closedTrips = (driverId: string) =>
+    db.trips
+      .filter((t) => t.driverId === driverId && t.status === 'CLOSED' && t.endOdoKm != null)
+      .sort((a, b) => (b.endedAt?.getTime?.() ?? 0) - (a.endedAt?.getTime?.() ?? 0));
+  const latestNoPhoto = (driverId: string) =>
+    closedTrips(driverId).find((t) => !t.endOdoPhoto && !!t.endedAt && Date.now() - t.endedAt.getTime() <= LATE_MS);
+  const latestClosed = (driverId: string) => closedTrips(driverId)[0];
+  ferry.hasLateEndPhoto = async (driverId: string) => !!latestNoPhoto(driverId);
+  ferry.attachLateEndPhoto = async (driverId: string, photo: any) => {
+    calls.push(['attachLateEndPhoto', driverId, photo?.buffer?.length]);
+    const noPhoto = latestNoPhoto(driverId);
+    const t = noPhoto ?? latestClosed(driverId);
+    if (!t) return { state: 'NO_TRIP' };
+    const car = db.vehicles.find((v) => v.id === t.vehicleId);
+    const base = { tripId: t.id, vehicleNo: car?.vehicleNo, endOdoKm: t.endOdoKm };
+    if (!noPhoto) return { state: t.endOdoPhoto ? 'ALREADY' : 'EXPIRED', ...base };
+    if (db.lateSameAsStart) return { state: 'SAME_PHOTO', ...base };
+    t.endOdoPhoto = `/uploads/ferry/${t.id}-late.jpg`;
+    return { state: 'READY', ...base };
+  };
   return ferry;
 }
 
@@ -790,11 +811,65 @@ async function main() {
     assert.deepStrictEqual(marks, [['row-1', 'ODOMETER']], 'the inbound row is marked handled once');
   });
 
+  await test('W3: a late ferry photo with no open trip falls to the late handler, never re-arms a closed car trip', async () => {
+    const calls: any[] = [];
+    const marks: any[] = [];
+    const latePhotos: any[] = [];
+    let carUpdates = 0;
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+      driver: {
+        findFirst: async (args: any) => (args?.where?.telegramChatId ? { id: 'drv-ferry' } : null),
+      },
+      carAssignment: {
+        findMany: async () => [],
+        findFirst: async () => null,
+        findUnique: async () => null,
+        update: async () => { carUpdates++; return {}; },
+        updateMany: async () => { carUpdates++; return { count: 0 }; },
+      },
+      telegramInboundMessage: { findFirst: async () => null },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma, { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    svc.inbound = {
+      capture: async () => ({ id: 'row-late', announcementId: null }),
+      markHandled: async (id: string, by: string) => { marks.push([id, by]); },
+    };
+    svc.ferryRef = {
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+      hasOpenTrip: async () => false,
+      handlePhoto: async () => false,
+      hasLatePhoto: async () => true,
+      handleLatePhoto: async (chatId: string, photo: any) => {
+        latePhotos.push({ chatId, size: photo.buffer.length });
+        return true;
+      },
+    };
+    bindTelegramApi(svc, calls, { fileBytes: Buffer.from('late-ferry-return-photo') });
+    await dispatchUpdate(svc, photoUpdate(CHAT, 'file-late', undefined, { message_id: 13493 }));
+    assert.strictEqual(latePhotos.length, 1, 'the late ferry handler receives the photo');
+    assert.strictEqual(latePhotos[0].chatId, CHAT);
+    assert.strictEqual(carUpdates, 0, 'no closed car trip is re-armed or updated');
+    assert.deepStrictEqual(marks, [['row-late', 'ODOMETER']], 'late photo inbound marked handled');
+  });
+
   await test('W5: ferry preflight keys are editable defaults and used by the ferry bot', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
-    const keys = ['ferryLiveCarBlock', 'ferryCarHeldBlock', 'ferryOldLegBlock', 'ferryOpenTripBlock'];
+    const keys = [
+      'ferryLiveCarBlock', 'ferryCarHeldBlock', 'ferryOldLegBlock', 'ferryOpenTripBlock',
+      'ferryLatePhotoAttached', 'ferryLatePhotoExpired', 'ferryLatePhotoAlready',
+      'ferryLatePhotoSamePhoto', 'ferryLatePhotoNoMatch',
+    ];
     for (const k of keys) assert.ok(typeof (DEFAULT_DRIVER_TEMPLATES as any)[k] === 'string' && (DEFAULT_DRIVER_TEMPLATES as any)[k].length > 0, `${k} has a default`);
     const dto = fs.readFileSync(path.join(__dirname, '../src/settings/settings.controller.ts'), 'utf8');
     const bot = fs.readFileSync(path.join(__dirname, '../src/cars/ferry-telegram.service.ts'), 'utf8');
@@ -840,13 +915,211 @@ async function main() {
     assert.deepStrictEqual(marks, [['row-doc', 'ODOMETER']], 'inbound document marked handled');
   });
 
-  await test('wire() hands the poll loop all six hooks', async () => {
+  await test('W5: a document sent inside the W3 late-photo window gets a clear send-as-Photo reply', async () => {
+    const calls: any[] = [];
+    const marks: any[] = [];
+    let photoCalls = 0;
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma, { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    svc.inbound = {
+      capture: async () => ({ id: 'row-late-doc', announcementId: null }),
+      markHandled: async (id: string, by: string) => { marks.push([id, by]); },
+    };
+    svc.ferryRef = {
+      handleCommand: async () => false,
+      handleCallback: async () => false,
+      handleText: async () => false,
+      handleCancel: async () => false,
+      hasOpenTrip: async () => false,
+      handlePhoto: async () => { photoCalls++; return true; },
+      hasLatePhoto: async () => true,
+      handleLatePhoto: async () => { photoCalls++; return true; },
+    };
+    bindTelegramApi(svc, calls);
+    await dispatchUpdate(svc, documentUpdate(CHAT, 'return-dashboard.pdf', { caption: '45268', message_id: 13501 }));
+    const sent = calls.filter((c: any) => c.method === 'sendMessage').map((c: any) => String(c.payload?.text ?? ''));
+    assert.ok(sent.some((t: string) => t.includes('Document') && t.includes('Photo')), 'clear Burmese send-as-Photo guidance');
+    assert.strictEqual(photoCalls, 0, 'document is not passed to a late ferry photo capture');
+    assert.deepStrictEqual(marks, [['row-late-doc', 'ODOMETER']], 'late document marked handled');
+  });
+
+  await test('wire() hands the poll loop all eight hooks', async () => {
     const h = makeHarness((db) => db.driver(CHAT));
     const ref = h.telegram.ferryRef;
     assert.ok(ref);
-    for (const key of ['handleCommand', 'handleCallback', 'handlePhoto', 'handleText', 'handleCancel', 'hasOpenTrip']) {
+    for (const key of ['handleCommand', 'handleCallback', 'handlePhoto', 'handleText', 'handleCancel', 'hasOpenTrip', 'handleLatePhoto', 'hasLatePhoto']) {
       assert.strictEqual(typeof ref[key], 'function', key);
     }
+  });
+
+  await test('W3: late return photo inside the window attaches and confirms (reading unchanged)', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-late', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-late-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    const handled = await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.strictEqual(handled, true);
+    assert.match(h.last().text, /ထည့်သွင်းပြီး/);
+    assert.match(h.last().text, /CAR-1/);
+    assert.match(h.last().text, /45,268 km/);
+    assert.match(h.last().text, /မပြောင်းလဲပါ/);
+    const t = h.db.trips[0];
+    assert.ok(t.endOdoPhoto, 'photo attached');
+    assert.strictEqual(t.endOdoKm, 45268, 'number-first reading untouched');
+    assert.strictEqual(t.status, 'CLOSED', 'trip stays closed');
+  });
+
+  await test('W3: a newer photographed trip does not mask an older no-photo trip in the bot reply', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push(
+      {
+        id: 'trip-old-gap', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+        startedAt: new Date(Date.now() - 7200_000), endedAt: new Date(Date.now() - 10 * 60_000),
+        startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-old-gap-start.jpg',
+        endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+      },
+      {
+        id: 'trip-newer-photo', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+        startedAt: new Date(Date.now() - 1200_000), endedAt: new Date(Date.now() - 2 * 60_000),
+        startOdoKm: 45270, startOdoPhoto: '/uploads/ferry/trip-newer-start.jpg',
+        endOdoKm: 45290, endOdoPhoto: '/uploads/ferry/trip-newer-end.jpg', adminStartAt: new Date(),
+      },
+    );
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    const older = h.db.trips.find((t: any) => t.id === 'trip-old-gap');
+    const newer = h.db.trips.find((t: any) => t.id === 'trip-newer-photo');
+    assert.ok(older.endOdoPhoto, 'older no-photo trip receives the late photo');
+    assert.strictEqual(older.endOdoKm, 45268);
+    assert.strictEqual(newer.endOdoPhoto, '/uploads/ferry/trip-newer-end.jpg', 'newer photo untouched');
+    assert.match(h.last().text, /45,268 km/);
+    assert.match(h.last().text, /ထည့်သွင်းပြီး/);
+  });
+
+  await test('W3: an old expired gap does not hide the newer photographed ALREADY reply', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push(
+      {
+        id: 'trip-old-gap', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+        startedAt: new Date(Date.now() - 10800_000), endedAt: new Date(Date.now() - 2 * 3600_000),
+        startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-old-gap-start.jpg',
+        endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+      },
+      {
+        id: 'trip-newer-photo', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+        startedAt: new Date(Date.now() - 1200_000), endedAt: new Date(Date.now() - 2 * 60_000),
+        startOdoKm: 45270, startOdoPhoto: '/uploads/ferry/trip-newer-start.jpg',
+        endOdoKm: 45290, endOdoPhoto: '/uploads/ferry/trip-newer-end.jpg', adminStartAt: new Date(),
+      },
+    );
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ရှိပြီးဖြစ်ပါသည်/);
+    assert.strictEqual(h.db.trips.find((t: any) => t.id === 'trip-old-gap').endOdoPhoto, null);
+    assert.strictEqual(h.db.trips.find((t: any) => t.id === 'trip-newer-photo').endOdoPhoto, '/uploads/ferry/trip-newer-end.jpg');
+  });
+
+  await test('W3: late return photo after 30 minutes gets a clear expired reply and is not attached', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-old', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3 * 3600_000), endedAt: new Date(Date.now() - 31 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-old-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /30 မိနစ်/);
+    assert.match(h.last().text, /ကျော်သွားပါပြီ/);
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, null, 'expired photo not attached');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
+  });
+
+  await test('W3: late return photo on an already-photographed trip replies clearly and does not overwrite', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-photo', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-photo-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: '/uploads/ferry/trip-photo-end.jpg', adminStartAt: new Date(),
+    });
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ရှိပြီးဖြစ်ပါသည်/);
+    assert.match(h.last().text, /ထပ်ထည့်ခြင်း မပြုပါ/);
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, '/uploads/ferry/trip-photo-end.jpg');
+  });
+
+  await test('W3: late return photo identical to the start photo replies clearly and is not attached', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+      db.lateSameAsStart = true;
+    });
+    h.db.trips.push({
+      id: 'trip-same', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-same-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /စထွက်ချိန် odometer ဓာတ်ပုံနှင့် တူနေ/);
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, null, 'same photo not attached');
+  });
+
+  await test('W3: wrong driver late photo gets no-trip guidance and cannot touch the other driver’s trip', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.driver(OTHER_CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-other', driverId: 'drv-' + OTHER_CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-other-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ကိုက်ညီသော ဖယ်ရီခရီးစဉ် မတွေ့ပါ/);
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, null, 'other driver’s trip untouched');
+    assert.strictEqual(await h.bot.hasLatePhoto(OTHER_CHAT), true, 'the real owner still has its window');
+  });
+
+  await test('W3: hasLatePhoto marks the W5 document window while it is open', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-doc', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-doc-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    assert.strictEqual(await h.bot.hasLatePhoto(CHAT), true);
+    h.db.trips[0].endedAt = new Date(Date.now() - 31 * 60_000);
+    assert.strictEqual(await h.bot.hasLatePhoto(CHAT), false, 'expired window closes the document hint');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

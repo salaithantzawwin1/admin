@@ -112,6 +112,7 @@ async function main() {
       driver: { id: 'd1', name: 'Test Driver' },
     };
     const audit: any[] = [];
+    let newerPhotoTrip: any = null;
     const withVehicle = (t: any) => ({ ...t, vehicle: { id: 'v1', vehicleNo: 'YGN-5678' }, driver: { id: 'd1', name: 'Test Driver' } });
     const prisma: any = {
       ferryTrip: {
@@ -122,10 +123,38 @@ async function main() {
             ? { startOdoPhoto: trip.startOdoPhoto, endOdoPhoto: trip.endOdoPhoto, rejectedOdoPhoto: trip.rejectedOdoPhoto }
             : withVehicle(trip);
         },
-        findFirst: async () => null,
+        findFirst: async ({ where, select }: any) => {
+          const rows = [trip, newerPhotoTrip].filter(Boolean).filter((t: any) => {
+            if (where?.id && where.id !== t.id) return false;
+            if (where?.driverId && where.driverId !== t.driverId) return false;
+            if (where?.status && where.status !== t.status) return false;
+            if (where?.endOdoKm?.not === null && t.endOdoKm == null) return false;
+            if (where?.endOdoPhoto === null && t.endOdoPhoto != null) return false;
+            if (where?.endedAt?.gte && !(t.endedAt instanceof Date && t.endedAt >= where.endedAt.gte)) return false;
+            return true;
+          });
+          rows.sort((a: any, b: any) => (b.endedAt?.getTime?.() ?? 0) - (a.endedAt?.getTime?.() ?? 0));
+          const row = rows[0];
+          if (!row) return null;
+          if (select?.id) return { id: row.id };
+          return withVehicle(row);
+        },
         update: async ({ where, data }: any) => {
+          if (newerPhotoTrip && where?.id === newerPhotoTrip.id) {
+            Object.assign(newerPhotoTrip, data);
+            return withVehicle(newerPhotoTrip);
+          }
           Object.assign(trip, data);
           return withVehicle(trip);
+        },
+        updateMany: async ({ where, data }: any) => {
+          const target = newerPhotoTrip && where?.id === newerPhotoTrip.id ? newerPhotoTrip : trip;
+          if (where?.id && where.id !== target.id) return { count: 0 };
+          if (where?.status && where.status !== target.status) return { count: 0 };
+          if (where?.endOdoKm?.not === null && target.endOdoKm == null) return { count: 0 };
+          if (where?.endOdoPhoto === null && target.endOdoPhoto != null) return { count: 0 };
+          Object.assign(target, data);
+          return { count: 1 };
         },
         count: async () => 0,
         aggregate: async () => ({ _max: { endOdoKm: null } }),
@@ -200,6 +229,146 @@ async function main() {
       assert.ok(trip.rejectedOdoResolvedAt instanceof Date, 'refusal resolved');
       assert.strictEqual(trip.endOdoKm, 10120);
       assert.strictEqual(trip.rejectedOdoKm, 10120, 'refused number stays on the record');
+    });
+
+    await test('W3: hasLateEndPhoto is true inside the window, false outside or once photographed', async () => {
+      const resetLate = (endedAt: Date, endPhoto: string | null = null) => {
+        trip.status = 'CLOSED';
+        trip.startOdoKm = 10000;
+        trip.endOdoKm = 10155;
+        trip.endOdoPhoto = endPhoto;
+        trip.endedAt = endedAt;
+      };
+      resetLate(new Date(Date.now() - 5 * 60_000));
+      assert.strictEqual(await svc.hasLateEndPhoto('d1'), true, 'recent number-only close is eligible');
+      assert.strictEqual(await svc.hasLateEndPhoto('someone-else'), false, 'another driver is not eligible');
+      resetLate(hourAgo(1));
+      assert.strictEqual(await svc.hasLateEndPhoto('d1'), false, 'expired close is not eligible');
+      resetLate(new Date(), '/uploads/ferry/has-photo.jpg');
+      assert.strictEqual(await svc.hasLateEndPhoto('d1'), false, 'already photographed close is not eligible');
+      resetLate(new Date());
+    });
+
+    await test('W3: late return photo outside the 30-minute window is refused and not stored', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = null;
+      trip.endedAt = hourAgo(1);
+      const before = audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length;
+      const r = await svc.attachLateEndPhoto('d1', { buffer: photoB }, ACTOR);
+      assert.strictEqual(r.state, 'EXPIRED');
+      assert.strictEqual(trip.endOdoPhoto, null, 'no photo attached after expiry');
+      assert.strictEqual(trip.endOdoKm, 10155, 'reading untouched');
+      assert.strictEqual(trip.status, 'CLOSED', 'status untouched');
+      assert.strictEqual(audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length, before, 'no late audit row');
+    });
+
+    await test('W3: late return photo inside the window attaches once, keeps the number and audits', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = null;
+      trip.endedAt = new Date(Date.now() - 5 * 60_000);
+      const r = await svc.attachLateEndPhoto('d1', { buffer: photoB }, ACTOR);
+      assert.strictEqual(r.state, 'READY', JSON.stringify(r));
+      assert.strictEqual(r.tripId, trip.id);
+      assert.strictEqual(r.endOdoKm, 10155, 'closed reading returned');
+      assert.ok(trip.endOdoPhoto, 'return photo attached');
+      assert.ok(fs.existsSync(path.join(root, 'ferry', trip.endOdoPhoto)), 'photo file stored');
+      assert.strictEqual(trip.endOdoKm, 10155, 'number untouched');
+      assert.strictEqual(trip.status, 'CLOSED', 'trip stays closed');
+      const row = audit.find((a) => a.action === 'FERRY_END_PHOTO_LATE');
+      assert.ok(row, 'FERRY_END_PHOTO_LATE audited');
+      assert.strictEqual(row.newValue.photoOnFile, undefined);
+      assert.strictEqual(row.newValue.endOdoPhoto, trip.endOdoPhoto);
+      assert.strictEqual(row.newValue.late, true);
+    });
+
+    await test('W3: a newer photographed trip does not mask an older no-photo trip inside the window', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = null;
+      trip.endedAt = new Date(Date.now() - 10 * 60_000);
+      newerPhotoTrip = {
+        ...trip,
+        id: 'c0000000-0000-4000-8000-0000000000c2',
+        startOdoKm: 10160,
+        endOdoKm: 10180,
+        endOdoPhoto: '/uploads/ferry/newer-photo.jpg',
+        endedAt: new Date(Date.now() - 2 * 60_000),
+      };
+      const newerBefore = newerPhotoTrip.endOdoPhoto;
+      const r = await svc.attachLateEndPhoto('d1', { buffer: photoB }, ACTOR);
+      assert.strictEqual(r.state, 'READY', JSON.stringify(r));
+      assert.strictEqual(r.tripId, trip.id, 'older no-photo trip is selected, not the newer photographed one');
+      assert.strictEqual(r.endOdoKm, 10155);
+      assert.ok(trip.endOdoPhoto, 'older no-photo trip receives the photo');
+      assert.strictEqual(newerPhotoTrip.endOdoPhoto, newerBefore, 'newer photographed trip is untouched');
+      assert.strictEqual(newerPhotoTrip.endOdoKm, 10180);
+      newerPhotoTrip = null;
+    });
+
+    await test('W3: an old expired no-photo trip does not hide the newer photographed ALREADY reply', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = null;
+      trip.endedAt = hourAgo(2);
+      newerPhotoTrip = {
+        ...trip,
+        id: 'c0000000-0000-4000-8000-0000000000c3',
+        startOdoKm: 10160,
+        endOdoKm: 10190,
+        endOdoPhoto: '/uploads/ferry/newer-photo.jpg',
+        endedAt: new Date(Date.now() - 2 * 60_000),
+      };
+      const r = await svc.attachLateEndPhoto('d1', { buffer: photoB }, ACTOR);
+      assert.strictEqual(r.state, 'ALREADY', JSON.stringify(r));
+      assert.strictEqual(r.tripId, newerPhotoTrip.id, 'newer photographed trip owns the ALREADY reply');
+      assert.strictEqual(trip.endOdoPhoto, null, 'old expired gap is not touched');
+      assert.strictEqual(newerPhotoTrip.endOdoPhoto, '/uploads/ferry/newer-photo.jpg');
+      newerPhotoTrip = null;
+    });
+
+    await test('W3: a second late photo does not overwrite the attached photo', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = '/uploads/ferry/attached-earlier.jpg';
+      trip.endedAt = new Date();
+      const first = trip.endOdoPhoto;
+      const before = audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length;
+      const r = await svc.attachLateEndPhoto('d1', { buffer: photoA }, ACTOR);
+      assert.strictEqual(r.state, 'ALREADY');
+      assert.strictEqual(trip.endOdoPhoto, first, 'existing photo kept');
+      assert.strictEqual(trip.endOdoKm, 10155);
+      assert.strictEqual(audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length, before, 'no second audit row');
+    });
+
+    await test('W3: late photo identical to the start photo is refused', async () => {
+      trip.status = 'CLOSED';
+      trip.startOdoKm = 10000;
+      trip.endOdoKm = 10155;
+      trip.endOdoPhoto = null;
+      trip.endedAt = new Date();
+      const lateAuditsBefore = audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length;
+      const r = await svc.attachLateEndPhoto('d1', { buffer: fakeJpeg(0x61) }, ACTOR);
+      assert.strictEqual(r.state, 'SAME_PHOTO');
+      assert.strictEqual(trip.endOdoPhoto, null, 'duplicate photo not attached');
+      assert.strictEqual(trip.endOdoKm, 10155);
+      assert.strictEqual(audit.filter((a) => a.action === 'FERRY_END_PHOTO_LATE').length, lateAuditsBefore, 'no late audit row for the refused duplicate');
+    });
+
+    await test('W3: wrong driver late photo has no match and cannot touch the trip', async () => {
+      trip.endOdoPhoto = null;
+      trip.endedAt = new Date();
+      const r = await svc.attachLateEndPhoto('other-driver', { buffer: photoB }, ACTOR);
+      assert.strictEqual(r.state, 'NO_TRIP');
+      assert.strictEqual(trip.endOdoPhoto, null);
+      assert.strictEqual(trip.endOdoKm, 10155);
+      assert.strictEqual(trip.status, 'CLOSED');
     });
 
     await test('a number below the departure keeps its photo too', async () => {

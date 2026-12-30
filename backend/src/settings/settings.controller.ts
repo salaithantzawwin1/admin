@@ -225,6 +225,11 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryCarHeldBlock?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryOldLegBlock?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryOpenTripBlock?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLatePhotoAttached?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLatePhotoExpired?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLatePhotoAlready?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLatePhotoSamePhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLatePhotoNoMatch?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderStaleCarReturn?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryRejectedOdoNudge?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNudgeOpen?: string;

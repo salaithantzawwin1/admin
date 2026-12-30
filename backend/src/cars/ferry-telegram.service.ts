@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
-import { FerryActor, FerryService } from './ferry.service';
+import { FerryActor, LATE_END_PHOTO_WINDOW_MIN, FerryService } from './ferry.service';
 import { listFerryFreeCars } from './ferry-availability.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
@@ -74,6 +74,8 @@ export class FerryTelegramService {
       handleText: (chatId, text) => this.handleText(chatId, text),
       handleCancel: (chatId) => this.handleCancel(chatId),
       hasOpenTrip: (chatId) => this.hasOpenTrip(chatId),
+      handleLatePhoto: (chatId, photo, captionKm) => this.handleLatePhoto(chatId, photo, captionKm),
+      hasLatePhoto: (chatId) => this.hasLatePhoto(chatId),
     };
   }
 
@@ -293,6 +295,49 @@ export class FerryTelegramService {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     return !!(await this.openTripOf(driver.id));
+  }
+
+  /** W5: a document can still be a late return photo inside the W3 window. */
+  async hasLatePhoto(chatId: string): Promise<boolean> {
+    const driver = await this.driverOf(chatId);
+    if (!driver) return false;
+    return this.ferry.hasLateEndPhoto(driver.id).catch(() => false);
+  }
+
+  /** W3: a dashboard photo sent after a number-first close. Attaches once
+   *  inside the window; every other case gets a clear reply, never silence. */
+  async handleLatePhoto(
+    chatId: string,
+    photo: { buffer: Buffer; size: number },
+    _captionKm?: number | null,
+  ): Promise<boolean> {
+    const driver = await this.driverOf(chatId);
+    if (!driver) return false;
+    try {
+      const res = await this.ferry.attachLateEndPhoto(driver.id, photo, DRIVER_ACTOR);
+      const tp = await this.tpl();
+      if (res.state === 'READY') {
+        await this.say(
+          chatId,
+          fillTemplate(tp.ferryLatePhotoAttached, {
+            vehicleNo: escapeHtml(res.vehicleNo ?? '—'),
+            km: res.endOdoKm != null ? res.endOdoKm.toLocaleString() : '—',
+          }),
+        );
+      } else if (res.state === 'EXPIRED') {
+        await this.say(chatId, fillTemplate(tp.ferryLatePhotoExpired, { minutes: LATE_END_PHOTO_WINDOW_MIN }));
+      } else if (res.state === 'ALREADY') {
+        await this.say(chatId, tp.ferryLatePhotoAlready);
+      } else if (res.state === 'SAME_PHOTO') {
+        await this.say(chatId, tp.ferryLatePhotoSamePhoto);
+      } else {
+        await this.say(chatId, tp.ferryLatePhotoNoMatch);
+      }
+      return true;
+    } catch (e) {
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason((e as Error).message)) }));
+      return true;
+    }
   }
 
   // ---------- pieces ----------

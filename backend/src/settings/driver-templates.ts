@@ -220,6 +220,11 @@ export interface DriverTemplates {
   ferryCarHeldBlock: string;
   ferryOldLegBlock: string;
   ferryOpenTripBlock: string;
+  ferryLatePhotoAttached: string;
+  ferryLatePhotoExpired: string;
+  ferryLatePhotoAlready: string;
+  ferryLatePhotoSamePhoto: string;
+  ferryLatePhotoNoMatch: string;
   reminderStaleCarReturn: string;
   ferryRejectedOdoNudge: string;
   // --- auto-nudge (ferry reminders) ---
@@ -1200,6 +1205,11 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryCarHeldBlock: "ကားခရီးစဉ် {doc} ({vehicleNo}) ကို သင့်အတွက် သတ်မှတ်ထားဆဲဖြစ်ပါသည် — Administration က ထို assignment ကို ဖြတ်တောက် သို့မဟုတ် ပြောင်းလဲပြီးမှ /ferry ဖြင့် ဖယ်ရီခရီး စနိုင်ပါသည်။",
   ferryOldLegBlock: "ကားအဟောင်းကို ရုံးသို့ ပြန်ပို့ရန် ကျန်နေပါသည် — Back at Office ကို အရင် မှတ်တမ်းတင်ပြီးမှ /ferry စနိုင်ပါသည်။",
   ferryOpenTripBlock: "သင့်တွင် မပိတ်ရသေးသော ဖယ်ရီခရီးစဉ် ရှိပါသည် — ရုံးပြန်ရောက်မှတ်တမ်း သို့မဟုတ် ပယ်ဖျက်ပြီးမှ အသစ်စနိုင်ပါသည်။",
+  ferryLatePhotoAttached: "✅ ပြန်ရောက် odometer ဓာတ်ပုံကို ခရီးစဉ်မှတ်တမ်းတွင် ထည့်သွင်းပြီး — {vehicleNo} ({km} km)\nမှတ်တမ်းတင်ထားသော ဂဏန်းနှင့် ခရီးစဉ်အခြေအနေကို မပြောင်းလဲပါ။",
+  ferryLatePhotoExpired: "⚠️ ရုံးပြန်ရောက် ဓာတ်ပုံ ထည့်ရန် အချိန် ({minutes} မိနစ်) ကျော်သွားပါပြီ — Administration ကို အကြောင်းကြားပါ။",
+  ferryLatePhotoAlready: "ℹ️ ဤခရီးစဉ်အတွက် ပြန်ရောက် odometer ဓာတ်ပုံ ရှိပြီးဖြစ်ပါသည် — ထပ်ထည့်ခြင်း မပြုပါ။",
+  ferryLatePhotoSamePhoto: "⚠️ ပို့လိုက်သော ဓာတ်ပုံသည် စထွက်ချိန် odometer ဓာတ်ပုံနှင့် တူနေပါသည် — ပြန်ရောက် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။",
+  ferryLatePhotoNoMatch: "⚠️ ရုံးပြန်ရောက် ဓာတ်ပုံ ထည့်ရန် ကိုက်ညီသော ဖယ်ရီခရီးစဉ် မတွေ့ပါ — /ferry ဖြင့် စစ်ဆေးပါ သို့မဟုတ် Administration ကို အကြောင်းကြားပါ။",
   reminderStaleCarReturn: "⏰ ကားခရီးစဉ် {doc} သည် ပြန်ရောက်ရန် သတ်မှတ်ချိန် ကျော်လွန်နေပါသည် — Back at Office ကို နှိပ်ပြီး odometer ဓာတ်ပုံနှင့် ပြန်ရောက် ဂဏန်း ပို့ပါ။ မရပါက Administration ကို အကြောင်းကြားပါ။",
   ferryRejectedOdoNudge: "⏳ <b>သတိပေးချက် — {vehicleNo}</b>\nသင့် odometer ဂဏန်း {km} ကို လက်မခံရပါ — {reason}။\nဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။\n\nမှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
   ferryNudgeOpen: "⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — {what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။",

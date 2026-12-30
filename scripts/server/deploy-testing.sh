@@ -137,6 +137,36 @@ fi
 grep -E "^(   401|PASS)" "$GATE_LOG" || true
 rm -f "$GATE_LOG"
 echo "   OK — live updates stream with the Authorization header"
+echo "== 7. Ferry live E2E gate (deploy gate) =="
+# W3/W4: drive the real /ferry flow against this Testing stack, including a
+# late return photo after number-first close. The script creates its own temp
+# fixtures and restores them; it never touches Production.
+GATE_LOG="$(mktemp /tmp/ams-ferry-e2e.XXXXXX)"
+FERRY_SCRIPT_REMOTE=/tmp/verify-ferry-e2e-gate.js
+cleanup_ferry_gate() {
+  docker exec ams-test-backend-1 rm -f "$FERRY_SCRIPT_REMOTE" >/dev/null 2>&1 || true
+  rm -f "$GATE_LOG"
+}
+if ! docker cp "$DIR/scripts/server/verify-ferry-e2e.js" "ams-test-backend-1:$FERRY_SCRIPT_REMOTE" > "$GATE_LOG" 2>&1 \
+  || ! docker exec -e CLAMAV_ENABLED=false ams-test-backend-1 \
+      node "$FERRY_SCRIPT_REMOTE" >> "$GATE_LOG" 2>&1 \
+  || ! grep -Eq '[0-9]+ passed, 0 failed' "$GATE_LOG"; then
+  cat "$GATE_LOG"
+  cleanup_ferry_gate
+  echo "ERROR: live ferry E2E failed on testing."
+  echo "       The stack is up, but the deploy is NOT accepted — fix the ferry flow."
+  echo
+  echo "       Nothing was rolled back for you: the new build is LIVE on this stack right now."
+  echo "       To go back by hand — first find the last commit that passed this gate:"
+  echo "         git log --oneline -5"
+  echo "         git revert --no-edit $NEW_HEAD        # or: git checkout <good-commit>"
+  echo "         NO_PULL=1 bash scripts/server/deploy-testing.sh"
+  echo "       (the revert is a local commit, so the stack is rebuilt from it; the gate runs again)"
+  exit 1
+fi
+grep -E '[0-9]+ passed, 0 failed' "$GATE_LOG" | tail -1
+cleanup_ferry_gate
+echo "   OK — ferry E2E passed and restored its temp fixtures"
 
 
 echo

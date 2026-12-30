@@ -270,6 +270,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     handleText(chatId: string, text: string): Promise<boolean>;
     handleCancel(chatId: string): Promise<boolean>;
     hasOpenTrip(chatId: string): Promise<boolean>;
+    handleLatePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean>;
+    hasLatePhoto(chatId: string): Promise<boolean>;
   };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
   announcementsRef?: { findOneForMe(id: string, actor: { userId: string; username: string }): Promise<unknown> };
@@ -853,6 +855,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         );
         return;
       }
+      // W3: last owner for a photo with no live car/ferry capture/draft — a
+      // late return dashboard photo after a number-first ferry close. It never
+      // re-arms a closed car trip.
+      const lateFerry = await this.handleLateFerryPhoto(chatId, u.message.photo, captionKm, rec?.id).catch((err) => {
+        this.logger.warn(`late ferry photo failed: ${(err as Error).message}`);
+        return false;
+      });
+      if (lateFerry) return;
     }
     if (!text) return;
     this.logger.log(`TG text update from ${chatId}: "${text}"`);
@@ -3655,6 +3665,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * W3 — a late return dashboard photo after a number-first ferry close.
+   * Only reached when no explicit car capture, open ferry trip or draft owns
+   * the photo, so it cannot re-arm a closed car trip.
+   */
+  private async handleLateFerryPhoto(
+    chatId: string,
+    photos: { file_id: string; file_size?: number }[],
+    captionKm: number | null,
+    inboundId?: string | null,
+  ): Promise<boolean> {
+    if (!this.ferryRef?.handleLatePhoto) return false;
+    const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+    const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
+    if (!photo) return false;
+    const handled = await this.ferryRef
+      .handleLatePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
+      .catch(() => false);
+    if (handled) await this.markInbound(inboundId, 'ODOMETER');
+    return handled;
+  }
+
+  /**
    * W5 — the driver sent the dashboard photo as a Telegram *document* instead of
    * a Photo. We do not ingest document bytes; reply clearly with the next step
    * when an odometer capture is waiting (car pending/auto, old-leg/handover/issue
@@ -3669,7 +3701,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.pendingIssue.get(chatId)?.step === 'PHOTO';
     }
     if (!waiting && this.ferryRef) {
-      waiting = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
+      waiting =
+        (await this.ferryRef.hasOpenTrip(chatId).catch(() => false)) ||
+        (await this.ferryRef.hasLatePhoto(chatId).catch(() => false));
     }
     if (!waiting) waiting = !!(await this.loadPending(chatId).catch(() => null));
     if (!waiting) waiting = !!(await this.resolveAutoOdoTrip(chatId).catch(() => null));
