@@ -110,6 +110,7 @@ export default function Manual() {
   const [searching, setSearching] = useState(false);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const readerShellRef = useRef<HTMLDivElement | null>(null);
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
   const [tocCollapsed, setTocCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('ams_manual_toc_collapsed') === '1'; } catch { return false; }
@@ -257,13 +258,20 @@ export default function Manual() {
 
   // Keep the editor paper width in sync with the Live reader card width, so
   // photos (percent widths) and 100% tables have the same pixel size in the
-  // editor and in the published page. The card width is measured, not hard-coded.
+  // editor and in the published page. Scope the variable to this reader page,
+  // not <html>: navigating to Manual Pages must never leave a stale width
+  // behind. The editor overlay opens inside this container.
   useEffect(() => {
     const card = document.querySelector('.manual-reader-card') as HTMLElement | null;
-    if (!card) return;
+    const host = readerShellRef.current;
+    if (!card || !host) return;
     const update = () => {
       const c = document.querySelector('.manual-reader-card') as HTMLElement | null;
-      if (c) document.documentElement.style.setProperty('--reader-card-width', `${c.offsetWidth}px`);
+      if (!c || !c.isConnected) return;
+      const width = c.offsetWidth;
+      // The card can briefly measure 0px during a route transition. Ignore
+      // that instead of collapsing the editor paper to padding only.
+      if (width >= 320) host.style.setProperty('--reader-card-width', `${width}px`);
     };
     update();
     const ro = new (window as any).ResizeObserver(update);
@@ -274,6 +282,7 @@ export default function Manual() {
       ro.disconnect();
       window.removeEventListener('resize', update);
       window.clearTimeout(t);
+      host.style.removeProperty('--reader-card-width');
     };
   }, [page]);
 
@@ -378,7 +387,7 @@ export default function Manual() {
   const pageIndex = slug ? flat.findIndex((s) => s.slug === slug) : -1;
 
   return (
-    <div>
+    <div ref={readerShellRef}>
       <div className={tocCollapsed ? 'mb-4 rounded-xl border border-gray-200/80 bg-white/95 lg:sticky lg:top-3 lg:z-30 lg:px-4 lg:py-3 lg:shadow-card print:hidden' : 'mb-4 print:hidden'}>
         <PageHeader
           className="mb-3"

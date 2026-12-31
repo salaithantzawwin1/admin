@@ -772,11 +772,11 @@ textarea:focus-visible {
 }
 /* Let the editor paper use the same width as the Live reader card on desktop,
    so photos (percent widths) and 100% tables have the same pixel size.
-   The width is taken from the measured Live reader card (--reader-card-width),
-   set by Manual.tsx, so it tracks the real layout instead of a hard-coded calc. */
+   Manual.tsx scopes --reader-card-width to the reader page; the 320px floor
+   keeps the paper usable even if a stale or zero value ever reaches CSS. */
 @media (min-width: 1024px) {
   .word-canvas { padding-left: 0; padding-right: 0; }
-  .word-paper { max-width: none; width: var(--reader-card-width, 1020px); padding: 44px 28px; }
+  .word-paper { max-width: none; width: max(320px, var(--reader-card-width, 1020px)); padding: 44px 28px; }
 }
 .word-paper .ProseMirror { outline: none; min-height: inherit; }
 .word-paper.preview-paper { min-height: 480px; }
