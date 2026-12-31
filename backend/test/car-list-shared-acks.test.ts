@@ -125,6 +125,23 @@ async function main() {
     assert.strictEqual(calls.groupArgs.select.assignment.select.departedAt, true, 'shared-trip select must fetch assignment.departedAt');
   });
 
+  await test('list API select includes requested trip dates for the Request Date column', async () => {
+    const startDate = new Date('2027-01-05T02:00:00Z');
+    const endDate = new Date('2027-01-05T10:00:00Z');
+    const rows = [
+      {
+        id: 'r-future', docNumber: 'CAR-202701-0001', status: 'PENDING_APPROVAL',
+        carRequest: { vehicleId: null, sharedTripId: null, startDate, endDate, assignment: null },
+      },
+    ];
+    const { svc, calls } = makeService(rows, []);
+    const res = await (svc as any).list({ page: 1, pageSize: 20, docType: 'CAR_REQUEST', mine: true }, ACTOR);
+    assert.strictEqual(res.items[0].carRequest.startDate, startDate, 'future request keeps its requested start');
+    assert.strictEqual(res.items[0].carRequest.endDate, endDate, 'future request keeps its requested end');
+    assert.strictEqual(calls.listArgs.include.carRequest.select.startDate, true, 'list select must fetch startDate');
+    assert.strictEqual(calls.listArgs.include.carRequest.select.endDate, true, 'list select must fetch endDate');
+  });
+
   await test('own taps always win — no sharedRide, but the 🔗 Shared trip badge still shows', async () => {
     const ownNoted = new Date('2026-10-30T05:00:00Z');
     const rows = [

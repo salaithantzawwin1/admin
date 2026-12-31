@@ -681,6 +681,10 @@ export class WorkflowService {
                 // and shows the group's taps (one driver, one ride)
                 // — see attachSharedRideAcks()
                 sharedTripId: true,
+                // requested trip window — the Requests tab shows a Request Date
+                // column for future bookings, and the ETA chip needs the planned end
+                startDate: true,
+                endDate: true,
                 driver: { select: { name: true } },
                 // releasedAt: an APPROVED row with no live car but an assignment
                 // row means the booking was RELEASED after a car was picked — the

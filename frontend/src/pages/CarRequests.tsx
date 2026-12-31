@@ -51,6 +51,7 @@ interface RequestRow {
   requester?: { fullName?: string } | null;
   department?: { name?: string } | null;
   carRequest?: {
+    startDate?: string;
     endDate?: string;
     /** cleared on release too — null means "no car picked for this request" */
     vehicleId?: string | null;
@@ -951,6 +952,7 @@ export default function CarRequests() {
               <th className="px-4 py-3 font-medium">Doc No.</th>
               {canAssign && <th className="px-4 py-3 font-medium">Requester</th>}
               <th className="px-4 py-3 font-medium">Title</th>
+              <th className="px-4 py-3 font-medium">Request Date</th>
               {filters.odometerIssue && canAssign && <th className="px-4 py-3 font-medium">Odometer issue</th>}
               <th className="px-4 py-3 font-medium text-center">Status</th>
               <th className="px-4 py-3 font-medium">Level</th>
@@ -960,7 +962,7 @@ export default function CarRequests() {
           <tbody className="divide-y divide-gray-100">
             {rows.length === 0 && (
               <tr>
-                <td colSpan={(canAssign ? 6 : 5) + (filters.odometerIssue && canAssign ? 1 : 0)}>
+                <td colSpan={(canAssign ? 7 : 6) + (filters.odometerIssue && canAssign ? 1 : 0)}>
                   <Empty label={filters.odometerIssue === 'recent' ? `No car requests with odometer issues in the last 30 days${odoIssueCounts?.older ? ` — see Older issues (${odoIssueCounts.older})` : ''}` : filters.odometerIssue === 'older' ? 'No car requests with older odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
                 </td>
               </tr>
@@ -988,6 +990,11 @@ export default function CarRequests() {
                       </span>
                     </div>
                   )}
+                </td>
+                <td className="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
+                  {r.carRequest?.startDate
+                    ? `${fmtDateTime(r.carRequest.startDate)} → ${fmtDateTime(r.carRequest.endDate)}`
+                    : '—'}
                 </td>
                 {filters.odometerIssue && canAssign && (
                   <td className="px-4 py-3 max-w-xs">
