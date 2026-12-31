@@ -1580,16 +1580,6 @@ export class CarsService {
     this.push(requestId);
   }
 
-  /** Administration assigns vehicle (+ optional driver) to an APPROVED car request.
-   *  `share=true` explicitly joins an overlapping request onto the same car+driver
-   *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
-   *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
-  /**
-   * §21 live-share picker — live trips an APPROVED request (B) may join.
-   * Same BR-2..BR-5 rules as assign(): A live, same overlap/window rules
-   * (open-ended once the car is out on the road), B not self-drive and window
-   * still open. The admin must still pick the trip explicitly.
-   */
   /**
    * Seat load for a request on a target vehicle. A shared trip counts every
    * active member of the same shared group (APPROVED / IN_PROGRESS) plus this
@@ -1644,6 +1634,16 @@ export class CarsService {
     return { capacity, requestPassengers, groupPassengers, totalPassengers, overBy, warning };
   }
 
+  /** Administration assigns vehicle (+ optional driver) to an APPROVED car request.
+   *  `share=true` explicitly joins an overlapping request onto the same car+driver
+   *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
+   *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
+  /**
+   * §21 live-share picker — live trips an APPROVED request (B) may join.
+   * Same BR-2..BR-5 rules as assign(): A live, same overlap/window rules
+   * (open-ended once the car is out on the road), B not self-drive and window
+   * still open. The admin must still pick the trip explicitly.
+   */
   async shareCandidates(requestId: string) {
     const own = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
@@ -1687,11 +1687,6 @@ export class CarsService {
       vehicleId: string; vehicleNo: string | null;
       driverId: string; driverName: string | null;
       stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
-      passengers: number;
-      vehicleCapacity: number;
-      sharedGroupPassengers: number;
-      totalPassengersWithThisRequest: number;
-      overBy: number;
       warning: string | null;
     };
     const out: Candidate[] = [];
@@ -1731,11 +1726,6 @@ export class CarsService {
         stage: pa.departedAt != null
           ? 'DEPARTED'
           : onRoad ? 'READY' : pa.driverNotedAt != null ? 'NOTED' : 'ASSIGNED',
-        passengers: partnerPassengers,
-        vehicleCapacity,
-        sharedGroupPassengers: seatLoad.groupPassengers,
-        totalPassengersWithThisRequest: seatLoad.totalPassengers,
-        overBy: seatLoad.overBy,
         warning: seatLoad.warning,
       });
     }
@@ -4628,7 +4618,7 @@ export class CarsService {
    */
   async seatPreview(
     requestId: string,
-    opts: { vehicleId?: string; driverId?: string; shareWithRequestId?: string } = {},
+    opts: { vehicleId?: string; shareWithRequestId?: string } = {},
   ) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },

@@ -207,12 +207,10 @@ export class CarsController {
   seatPreview(
     @Param('requestId') requestId: string,
     @Query('vehicleId') vehicleId?: string,
-    @Query('driverId') driverId?: string,
     @Query('shareWithRequestId') shareWithRequestId?: string,
   ) {
     return this.cars.seatPreview(requestId, {
       vehicleId: vehicleId || undefined,
-      driverId: driverId || undefined,
       shareWithRequestId: shareWithRequestId || undefined,
     });
   }

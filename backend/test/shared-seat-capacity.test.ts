@@ -471,14 +471,9 @@ async function main() {
     const candidates = await svc.shareCandidates('rB');
     assert.strictEqual(candidates.length, 2);
     const a = candidates.find((c: any) => c.requestId === 'rA');
-    assert.strictEqual(a.passengers, 3);
-    assert.strictEqual(a.vehicleCapacity, 5);
-    assert.strictEqual(a.sharedGroupPassengers, 5, 'partner + other active member');
-    assert.strictEqual(a.totalPassengersWithThisRequest, 7);
-    assert.strictEqual(a.overBy, 2);
     assert.strictEqual(a.warning, "Shared trip: 7 passengers exceed 4E2241's capacity of 5 (over by 2)");
+    assert.strictEqual(a.passengers, undefined, 'candidate carries the warning; detailed load comes from preview');
     const e = candidates.find((c: any) => c.requestId === 'rE');
-    assert.strictEqual(e.totalPassengersWithThisRequest, 4);
     assert.strictEqual(e.warning, null);
 
     const preview = await svc.seatPreview('rB', { vehicleId: 'v1', shareWithRequestId: 'rA' });

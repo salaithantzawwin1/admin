@@ -196,11 +196,6 @@ interface ShareCandidate {
   driverId: string;
   driverName?: string | null;
   stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
-  passengers?: number;
-  vehicleCapacity?: number;
-  sharedGroupPassengers?: number;
-  totalPassengersWithThisRequest?: number;
-  overBy?: number;
   warning?: string | null;
 }
 const LIVE_STAGE_LABEL: Record<ShareCandidate['stage'], string> = {
@@ -906,13 +901,12 @@ export function CarPanel({
     let active = true;
     const qs = new URLSearchParams();
     qs.set('vehicleId', assignForm.vehicleId);
-    if (assignForm.driverId) qs.set('driverId', assignForm.driverId);
     if (shareWithRequestId) qs.set('shareWithRequestId', shareWithRequestId);
     api<SeatLoad | null>(`/cars/requests/${requestId}/seat-preview?${qs.toString()}`)
       .then((res) => { if (active) setSeatPreview(res); })
       .catch(() => { if (active) setSeatPreview(null); });
     return () => { active = false; };
-  }, [share, canAssign, car?.status, selfDrive, requestId, assignForm.vehicleId, assignForm.driverId, shareWithRequestId]);
+  }, [share, canAssign, car?.status, selfDrive, requestId, assignForm.vehicleId, shareWithRequestId]);
 
   // trip window of the current request (fallbacks keep the hook call stable while loading)
   const tripStart = car ? new Date(car.startDate) : new Date(0);
