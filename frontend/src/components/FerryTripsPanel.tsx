@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, getToken } from '../api';
 import { Badge, Button, Card, Empty, Input, NumberField, SearchPicker, Select, Table, Textarea } from './ui';
 import { Modal } from './Modal';
@@ -27,6 +28,8 @@ interface FerryTrip {
   note: string | null;
   correctedAt: string | null;
   correctionNote: string | null;
+  /** §13: set when the daily cutoff cancelled this trip — end reading still missing */
+  autoReleasedAt?: string | null;
   /** a driver reading the guards refused — shown like the car panel's pending kilo */
   rejectedOdoStage: string | null;
   rejectedOdoKm: number | null;
@@ -72,6 +75,11 @@ function isCorrectable(trip: { startedAt: string }) {
 function isManual(trip: { correctionNote: string | null }) {
   // keep in step with MANUAL_MARK in backend ferry.service.ts
   return (trip.correctionNote ?? '').startsWith('Manual entry:');
+}
+
+/** §13: a previous-day OPEN trip the daily cutoff cancelled — its end reading is missing. */
+function isAutoReleased(trip: { status: string; autoReleasedAt?: string | null }) {
+  return trip.status === 'CANCELLED' && !!trip.autoReleasedAt;
 }
 
 /** Closed trips belong to the day they closed; open trips to the day they started. */
@@ -253,7 +261,17 @@ export function FerryTripsPanel({
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | 'manual' | null>(null);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | 'manual' | 'complete' | null>(null);
+  const [searchParams] = useSearchParams();
+  const [autoOnly, setAutoOnly] = useState(() => searchParams.get('autoReleased') === '1');
+  const [cStartKm, setCStartKm] = useState('');
+  const [cEndKm, setCEndKm] = useState('');
+  const [cEndedAt, setCEndedAt] = useState('');
+  const [cStartFile, setCStartFile] = useState<File | null>(null);
+  const [cEndFile, setCEndFile] = useState<File | null>(null);
+  const [cNote, setCNote] = useState('');
+  const [cBusy, setCBusy] = useState(false);
+  const [cError, setCError] = useState('');
   const [mDriver, setMDriver] = useState('');
   const [mVehicle, setMVehicle] = useState('');
   const [mOut, setMOut] = useState('');
@@ -279,9 +297,10 @@ export function FerryTripsPanel({
     if (to) q.set('to', to);
     if (driverId) q.set('driverId', driverId);
     if (vehicleId) q.set('vehicleId', vehicleId);
-    if (status) q.set('status', status);
+    if (autoOnly) q.set('autoReleased', '1');
+    else if (status) q.set('status', status);
     return q.toString();
-  }, [from, to, driverId, vehicleId, status]);
+  }, [from, to, driverId, vehicleId, status, autoOnly]);
 
   /**
    * The table pages: the list used to stop dead at 500 rows, so everything past
@@ -310,6 +329,12 @@ export function FerryTripsPanel({
         setLoadingMore(false);
       });
   }, [query, loadLatest]);
+
+  // Deep link from the Dashboard card: /fleet?tab=ferry&autoReleased=1 opens
+  // the panel on the auto-released filter.
+  useEffect(() => {
+    if (searchParams.get('autoReleased') === '1') { setAutoOnly(true); setStatus(''); }
+  }, [searchParams]);
 
   useEffect(() => {
     loadPage(1, false);
@@ -457,6 +482,61 @@ export function FerryTripsPanel({
     replaceTrip(saved);
   };
 
+  /**
+   * §13: complete the missing end reading of an auto-released trip. Multipart
+   * POST /cars/ferry/:id/complete — the backend validates the readings/photo
+   * bounds, closes the row as CLOSED, re-derives mileage and audits the change.
+   */
+  const saveComplete = async () => {
+    if (!opened || !cValid) return;
+    setCBusy(true);
+    setCError('');
+    try {
+      const fd = new FormData();
+      fd.append('note', cNote.trim());
+      if (cNeedStart && cStartKmNum != null) fd.append('startOdoKm', String(Math.trunc(cStartKmNum)));
+      fd.append('endOdoKm', String(Math.trunc(cEndKmNum as number)));
+      if (cEndedAt) {
+        const when = new Date(cEndedAt);
+        if (Number.isNaN(when.getTime())) throw new Error('Return time must be a date and time');
+        fd.append('endedAt', when.toISOString());
+      }
+      if (cStartFile) fd.append('startFile', cStartFile);
+      if (cEndFile) fd.append('endFile', cEndFile);
+      const res = await fetch(`/api/cars/ferry/${opened.id}/complete`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+        throw new Error(msg || `Could not complete the trip (${res.status})`);
+      }
+      const saved = (await res.json()) as FerryTrip;
+      toast('Trip completed — return reading saved and recorded in the audit trail');
+      setDialog(null);
+      replaceTrip(saved);
+    } catch (e) {
+      setCError(e instanceof Error ? e.message : 'Could not complete the trip');
+    } finally {
+      setCBusy(false);
+    }
+  };
+
+  const openComplete = () => {
+    if (!opened) return;
+    setCStartKm(opened.startOdoKm != null ? String(opened.startOdoKm) : '');
+    setCEndKm('');
+    setCEndedAt('');
+    setCStartFile(null);
+    setCEndFile(null);
+    setCNote('');
+    setCError('');
+    setCBusy(false);
+    setDialog('complete');
+  };
+
   const resetManual = () => {
     setMDriver(''); setMVehicle(''); setMOut(''); setMBack('');
     setMStartKm(''); setMEndKm(''); setMStartFile(null); setMEndFile(null);
@@ -485,6 +565,16 @@ export function FerryTripsPanel({
     mDriver !== '' && mVehicle !== '' && mOut !== '' &&
     mStartKmNum != null && Number.isFinite(mStartKmNum) && mStartKmNum >= 0 &&
     mNote.trim().length >= 2 && !mKmOrderError && !mTimeOrderError;
+
+  /** §13 complete-missing-end dialog: start km only needed when the trip had none. */
+  const cStartKmNum = cStartKm.trim() === '' ? null : Number(cStartKm);
+  const cEndKmNum = cEndKm.trim() === '' ? null : Number(cEndKm);
+  const cNeedStart = !!opened && opened.startOdoKm == null;
+  const cValid =
+    !!opened &&
+    cEndKmNum != null && Number.isFinite(cEndKmNum) && cEndKmNum >= 0 &&
+    (!cNeedStart || (cStartKmNum != null && Number.isFinite(cStartKmNum) && cStartKmNum >= 0)) &&
+    cNote.trim().length >= 2;
 
   /**
    * Manual entry (backfill): a run the driver never started in the bot.
@@ -569,20 +659,29 @@ export function FerryTripsPanel({
           </label>
           <label className="text-xs text-gray-500">
             Status
-            <Select className="!w-36 mt-1" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <Select className="!w-36 mt-1" value={autoOnly ? '' : status} onChange={(e) => { setAutoOnly(false); setStatus(e.target.value); }}>
               <option value="">Any status</option>
               <option value="OPEN">Open</option>
               <option value="CLOSED">Closed</option>
               <option value="CANCELLED">Cancelled</option>
             </Select>
           </label>
+          <button
+            type="button"
+            onClick={() => { setAutoOnly((v) => !v); setStatus(''); }}
+            aria-pressed={autoOnly}
+            title="Trips cancelled by the daily cutoff with the end odometer/photo missing"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${autoOnly ? 'border-orange-300 bg-orange-50 text-orange-800' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'}`}
+          >
+            ⏱ Auto-released — missing end
+          </button>
           <div className="flex gap-2 ml-auto">
             <Button onClick={openManual}>
               + Manual trip
             </Button>
             <Button
               variant="ghost"
-              onClick={() => { setFrom(''); setTo(''); setDriverId(''); setVehicleId(''); setStatus(''); }}
+              onClick={() => { setFrom(''); setTo(''); setDriverId(''); setVehicleId(''); setStatus(''); setAutoOnly(false); }}
             >
               Reset
             </Button>
@@ -662,7 +761,11 @@ export function FerryTripsPanel({
             <td className="px-4 py-2.5 text-center">
               {/* a cancellation also stamps correctedAt/correctionNote — the
                   row already says CANCELLED, so it must not read as a correction */}
-              {isManual(t) && t.status !== 'CANCELLED' ? (
+              {isAutoReleased(t) ? (
+                <Badge color="orange" title={`Auto-released ${fmtDateTime(t.autoReleasedAt as string)} — end odometer/photo missing`}>
+                  ⏱ Auto-released — missing end
+                </Badge>
+              ) : isManual(t) && t.status !== 'CANCELLED' ? (
                 <Badge color="teal" title={`${fmtDateTime(t.correctedAt)} — ${t.correctionNote ?? ''}`.trim()}>
                   ✏️ manual
                 </Badge>
@@ -700,6 +803,9 @@ export function FerryTripsPanel({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
               <Badge color={STATUS_COLOR[opened.status]}>{opened.status}</Badge>
+              {isAutoReleased(opened) && (
+                <Badge color="orange">⏱ Auto-released — missing end</Badge>
+              )}
               <span>{fmtDateTime(opened.startedAt)}</span>
               {opened.endedAt && <span>→ {fmtDateTime(opened.endedAt)}</span>}
               <span className="tabular-nums">
@@ -793,16 +899,19 @@ export function FerryTripsPanel({
             )}
             {opened.correctedAt && !isManual(opened) && (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                {opened.status === 'CANCELLED' ? '✖️ Cancelled' : '⚠️ Corrected'} {fmtDateTime(opened.correctedAt)}
+                {isAutoReleased(opened) ? '⏱ Auto-released' : opened.status === 'CANCELLED' ? '✖️ Cancelled' : '⚠️ Corrected'} {fmtDateTime(opened.correctedAt)}
                 {' — '}
                 {opened.correctionNote}
+                {isAutoReleased(opened) && ' — end odometer and return photo are missing. Use Complete missing end to save the return reading; the car and driver are already released.'}
               </div>
             )}
             {opened.note && <div className="text-sm text-gray-600">Note: {opened.note}</div>}
 
             {!correctable && (
               <div className="text-xs text-gray-500">
-                Older than {CORRECTION_DAYS} days — this trip can no longer be corrected or cancelled (D5).
+                {isAutoReleased(opened)
+                  ? `Older than ${CORRECTION_DAYS} days — this auto-released trip can no longer be completed (D5).`
+                  : `Older than ${CORRECTION_DAYS} days — this trip can no longer be corrected or cancelled (D5).`}
               </div>
             )}
 
@@ -840,6 +949,9 @@ export function FerryTripsPanel({
               )}
               {opened.status === 'OPEN' && (
                 <Button variant="ghost" onClick={() => setDialog('end')}>End trip</Button>
+              )}
+              {isAutoReleased(opened) && correctable && (
+                <Button onClick={openComplete}>Complete missing end</Button>
               )}
               {opened.status !== 'CANCELLED' && correctable && (
                 <Button variant="danger" onClick={() => setDialog('cancel')}>Cancel trip</Button>
@@ -1083,6 +1195,112 @@ export function FerryTripsPanel({
           onConfirm={endTrip}
           onClose={() => setDialog(null)}
         />
+      )}
+
+      {dialog === 'complete' && opened && (
+        <Modal
+          title="Complete missing end"
+          onClose={() => setDialog(null)}
+          wide
+          error={cError || null}
+          footer={
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-gray-500">
+                Saving closes this trip as CLOSED and re-derives the car's mileage. The car and driver are not changed.
+              </span>
+              <div className="flex gap-2 shrink-0">
+                <Button variant="ghost" onClick={() => setDialog(null)} disabled={cBusy}>Cancel</Button>
+                <Button onClick={saveComplete} disabled={cBusy || !cValid}>
+                  {cBusy ? 'Saving…' : 'Complete the trip'}
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">
+              ⏱ This trip was auto-released by the daily cutoff without an end reading.
+              {' '}Fill in the missing return odometer and time. The auto-release note and both photos are kept.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500 block">
+                Start km {opened.startOdoKm == null ? '*' : ''}
+                {opened.startOdoKm != null ? (
+                  <Input className="mt-1 w-full" value={opened.startOdoKm.toLocaleString()} readOnly disabled />
+                ) : (
+                  <Input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    className="mt-1 w-full"
+                    value={cStartKm}
+                    onChange={(e) => setCStartKm(e.target.value)}
+                    placeholder="e.g. 180242"
+                  />
+                )}
+              </label>
+              <label className="text-xs text-gray-500 block">
+                Return km *
+                <Input
+                  type="number"
+                  min="0"
+                  inputMode="numeric"
+                  className="mt-1 w-full"
+                  value={cEndKm}
+                  onChange={(e) => setCEndKm(e.target.value)}
+                  placeholder="e.g. 180310"
+                />
+              </label>
+            </div>
+            <label className="text-xs text-gray-500 block">
+              Return date/time
+              <Input
+                type="datetime-local"
+                className="mt-1 w-full sm:w-72"
+                value={cEndedAt}
+                onChange={(e) => setCEndedAt(e.target.value)}
+              />
+              <span className="mt-1 block text-[11px] text-gray-400">Leave empty to save the current time. The time is converted to UTC before saving.</span>
+            </label>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
+                <div className="font-medium text-gray-700">Start dashboard photo</div>
+                {opened.startOdoPhoto ? (
+                  <p className="mt-1">A start photo is already on file — it is kept.</p>
+                ) : (
+                  <label className="mt-2 block cursor-pointer">
+                    <input type="file" accept="image/*" className="block w-full text-sm" onChange={(e) => setCStartFile(e.target.files?.[0] ?? null)} />
+                    <span className="mt-1 block truncate">{cStartFile ? cStartFile.name : 'Optional — no start photo'}</span>
+                  </label>
+                )}
+              </div>
+              <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
+                <div className="font-medium text-gray-700">Return dashboard photo</div>
+                {opened.endOdoPhoto ? (
+                  <p className="mt-1">A return photo is already on file — it is kept.</p>
+                ) : (
+                  <label className="mt-2 block cursor-pointer">
+                    <input type="file" accept="image/*" className="block w-full text-sm" onChange={(e) => setCEndFile(e.target.files?.[0] ?? null)} />
+                    <span className="mt-1 block truncate">{cEndFile ? cEndFile.name : 'Optional — no return photo'}</span>
+                  </label>
+                )}
+              </div>
+            </div>
+            {cStartFile && cEndFile && cStartFile.name === cEndFile.name && cStartFile.size === cEndFile.size && (
+              <p className="text-xs text-amber-700">Both photos have the same name and size. If it is the same picture twice, the save will be refused.</p>
+            )}
+            <label className="text-xs text-gray-500 block">
+              Note *
+              <Textarea
+                className="mt-1"
+                rows={3}
+                value={cNote}
+                onChange={(e) => setCNote(e.target.value)}
+                placeholder="Where the reading came from (required — goes into the audit trail and the driver message)"
+              />
+            </label>
+          </div>
+        </Modal>
       )}
 
       {dialog === 'cancel' && opened && (

@@ -5,8 +5,11 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
+import { PermissionsService } from '../auth/permissions.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { OdometerCaptureService, SAME_PHOTO_REASON, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
+import { YANGON_OFFSET_MS } from '../util/yangon-time';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
@@ -63,6 +66,8 @@ export interface FerryListFilter {
   driverId?: string;
   vehicleId?: string;
   status?: string;
+  /** §13: `1`/`true` = only auto-released rows (CANCELLED with autoReleasedAt set) */
+  autoReleased?: string;
 }
 
 export interface FerryLegInput {
@@ -104,12 +109,61 @@ export interface FerryCorrectInput extends FerryLegInput {
   endOdoPhoto?: string;
 }
 
+/** §13: daily ferry auto-release cutoff (Asia/Yangon wall clock). */
+export const DEFAULT_AUTO_RELEASE_TIME = '05:00';
+export const AUTO_RELEASE_TIME_KEY = 'car.ferry_auto_release_time';
+
+/** Parse an HH:mm string; null when invalid. */
+export function parseAutoReleaseTime(value: unknown): string | null {
+  const s = typeof value === 'string' ? value.trim() : '';
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s);
+  return m ? s : null;
+}
+
+/** Active cutoff time from system_settings, default 05:00. */
+export async function autoReleaseTimeSetting(db: any): Promise<string> {
+  try {
+    const row = await db?.systemSetting?.findUnique?.({ where: { key: AUTO_RELEASE_TIME_KEY } });
+    const raw = row?.value == null ? null : (() => { try { return JSON.parse(row.value); } catch { return row.value; } })();
+    return parseAutoReleaseTime(raw) ?? DEFAULT_AUTO_RELEASE_TIME;
+  } catch {
+    return DEFAULT_AUTO_RELEASE_TIME;
+  }
+}
+
+/** UTC instant of Yangon local midnight for the calendar date of `now`. */
+export function startOfTodayYangon(now: Date = new Date()): Date {
+  const y = new Date(now.getTime() + YANGON_OFFSET_MS);
+  return new Date(Date.UTC(y.getUTCFullYear(), y.getUTCMonth(), y.getUTCDate()) - YANGON_OFFSET_MS);
+}
+
+/** Yangon calendar date as DD.MM.YYYY — the wording the auto-release notice uses. */
+export function formatYangonDate(date: Date): string {
+  const y = new Date(date.getTime() + YANGON_OFFSET_MS);
+  const dd = String(y.getUTCDate()).padStart(2, '0');
+  const mm = String(y.getUTCMonth() + 1).padStart(2, '0');
+  return dd + '.' + mm + '.' + y.getUTCFullYear();
+}
+
+/** True when the Yangon wall-clock time of `now` is at or after the cutoff. */
+export function isAtOrAfterAutoReleaseCutoff(now: Date, cutoff: string): boolean {
+  const y = new Date(now.getTime() + YANGON_OFFSET_MS);
+  const mins = y.getUTCHours() * 60 + y.getUTCMinutes();
+  const m = /^(\d{2}):(\d{2})$/.exec(cutoff);
+  const c = m ? Number(m[1]) * 60 + Number(m[2]) : 5 * 60;
+  return mins >= c;
+}
+
 /** D5: a correction may not reach further back than this. */
 const CORRECTION_WINDOW_DAYS = 30;
 
 /** Mirrors CarsService.MAX_TRIP_KM: one trip cannot plausibly drive more than
  *  this many kilometres — a higher number is a typo or a misread odometer. */
 const MAX_TRIP_KM = 200;
+
+function escapeHtmlLocal(value: unknown): string {
+  return String(value ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string));
+}
 
 /** One page of the web table; the CSV is the surface that carries the whole range. */
 const LIST_PAGE_SIZE = 100;
@@ -140,6 +194,8 @@ export class FerryService {
     private capture: OdometerCaptureService,
     /** the driver's own copy of a correction/cancel (D5) — silent when unset */
     @Optional() private telegram?: TelegramService,
+    @Optional() private notifications?: NotificationsService,
+    @Optional() private permissions?: PermissionsService,
   ) {}
 
   // ---------- reads (the web table) ----------
@@ -186,6 +242,7 @@ export class FerryService {
       }
       where.status = filter.status as FerryStatus;
     }
+    if (filter.autoReleased === '1' || filter.autoReleased === 'true') where.autoReleasedAt = { not: null };
     if (filter.driverId) where.driverId = filter.driverId;
     if (filter.vehicleId) where.vehicleId = filter.vehicleId;
     if (filter.from || filter.to) {
@@ -1341,6 +1398,269 @@ export class FerryService {
         (startKm != null ? ' · ' + startKm.toLocaleString() + ' km' : '') +
         (endKm != null ? ' → ' + endKm.toLocaleString() + ' km' : ''),
     );
+    return this.getOne(trip.id);
+  }
+
+  // ---------- §13 auto-release / complete missing end ----------
+
+  /**
+   * §13: daily cutoff auto-release. Releases every eligible previous-day OPEN
+   * ferry trip (startedAt < startOfTodayYangon) by setting status=CANCELLED,
+   * autoReleasedAt=now, freeing vehicle+driver, recomputing mileage, auditing
+   * FERRY_TRIP_AUTO_RELEASED and notifying driver+Admin. Never writes end
+   * readings. Idempotent: a second tick finds autoReleasedAt set and skips.
+   */
+  async autoRelease(now: Date = new Date(), actor: FerryActor = { username: 'system' }): Promise<number> {
+    const cutoff = await autoReleaseTimeSetting(this.prisma);
+    if (!isAtOrAfterAutoReleaseCutoff(now, cutoff)) return 0;
+    const startOfToday = startOfTodayYangon(now);
+    const eligible = await this.prisma.ferryTrip.findMany({
+      where: { status: 'OPEN', startedAt: { lt: startOfToday }, autoReleasedAt: null },
+      include: {
+        vehicle: { select: { id: true, vehicleNo: true } },
+        driver: { select: { id: true, name: true, telegramChatId: true } },
+      },
+    });
+    let released = 0;
+    for (const trip of eligible) {
+      const claim = await this.prisma.ferryTrip.updateMany({
+        where: { id: trip.id, status: 'OPEN', startedAt: { lt: startOfToday }, autoReleasedAt: null },
+        data: {
+          status: 'CANCELLED',
+          autoReleasedAt: now,
+          correctedAt: now,
+          correctedById: null,
+          correctionNote: 'Auto-released: previous-day trip still open at ' + cutoff + ' Yangon cutoff',
+        },
+      });
+      if (claim.count !== 1) continue;
+      await this.releaseVehicle(trip.vehicleId);
+      await this.releaseDriver(trip.driverId);
+      await this.recomputeMileage(trip.vehicleId);
+      const elapsedHours = Math.round((now.getTime() - trip.startedAt.getTime()) / 3_600_000);
+      await this.audit.log({
+        userId: actor.userId,
+        username: actor.username,
+        action: 'FERRY_TRIP_AUTO_RELEASED',
+        module: 'CARS',
+        recordId: trip.id,
+        oldValue: { status: 'OPEN', startedAt: trip.startedAt, startOdoKm: trip.startOdoKm, endOdoKm: null, endOdoPhoto: null, endedAt: null },
+        newValue: {
+          status: 'CANCELLED',
+          autoReleasedAt: now,
+          vehicleId: trip.vehicleId,
+          vehicleNo: trip.vehicle?.vehicleNo,
+          driverId: trip.driverId,
+          driverName: trip.driver?.name,
+          startedAt: trip.startedAt,
+          cutoffTime: cutoff,
+          timezone: 'Asia/Yangon',
+          dayBoundary: startOfToday.toISOString(),
+          elapsedHours,
+          startOdoKm: trip.startOdoKm,
+          endOdoKm: null,
+          endOdoPhoto: null,
+          endedAt: null,
+        },
+      });
+      const driverMsg = fillTemplate((await resolveDriverTemplates(this.telegram)).ferryAutoReleasedDriver, {
+        vehicleNo: escapeHtmlLocal(trip.vehicle?.vehicleNo ?? '—'),
+        autoReleaseTime: cutoff,
+        startedDate: formatYangonDate(trip.startedAt),
+        releasedDate: formatYangonDate(now),
+      });
+      await this.notifyDriver(trip.driverId, driverMsg);
+      if (this.permissions && this.notifications) {
+        try {
+          const userIds = await this.permissions.usersWithPermissions(['ferry.manage']);
+          if (userIds.length) {
+            const adminTpl = (await resolveDriverTemplates(this.telegram)).ferryAutoReleasedAdmin;
+            const adminMsg = fillTemplate(adminTpl, {
+              vehicleNo: escapeHtmlLocal(trip.vehicle?.vehicleNo ?? '—'),
+              driverName: escapeHtmlLocal(trip.driver?.name ?? '—'),
+              startedAt: trip.startedAt.toISOString().slice(0, 16).replace('T', ' '),
+              hours: elapsedHours,
+              autoReleaseTime: cutoff,
+            });
+            await this.notifications.notifyMany(userIds, {
+              type: 'REMINDER',
+              title: 'Ferry auto-released — ' + (trip.vehicle?.vehicleNo ?? '—'),
+              body: adminMsg,
+              link: '/fleet?tab=ferry',
+            });
+          }
+        } catch { /* best effort */ }
+      }
+      released++;
+    }
+    return released;
+  }
+
+  /**
+   * §13.5: Administration completes the missing end reading of an auto-released
+   * trip. Only status=CANCELLED && autoReleasedAt != null. Reuses correct()'s
+   * reading/photo validation; sets CLOSED + endedAt + end km/photo; recomputes
+   * mileage; audits FERRY_TRIP_AUTO_RELEASE_COMPLETED; notifies driver with
+   * ferryAdminAutoCompleted. Does NOT release vehicle/driver.
+   */
+  async completeAutoReleased(tripId: string, input: {
+    note: string;
+    startOdoKm?: number | string | null;
+    endOdoKm?: number | string | null;
+    endedAt?: string | null;
+    startPhoto?: { buffer: Buffer; size?: number };
+    endPhoto?: { buffer: Buffer; size?: number };
+  }, actor: FerryActor) {
+    const note = (input.note ?? '').trim();
+    if (note.length < 2) throw new BadRequestException('A completion needs a short note');
+    const trip = await this.findTrip(tripId);
+    if (trip.status === 'OPEN') throw new ConflictException('Use End trip or correction for an open trip');
+    if (trip.status === 'CLOSED') throw new ConflictException('This ferry trip is already closed');
+    if (trip.status !== 'CANCELLED' || (trip as any).autoReleasedAt == null) {
+      throw new ConflictException('A manually cancelled ferry trip cannot be completed');
+    }
+    this.assertInsideCorrectionWindow(trip.startedAt);
+
+    const startKmInput = input.startOdoKm === undefined ? undefined : this.kmOf(input.startOdoKm);
+    const endKmInput = input.endOdoKm === undefined ? undefined : this.kmOf(input.endOdoKm);
+    const startKm = startKmInput === undefined ? trip.startOdoKm : (startKmInput ?? trip.startOdoKm);
+    // allow omitting start when already present; if present in DB, keep DB value (do not overwrite with different)
+    const finalStartKm = trip.startOdoKm != null ? trip.startOdoKm : (startKm ?? null);
+    if (trip.startOdoKm != null && startKmInput != null && startKmInput !== trip.startOdoKm) {
+      // do not overwrite existing start reading with a different value
+    }
+    const endKm = endKmInput === undefined ? trip.endOdoKm : endKmInput;
+
+    if (finalStartKm == null) throw new BadRequestException('Start reading is required before completing this trip');
+    if (endKm == null) throw new BadRequestException('Return reading is required to complete this trip');
+
+    // endedAt parse
+    let endedAt: Date;
+    if (input.endedAt) {
+      endedAt = new Date(input.endedAt);
+      if (Number.isNaN(endedAt.getTime())) throw new BadRequestException('Return time must be a date and time');
+    } else {
+      endedAt = new Date();
+    }
+    if (endedAt.getTime() < trip.startedAt.getTime()) throw new BadRequestException('The return time cannot be before the departure time');
+    if (endedAt.getTime() > Date.now()) throw new BadRequestException('Return time cannot be in the future');
+
+    // bounds
+    if (endKm < finalStartKm) {
+      throw new BadRequestException('Return reading (' + endKm.toLocaleString() + ' km) cannot be less than the departure reading (' + finalStartKm.toLocaleString() + ' km)');
+    }
+    if (endKm > finalStartKm + MAX_TRIP_KM) {
+      throw new BadRequestException('Return reading (' + endKm.toLocaleString() + ' km) is more than ' + MAX_TRIP_KM + ' km above the departure reading (' + finalStartKm.toLocaleString() + ' km) — check the number or the vehicle');
+    }
+    const baseline = await this.lastReading(trip.vehicleId, trip.id, trip.startedAt);
+    if (baseline) {
+      if (finalStartKm < baseline.km) {
+        throw new BadRequestException('Departure reading (' + finalStartKm.toLocaleString() + ' km) is below the car\'s last reading (' + baseline.km.toLocaleString() + ' km) — correct the other trip instead');
+      }
+      if (finalStartKm > baseline.km + MAX_TRIP_KM) {
+        throw new BadRequestException('Departure reading (' + finalStartKm.toLocaleString() + ' km) is more than ' + MAX_TRIP_KM + ' km above the car\'s last reading (' + baseline.km.toLocaleString() + ' km) — check the number or the vehicle');
+      }
+      if (endKm < baseline.km) {
+        throw new BadRequestException('Return reading (' + endKm.toLocaleString() + ' km) is below the car\'s last reading (' + baseline.km.toLocaleString() + ' km) — correct the other trip instead');
+      }
+    }
+    // next-reading guard
+    const nextTrip = await this.prisma.ferryTrip.findFirst({
+      where: { vehicleId: trip.vehicleId, id: { not: trip.id }, status: { not: 'CANCELLED' }, startedAt: { gte: endedAt }, startOdoKm: { not: null } },
+      orderBy: { startedAt: 'asc' },
+      select: { startOdoKm: true },
+    });
+    if (nextTrip && endKm > (nextTrip.startOdoKm as number)) {
+      throw new ConflictException('Return reading (' + endKm.toLocaleString() + ' km) is above the vehicle\'s next recorded reading (' + (nextTrip.startOdoKm as number).toLocaleString() + ' km) — correct the newer trip first');
+    }
+    // overlap guard
+    const ride = await hasCarBookingOverlap(this.prisma, 'vehicleId', trip.vehicleId, trip.startedAt, endedAt);
+    const otherFerry = await this.prisma.ferryTrip.findFirst({
+      where: { vehicleId: trip.vehicleId, id: { not: trip.id }, status: { not: 'CANCELLED' }, startedAt: { lt: endedAt }, OR: [{ endedAt: null }, { endedAt: { gt: trip.startedAt } }] },
+      select: { id: true },
+    });
+    if (ride) throw new ConflictException(trip.vehicle?.vehicleNo + ' was out on an assignment in that window — correct the time first');
+    if (otherFerry) throw new ConflictException(trip.vehicle?.vehicleNo + ' already has a ferry trip in that window — correct the time first');
+    const driverOther = await this.prisma.ferryTrip.findFirst({
+      where: { driverId: trip.driverId, id: { not: trip.id }, status: { not: 'CANCELLED' }, startedAt: { lt: endedAt }, OR: [{ endedAt: null }, { endedAt: { gt: trip.startedAt } }] },
+      select: { id: true },
+    });
+    if (driverOther) throw new ConflictException('Driver already has a ferry trip in that window');
+
+    // photo handling
+    const hasStartPhoto = !!input.startPhoto?.buffer?.length;
+    const hasEndPhoto = !!input.endPhoto?.buffer?.length;
+    if (hasStartPhoto && trip.startOdoPhoto) throw new BadRequestException('Start photo already exists');
+    if (hasEndPhoto && trip.endOdoPhoto) throw new BadRequestException('Return photo already exists');
+    let storedStartPhoto: string | null = null;
+    let storedEndPhoto: string | null = null;
+    // same-photo guards
+    if (hasStartPhoto && trip.endOdoPhoto) {
+      const same = await this.isSameAsOther(input.startPhoto as { buffer: Buffer }, trip.endOdoPhoto);
+      if (same) throw new BadRequestException(SAME_PHOTO_REASON);
+    }
+    if (hasEndPhoto && (trip.startOdoPhoto || storedStartPhoto)) {
+      const other = storedStartPhoto ? storedStartPhoto : trip.startOdoPhoto;
+      if (other) {
+        const same = await this.isSameAsOther(input.endPhoto as { buffer: Buffer }, other);
+        if (same) throw new BadRequestException(SAME_PHOTO_REASON);
+      }
+    }
+    if (hasStartPhoto) {
+      try { storedStartPhoto = await this.storePhoto(input.startPhoto as { buffer: Buffer }, trip.startOdoPhoto, trip.endOdoPhoto); } catch (e) { throw e; }
+    }
+    if (hasEndPhoto) {
+      try { storedEndPhoto = await this.storePhoto(input.endPhoto as { buffer: Buffer }, trip.endOdoPhoto, (storedStartPhoto ?? trip.startOdoPhoto)); } catch (e) {
+        // cleanup stored start photo
+        throw e;
+      }
+    }
+
+    // atomic claim
+    const data: any = {
+      status: 'CLOSED',
+      startOdoKm: finalStartKm,
+      endOdoKm: endKm,
+      endedAt,
+      correctedById: actor.userId ?? null,
+      correctedAt: new Date(),
+      correctionNote: [trip.correctionNote, 'Completed after auto-release: ' + note].filter(Boolean).join('\n'),
+    };
+    if (storedStartPhoto) data.startOdoPhoto = storedStartPhoto;
+    if (storedEndPhoto) data.endOdoPhoto = storedEndPhoto;
+    if (trip.startOdoAt == null && finalStartKm != null) data.startOdoAt = new Date();
+    if (trip.rejectedOdoStage === 'START' && storedStartPhoto) data.rejectedOdoResolvedAt = new Date();
+    if (trip.rejectedOdoStage === 'END' && storedEndPhoto) data.rejectedOdoResolvedAt = new Date();
+
+    const claim = await this.prisma.ferryTrip.updateMany({
+      where: { id: trip.id, status: 'CANCELLED', autoReleasedAt: { not: null } },
+      data,
+    });
+    if (claim.count !== 1) {
+      // cleanup photos
+      throw new ConflictException('Trip changed by another action — reload and try again');
+    }
+
+    await this.recomputeMileage(trip.vehicleId);
+    const mileageAfter = await this.prisma.vehicle.findUnique({ where: { id: trip.vehicleId }, select: { currentMileage: true } }).then((v: any) => v?.currentMileage ?? null);
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_AUTO_RELEASE_COMPLETED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { status: 'CANCELLED', autoReleasedAt: trip.autoReleasedAt, startedAt: trip.startedAt, startOdoKm: trip.startOdoKm, endOdoKm: null, endedAt: null, startOdoPhoto: trip.startOdoPhoto ?? null, endOdoPhoto: null, correctionNote: trip.correctionNote },
+      newValue: { status: 'CLOSED', autoReleasedAt: trip.autoReleasedAt, startOdoKm: finalStartKm, endOdoKm: endKm, endedAt, note, distanceKm: endKm - finalStartKm, newStartPhoto: storedStartPhoto, newEndPhoto: storedEndPhoto, startPhoto: (storedStartPhoto ?? trip.startOdoPhoto), endPhoto: (storedEndPhoto ?? trip.endOdoPhoto), mileageAfter },
+    });
+
+    await this.notifyDriver(trip.driverId, fillTemplate((await resolveDriverTemplates(this.telegram)).ferryAdminAutoCompleted, {
+      vehicleNo: trip.vehicle?.vehicleNo ?? '—',
+      startKm: finalStartKm.toLocaleString(),
+      endKm: endKm.toLocaleString(),
+      note,
+    }));
+
     return this.getOne(trip.id);
   }
 

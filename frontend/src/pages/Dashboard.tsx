@@ -39,6 +39,7 @@ export default function Dashboard() {
   const [carOdoOlderCount, setCarOdoOlderCount] = useState<number | null>(null);
   const [ferryOdoIssueCount, setFerryOdoIssueCount] = useState<number | null>(null);
   const [ferryOdoOlderCount, setFerryOdoOlderCount] = useState<number | null>(null);
+  const [ferryAutoReleasedCount, setFerryAutoReleasedCount] = useState<number | null>(null);
   const [roomQueueCount, setRoomQueueCount] = useState<number | null>(null);
   const [docAlertCount, setDocAlertCount] = useState<number | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -74,6 +75,11 @@ export default function Dashboard() {
       api<{ count: number; olderCount: number }>('/cars/odometer-issues/ferry')
         .then((r) => { if (still()) { setFerryOdoIssueCount(r.count); setFerryOdoOlderCount(r.olderCount ?? 0); } })
         .catch(() => { if (still()) { setFerryOdoIssueCount(null); setFerryOdoOlderCount(null); } });
+      // §13: previous-day trips the daily cutoff auto-released with the end
+      // reading still missing — the Admin completes them from Ferry trips.
+      api<{ total: number }>('/cars/ferry?autoReleased=1&pageSize=1')
+        .then((r) => { if (still()) setFerryAutoReleasedCount(r.total ?? 0); })
+        .catch(() => { if (still()) setFerryAutoReleasedCount(null); });
     }
     if (hasPermission('meeting-rooms.assign')) {
       api<unknown[]>('/meeting-rooms/requests/approved-unassigned')
@@ -170,8 +176,8 @@ export default function Dashboard() {
             </Card>
           )}
           {canSeeFerry && (
-            <Link to="/fleet?tab=ferry" className="block">
-              <Card className={`p-5 transition-colors h-full ${ferryOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
+            <Card className={`p-5 transition-colors h-full ${ferryOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
+              <Link to="/fleet?tab=ferry" className="block">
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-sm text-gray-500 flex items-center gap-1.5">
                     <NavGlyph name="ship" className="w-4 h-4 shrink-0" />
@@ -184,8 +190,14 @@ export default function Dashboard() {
                 {!!ferryOdoOlderCount && (
                   <div className="text-xs text-amber-700 mt-1">Older issues: {ferryOdoOlderCount}</div>
                 )}
-              </Card>
-            </Link>
+              </Link>
+              <Link
+                to="/fleet?tab=ferry&autoReleased=1"
+                className={`mt-2 inline-flex items-center gap-1 text-xs font-medium hover:underline ${ferryAutoReleasedCount ? 'text-orange-700' : 'text-gray-400'}`}
+              >
+                ⏱ Auto-released — missing end: {ferryAutoReleasedCount ?? '—'} →
+              </Link>
+            </Card>
           )}
           {canSeeFleet && (
             <Link to="/fleet" className="block">

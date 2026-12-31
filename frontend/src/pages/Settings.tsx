@@ -1188,7 +1188,11 @@ function AdminSettingsPage() {
       subs: [
         { sub: 'Nudges', fields: [
           ['ferryNudgeOpen', 'Open trip nudge (photo/kilo missing)', 1],
-          ['ferryNudgeReturn', 'Return leg nudge (12 h, no return odo)', 1],
+          ['ferryNudgeReturn', 'Return leg nudge (12 h, no return odo, uses {autoReleaseTime})', 2],
+        ] },
+        { sub: 'Auto-release', fields: [
+          ['ferryAutoReleasedDriver', 'Auto-released — driver notice (uses {vehicleNo}, {startedDate}, {releasedDate}, {autoReleaseTime})', 7],
+          ['ferryAutoReleasedAdmin', 'Auto-released — Admin notice (uses {vehicleNo}, {driverName}, {startedAt}, {hours}, {autoReleaseTime})', 6],
         ] },
       ],
     },
@@ -1370,6 +1374,7 @@ function AdminSettingsPage() {
           ['ferryAdminCancelled', 'Admin cancelled', 1],
           ['ferryAdminClosed', 'Admin closed', 1],
           ['ferryAdminEdited', 'Admin edited', 1],
+          ['ferryAdminAutoCompleted', 'Admin completed missing end (driver notice, uses {vehicleNo}, {startKm}, {endKm}, {note})', 2],
           ['ferryWhatNumberOnly', 'Nudge: number only', 1],
           ['ferryWhatPhotoAndNumber', 'Nudge: photo + number', 1],
           ['ferryRejectedReasonFallback', 'Rejected reason fallback', 1],
@@ -3791,7 +3796,7 @@ function AdminSettingsPage() {
           Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
         </p>
         <p className="text-xs text-gray-400">
-          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{time}'}, {'{docNumber}'}, {'{byWhom}'}, {'{commentPart}'}.
+          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{time}'}, {'{docNumber}'}, {'{byWhom}'}, {'{commentPart}'}, {'{autoReleaseTime}'}, {'{startedDate}'}, {'{releasedDate}'}.
           A mistyped {'{name}'} stays visible in the message — it is never silently dropped. This tab changes wording only; the assignment card layout is unchanged.
         </p>
 

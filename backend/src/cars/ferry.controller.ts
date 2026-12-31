@@ -54,6 +54,15 @@ class FerryCancelDto {
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
 }
 
+class FerryCompleteDto {
+  @IsString() @MinLength(2) @MaxLength(300) note!: string;
+  @Transform(({ value }) => toKmNumber(value))
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
+  @Transform(({ value }) => toKmNumber(value))
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
+  @IsOptional() @IsString() endedAt?: string;
+}
+
 @ApiTags('cars')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -80,11 +89,12 @@ export class FerryController {
     @Query('driverId') driverId?: string,
     @Query('vehicleId') vehicleId?: string,
     @Query('status') status?: string,
+    @Query('autoReleased') autoReleased?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     // a junk page is NaN here and the service falls back to page 1 / 100 rows
-    return this.ferry.list({ from, to, driverId, vehicleId, status }, Number(page), Number(pageSize));
+    return this.ferry.list({ from, to, driverId, vehicleId, status, autoReleased }, Number(page), Number(pageSize));
   }
 
   /** The table's CSV export — same filters as the list, the whole range. */
@@ -96,9 +106,10 @@ export class FerryController {
     @Query('driverId') driverId: string | undefined,
     @Query('vehicleId') vehicleId: string | undefined,
     @Query('status') status: string | undefined,
+    @Query('autoReleased') autoReleased: string | undefined,
     @Res() res: Response,
   ) {
-    const { filename, csv } = await this.ferry.csv({ from, to, driverId, vehicleId, status });
+    const { filename, csv } = await this.ferry.csv({ from, to, driverId, vehicleId, status, autoReleased });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'no-store');
@@ -179,5 +190,28 @@ export class FerryController {
   @Post(':id/end')
   end(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryCancelDto) {
     return this.ferry.endByAdmin(id, dto.note, this.actor(req));
+  }
+
+  /** §13.5: complete the missing end reading of an auto-released trip. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Post(':id/complete')
+  @UseInterceptors(AnyFilesInterceptor({ limits: { fileSize: 5 * 1024 * 1024, files: 2 } }))
+  complete(
+    @Req() req,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: FerryCompleteDto,
+    @UploadedFiles() files?: Express.Multer.File[],
+  ) {
+    const startFile = (files ?? []).find((f) => f.fieldname === 'startFile');
+    const endFile = (files ?? []).find((f) => f.fieldname === 'endFile');
+    return this.ferry.completeAutoReleased(
+      id,
+      {
+        ...dto,
+        startPhoto: startFile?.buffer?.length ? { buffer: startFile.buffer, size: startFile.size } : undefined,
+        endPhoto: endFile?.buffer?.length ? { buffer: endFile.buffer, size: endFile.size } : undefined,
+      },
+      this.actor(req),
+    );
   }
 }

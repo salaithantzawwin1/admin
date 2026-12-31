@@ -235,6 +235,9 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryRejectedOdoNudge?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNudgeOpen?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNudgeReturn?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAutoReleasedDriver?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAutoReleasedAdmin?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAdminAutoCompleted?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripCompletedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripCompletedBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverNotedAdminTitle?: string;

@@ -1703,6 +1703,9 @@ model FerryTrip {
   correctedById  String?   @db.Uuid
   correctedAt    DateTime?
   correctionNote String?
+  /// §13: set when the trip was auto-released/cancelled at the daily cutoff;
+  /// only rows with this marker may be completed via completeAutoReleased.
+  autoReleasedAt DateTime?
   /// B-F5: true when Administration created this row as a manual backfill
   /// (survives later corrections; digest + CSV read this column).
   isManual       Boolean   @default(false)

@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
-import { FerryService } from './ferry.service';
+import { FerryService, autoReleaseTimeSetting } from './ferry.service';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/yangon-time';
@@ -139,6 +139,13 @@ export class FerryRemindersService {
       // and so does the refused-kilo reminder: the driver sent a number, it was
       // refused, and an hour later the trip is still waiting for a good one
       await this.nudgeRejectedReading(now);
+      // §13 daily cutoff auto-release: previous-day OPEN trips only.
+      try {
+        const released = await this.ferry.autoRelease(now);
+        if (released) this.logger.log('ferry auto-released ' + released + ' trip(s)');
+      } catch (e) {
+        this.logger.warn('ferry auto-release failed: ' + (e as Error).message);
+      }
     } catch (e) {
       this.logger.warn(`ferryStallGuard failed: ${(e as Error).message}`);
     }
@@ -184,8 +191,9 @@ export class FerryRemindersService {
       const chatId = trip.driver?.telegramChatId;
       if (!chatId) continue;
       const hours = Math.round((now.getTime() - trip.startedAt.getTime()) / 3_600_000);
+      const cutoff = await autoReleaseTimeSetting(this.prisma);
       const ok = await this.telegram
-        .sendRaw(chatId, fillTemplate((await this.driverTpl()).ferryNudgeReturn, { vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? '—'), hours }))
+        .sendRaw(chatId, fillTemplate((await this.driverTpl()).ferryNudgeReturn, { vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? '—'), hours, autoReleaseTime: cutoff }))
         .catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries (same rule as driverNudgeAt)
       await this.prisma.ferryTrip

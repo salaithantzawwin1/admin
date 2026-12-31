@@ -309,6 +309,9 @@ export interface DriverTemplates {
   ferryAdminCancelled: string;
   ferryAdminClosed: string;
   ferryAdminEdited: string;
+  ferryAutoReleasedDriver: string;
+  ferryAutoReleasedAdmin: string;
+  ferryAdminAutoCompleted: string;
   ferryWhatNumberOnly: string;
   ferryWhatPhotoAndNumber: string;
   ferryRejectedReasonFallback: string;
@@ -1215,7 +1218,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   reminderStaleCarReturn: "⏰ ကားခရီးစဉ် {doc} သည် ပြန်ရောက်ရန် သတ်မှတ်ချိန် ကျော်လွန်နေပါသည် — Back at Office ကို နှိပ်ပြီး odometer ဓာတ်ပုံနှင့် ပြန်ရောက် ဂဏန်း ပို့ပါ။ မရပါက Administration ကို အကြောင်းကြားပါ။",
   ferryRejectedOdoNudge: "⏳ <b>သတိပေးချက် — {vehicleNo}</b>\nသင့် odometer ဂဏန်း {km} ကို လက်မခံရပါ — {reason}။\nဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။\n\nမှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
   ferryNudgeOpen: "⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — {what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။",
-  ferryNudgeReturn: "🏁 {vehicleNo} ဖြင့် ထွက်ထားတာ {hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။",
+  ferryNudgeReturn: "🏁 {vehicleNo} ဖြင့် ထွက်ထားတာ {hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။\nမရှိရင် /ferry ရိုက်ပြီး ✖️ cancel နှိပ်ပါ — {autoReleaseTime} (Yangon) နေ့စဉ် cutoff မှာ မနေ့က စတဲ့ OPEN trip ကို အလိုအလျောက် cancel လုပ်ပြီး Admin ကို အကြောင်းကြားမယ်။",
   tripCompletedTitle: "✅ Trip completed — {doc}",
   tripCompletedBody: "Driver is back at office — the car request was closed automatically.",
   driverNotedAdminTitle: "✓ {driverName} noted {doc}",
@@ -1290,6 +1293,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryAdminCancelled: "🚫 ဖယ်ရီ ခရီးစဉ်ကို Administration က ပယ်ဖျက်လိုက်သည် — {text}",
   ferryAdminClosed: "🏁 သင့်ဖယ်ရီ ခရီးစဉ်ကို Administration က ရုံးပြန်ရောက်အဖြစ် ပိတ်လိုက်သည် — {text}",
   ferryAdminEdited: "✏️ Administration က သင့်ဖယ်ရီ ခရီးစဉ်ကို ပြင်လိုက်သည် — {note}",
+  ferryAutoReleasedDriver: "⏱️ Ferry Trip အလိုအလျောက် Cancel ဖြစ်ကြောင်း\nယာဉ်: {vehicleNo}\nTrip ထွက်ခဲ့သည့်ရက်: {startedDate} (Ferry)\nCancel ဖြစ်သည့်အချိန်: {releasedDate}၊ {autoReleaseTime} (Yangon) cutoff\nလက်ရှိအခြေအနေ: ကားနှင့် ယာဉ်မောင်း AVAILABLE ဖြစ်ပါပြီ။\n⚠️ ဆောင်ရွက်ရန်: End odometer မဖြည့်ရသေးပါသဖြင့် Administration ကို ဆက်သွယ်၍ ဖြည့်ပေးပါရန်။",
+  ferryAutoReleasedAdmin: "⏱ <b>Ferry auto-released — {vehicleNo}</b>\nDriver: {driverName}\nStarted: {startedAt} ({hours} h)\nCutoff: {autoReleaseTime} Yangon (previous-day OPEN trip)\nEnd odometer/photo: missing\nTrip auto-cancelled; vehicle and driver released.",
+  ferryAdminAutoCompleted: "✅ Ferry trip ကို Administration က ပြန်ဖြည့်ပြီးပါပြီ — {vehicleNo} · {startKm} → {endKm} km\n{note}",
   ferryWhatNumberOnly: "ဂဏန်း (km) သာ ကျန်သည်",
   ferryWhatPhotoAndNumber: "odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်",
   ferryRejectedReasonFallback: "ဂဏန်း မမှန်ပါ",
