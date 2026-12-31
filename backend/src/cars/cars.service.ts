@@ -17,7 +17,7 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isDriverCardDue, isAssignmentStarted, driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, resolveReturnOverdue, staleReturnAfterMinutesFrom, vehicleHasOpenReturnLeg } from './overdue.util';
-import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS } from './leg-model';
+import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS, deriveLegOdoStatus, LEG_COPY_FIELDS } from './leg-model';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
 import { getRequesterNoShowInfo } from './requester-noshow.util';
@@ -68,6 +68,25 @@ type LiveSharePartner = {
     estimatedReturnAt: Date | null;
     requesterDelayUntil: Date | null;
   } | null;
+};
+
+type UndoChangeMode = 'REASSIGN' | 'DRIVER_TAKEOVER' | 'DRIVER_HANDOVER' | 'VEHICLE_DRIVER_CHANGE';
+type UndoChangeState = {
+  allowed: boolean;
+  reason?: string;
+  status?: number;
+  request?: any;
+  assignment?: any;
+  oldLeg?: any;
+  newLeg?: any;
+  latestLog?: any;
+  reassignAudit?: any;
+  mode?: UndoChangeMode;
+  restoredStatus?: string;
+  oldVehicle?: any;
+  newVehicle?: any;
+  oldDriver?: any;
+  newDriver?: any;
 };
 
 interface RequesterUsageRow {
@@ -344,7 +363,7 @@ export class CarsService {
           recordId: requestId,
           action: {
             in: [
-              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED', 'CAR_BACK_AT_OFFICE_UNDONE',
+              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED', 'CAR_BACK_AT_OFFICE_UNDONE', 'CAR_REASSIGN_UNDONE',
               // the desk's other edits belong on the trip too: a delay it recorded and
               // a destination/purpose/passenger fix it made after the trip closed
               'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED', 'CAR_TRIP_CHANGE_ACKNOWLEDGED', 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED',
@@ -536,6 +555,16 @@ export class CarsService {
       car.assignment.endOdoAt == null &&
       (lastReturnAudit?.action === 'DRIVER_RETURNED' || lastReturnAudit?.action === 'DRIVER_RETURNED_OVERRIDE');
     (car as typeof car & { canUndoBackAtOffice?: boolean }).canUndoBackAtOffice = undoable;
+
+    // Server verdict for the admin-only undo of the latest driver/vehicle change.
+    try {
+      const canUndoChange = car.request?.status === 'IN_PROGRESS' && !!car.assignment && !car.assignment.releasedAt
+        ? await this.undoChangeVerdict(requestId)
+        : { allowed: false };
+      (car as typeof car & { canUndoChange?: typeof canUndoChange }).canUndoChange = canUndoChange;
+    } catch {
+      (car as typeof car & { canUndoChange?: { allowed: boolean } }).canUndoChange = { allowed: false };
+    }
 
     // Driver-reported no-show history + open state for the Car Panel actions.
     const noShow = await getRequesterNoShowInfo(this.prisma, requestId, car.assignment, car.request?.status);
@@ -4135,6 +4164,489 @@ export class CarsService {
     this.push(requestId);
     const changed = await this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
     return changed ? { ...changed, warnings } : changed;
+  }
+
+  /**
+   * §3.1/§3.2 — server verdict for the admin-only undo of the latest
+   * driver/vehicle change. Read-only; the POST repeats all guards in a locked
+   * transaction, so this verdict can only hide the button, never bypass a guard.
+   */
+  async undoChangeVerdict(requestId: string) {
+    const state = await this.evaluateUndoChange(this.prisma, requestId);
+    return {
+      allowed: state.allowed,
+      ...(state.reason ? { reason: state.reason } : {}),
+      ...(state.oldVehicle?.vehicleNo ? { oldVehicleNo: state.oldVehicle.vehicleNo } : {}),
+      ...(state.oldDriver?.name ? { oldDriverName: state.oldDriver.name } : {}),
+      ...(state.newVehicle?.vehicleNo ? { newVehicleNo: state.newVehicle.vehicleNo } : {}),
+      ...(state.newDriver?.name ? { newDriverName: state.newDriver.name } : {}),
+      ...(state.mode ? { changeType: state.mode } : {}),
+    };
+  }
+
+  /** Shared read-only guard evaluation for undoChangeVerdict + undoLastChange. */
+  private async evaluateUndoChange(db: any, requestId: string): Promise<UndoChangeState> {
+    const deny = (reason: string, status = 409): UndoChangeState => ({ allowed: false, reason, status });
+    if (typeof db?.requestDocument?.findUnique !== 'function') return deny('No active assignment to undo a change for', 404);
+    const request = await db.requestDocument.findUnique({
+      where: { id: requestId },
+      select: {
+        id: true, docNumber: true, status: true, requesterId: true,
+        carRequest: {
+          select: {
+            id: true, requestId: true, vehicleId: true, driverId: true, sharedTripId: true,
+            startDate: true, endDate: true,
+            assignment: {
+              select: {
+                id: true, requestId: true, carRequestId: true, activeLegId: true,
+                vehicleId: true, driverId: true, assignedById: true, assignedAt: true,
+                tripInstruction: true, releasedAt: true, driverNotedAt: true, driverArrivedAt: true,
+                departedAt: true, driverBackAtOfficeAt: true, issueReportedAt: true,
+                startOdoKm: true, startOdoPhoto: true, startOdoAt: true,
+                endOdoKm: true, endOdoPhoto: true, endOdoAt: true,
+                pendingOdoStage: true, pendingOdoPhoto: true, pendingOdoFileId: true,
+                pendingOdoKm: true, pendingOdoAt: true,
+                odoReadKm: true, odoReadAt: true, odoReadSource: true, odoReadConfidence: true, odoCheckedAt: true,
+                telegramMessageId: true, odoNudgeAt: true, issueReason: true, issueLocation: true,
+                estimatedReturnAt: true, requesterDelayUntil: true, requesterDelayMinutes: true,
+                requesterDelayAskedAt: true, requesterArrivedAt: true, requesterReadyAt: true,
+                requesterEtaCardSentAt: true, requesterCardMessageId: true,
+                trip: { select: { id: true, status: true, legId: true, startMileage: true, endMileage: true, startedAt: true, completedAt: true, remarks: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const carRequest = request?.carRequest;
+    const assignment = carRequest?.assignment;
+    if (!request || !carRequest || !assignment) return deny('No active assignment to undo a change for', 404);
+    if (request.status !== 'IN_PROGRESS') return deny(`Only IN_PROGRESS requests can undo a driver/vehicle change (current: ${request.status})`, 400);
+    if (assignment.releasedAt) return deny('This assignment was already released — no driver/vehicle change can be undone', 409);
+    if (!(await legModelEnabled(db))) return deny('The car leg model is disabled — driver/vehicle change undo is unavailable', 409);
+    if (assignment.driverBackAtOfficeAt != null || assignment.endOdoKm != null || assignment.endOdoAt != null || assignment.endOdoPhoto != null) {
+      return deny('Back at Office or the return odometer is already recorded — the change cannot be undone', 409);
+    }
+    if (assignment.issueReportedAt != null) return deny('An issue is reported on this trip — the change cannot be undone', 409);
+    const tripStatus = assignment.trip?.status;
+    if (tripStatus === 'COMPLETED' || tripStatus === 'CANCELLED' || tripStatus === 'WAITING_REPLACEMENT') {
+      return deny(`Trip is ${tripStatus} — the change cannot be undone`, 409);
+    }
+    if (carRequest.sharedTripId) return deny('This request is in a live shared group — split changes cannot be undone automatically', 409);
+    if (!assignment.activeLegId) return deny('No active leg found — the latest driver/vehicle change cannot be undone', 409);
+    if (typeof db?.tripChangeLog?.findFirst !== 'function' || typeof db?.carTripLeg?.findUnique !== 'function') {
+      return deny('Change history is unavailable — the change cannot be undone', 409);
+    }
+    const latestLog = await db.tripChangeLog.findFirst({
+      where: { assignmentId: assignment.id },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, requestId: true, assignmentId: true, legId: true, oldLegId: true, newLegId: true,
+        changeType: true, actorId: true, actorName: true, reason: true, before: true, after: true, createdAt: true,
+      },
+    });
+    if (!latestLog) return deny('No recent driver/vehicle change to undo', 409);
+    if (latestLog.changeType === 'UNDO_CHANGE') return deny('The latest change is already undone — nothing left to undo', 409);
+    const undoableTypes = ['REASSIGN', 'DRIVER_TAKEOVER', 'DRIVER_HANDOVER', 'VEHICLE_DRIVER_CHANGE', 'LEG_REPLACED'];
+    if (!undoableTypes.includes(String(latestLog.changeType))) return deny('No recent driver/vehicle change to undo', 409);
+    if (latestLog.newLegId !== assignment.activeLegId) return deny('A newer change has already been made — only the latest change can be undone', 409);
+    if (!latestLog.oldLegId || !latestLog.newLegId) return deny('Change history is incomplete — the change cannot be undone safely', 409);
+
+    let reassignAudit: any = null;
+    if (typeof db?.auditLog?.findFirst === 'function') {
+      try {
+        reassignAudit = await db.auditLog.findFirst({
+          where: { recordId: requestId, action: 'CAR_REASSIGNED' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, oldValue: true, newValue: true, createdAt: true, username: true },
+        });
+      } catch {
+        reassignAudit = null;
+      }
+    }
+    if (!reassignAudit) return deny('No recent driver/vehicle change to undo', 409);
+    const logTime = latestLog.createdAt ? new Date(latestLog.createdAt).getTime() : NaN;
+    const auditTime = reassignAudit.createdAt ? new Date(reassignAudit.createdAt).getTime() : NaN;
+    if (!Number.isNaN(logTime) && !Number.isNaN(auditTime) && auditTime < logTime) {
+      return deny('No recent driver/vehicle change to undo', 409);
+    }
+    const auditNew: any = reassignAudit.newValue && typeof reassignAudit.newValue === 'object' ? reassignAudit.newValue : {};
+    if (auditNew.sharedSplit === true) {
+      return deny('This change split a shared group — shared-group split changes cannot be undone automatically', 409);
+    }
+
+    const oldLeg = await db.carTripLeg.findUnique({ where: { id: latestLog.oldLegId } });
+    const newLeg = await db.carTripLeg.findUnique({ where: { id: latestLog.newLegId } });
+    if (!oldLeg || !newLeg) return deny('The old or new leg is missing — the change cannot be undone safely', 409);
+    if (oldLeg.assignmentId !== assignment.id || newLeg.assignmentId !== assignment.id || oldLeg.requestId !== requestId || newLeg.requestId !== requestId) {
+      return deny('The change history does not match this assignment — the change cannot be undone safely', 409);
+    }
+
+    let mode: UndoChangeMode;
+    if (auditNew.swap === true || auditNew.handover === 'SWAP' || latestLog.changeType === 'VEHICLE_DRIVER_CHANGE') {
+      mode = 'VEHICLE_DRIVER_CHANGE';
+    } else if (auditNew.handover === 'WAITING_HANDOVER' || latestLog.changeType === 'DRIVER_HANDOVER') {
+      mode = 'DRIVER_HANDOVER';
+    } else if (auditNew.handover === 'TAKEOVER' || latestLog.changeType === 'DRIVER_TAKEOVER') {
+      mode = 'DRIVER_TAKEOVER';
+    } else if (latestLog.changeType === 'REASSIGN' || latestLog.changeType === 'LEG_REPLACED') {
+      mode = 'REASSIGN';
+    } else {
+      return deny('This change type cannot be undone automatically', 409);
+    }
+
+    const expectedOldStatus = mode === 'VEHICLE_DRIVER_CHANGE'
+      ? 'RETURNING'
+      : mode === 'DRIVER_HANDOVER' ? 'DEPARTED' : 'RELEASED';
+    if (oldLeg.status !== expectedOldStatus) {
+      return deny(`The old leg is ${oldLeg.status} — this change can no longer be undone`, 409);
+    }
+    if (oldLeg.endOdoKm != null || oldLeg.endOdoPhoto != null || oldLeg.endOdoAt != null || oldLeg.driverBackAtOfficeAt != null || oldLeg.handoverOdoKm != null || oldLeg.handoverOdoAt != null || oldLeg.handoverConfirmedAt != null) {
+      return deny('The old leg already has a return or handover reading — the change cannot be undone', 409);
+    }
+
+    const sameInstant = (a: any, b: any) => {
+      if (!a || !b) return false;
+      const ta = new Date(a).getTime();
+      const tb = new Date(b).getTime();
+      return !Number.isNaN(ta) && !Number.isNaN(tb) && ta === tb;
+    };
+    const inheritedTakeover = mode === 'DRIVER_TAKEOVER';
+    if (newLeg.driverNotedAt != null && !(inheritedTakeover && sameInstant(newLeg.driverNotedAt, oldLeg.driverNotedAt))) {
+      return deny('The new driver has already acknowledged (Noted) — the change can no longer be undone', 409);
+    }
+    if (newLeg.driverArrivedAt != null && !(inheritedTakeover && sameInstant(newLeg.driverArrivedAt, oldLeg.driverArrivedAt))) {
+      return deny('The new leg has already reached Ready — the change can no longer be undone', 409);
+    }
+    if (newLeg.takeoverAt != null || newLeg.handoverOdoKm != null || newLeg.handoverOdoPhoto != null || newLeg.handoverOdoAt != null || newLeg.handoverConfirmedAt != null) {
+      return deny('Take Over / Hand Over has already started — the change can no longer be undone', 409);
+    }
+    if (newLeg.endOdoKm != null || newLeg.endOdoPhoto != null || newLeg.endOdoAt != null || newLeg.driverBackAtOfficeAt != null) {
+      return deny('The new leg already has a return reading or Back at Office — the change cannot be undone', 409);
+    }
+    if (newLeg.pendingOdoStage != null || newLeg.pendingOdoPhoto != null || newLeg.pendingOdoFileId != null || newLeg.pendingOdoKm != null || newLeg.pendingOdoAt != null) {
+      return deny('The new driver has a pending odometer capture — clear or finish it before undoing', 409);
+    }
+    if (mode === 'REASSIGN' || mode === 'VEHICLE_DRIVER_CHANGE') {
+      if (newLeg.startOdoKm != null || newLeg.startOdoPhoto != null || newLeg.startOdoAt != null || newLeg.departedAt != null || newLeg.driverArrivedAt != null || newLeg.pendingOdoStage === 'READY') {
+        return deny('The new leg has already started (Ready/Depart/odometer) — the change cannot be undone', 409);
+      }
+    }
+    if (typeof db?.carExpense?.count === 'function') {
+      const expCount = await db.carExpense.count({ where: { legId: newLeg.id } });
+      if (Number(expCount) > 0) return deny('An expense is already attached to the new leg — the change cannot be undone', 409);
+    }
+
+    if (typeof db?.vehicle?.findUnique !== 'function' || typeof db?.driver?.findUnique !== 'function') {
+      return deny('Vehicle/driver lookup is unavailable — the change cannot be undone', 409);
+    }
+    const oldVehicle = await db.vehicle.findUnique({ where: { id: oldLeg.vehicleId }, select: { id: true, vehicleNo: true, brandModel: true, status: true } });
+    if (!oldVehicle) return deny('The previous vehicle no longer exists — the change cannot be undone', 409);
+    if (oldVehicle.status === 'OUT_OF_SERVICE' || oldVehicle.status === 'UNDER_MAINTENANCE') {
+      return deny(`Previous vehicle ${oldVehicle.vehicleNo} is ${oldVehicle.status} — the change cannot be undone`, 409);
+    }
+    const newVehicle = await db.vehicle.findUnique({ where: { id: newLeg.vehicleId }, select: { id: true, vehicleNo: true, brandModel: true, status: true } });
+    if (!newVehicle) return deny('The current vehicle no longer exists — the change cannot be undone', 409);
+    const oldDriver = oldLeg.driverId
+      ? await db.driver.findUnique({ where: { id: oldLeg.driverId }, select: { id: true, name: true, status: true } })
+      : null;
+    if (oldLeg.driverId && !oldDriver) return deny('The previous driver no longer exists — the change cannot be undone', 409);
+    const newDriver = newLeg.driverId
+      ? await db.driver.findUnique({ where: { id: newLeg.driverId }, select: { id: true, name: true, status: true } })
+      : null;
+    if (newLeg.driverId && !newDriver) return deny('The current driver no longer exists — the change cannot be undone', 409);
+
+    const activeStates = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    const liveUseCount = async (whereExtra: Record<string, unknown>) => {
+      let total = 0;
+      if (typeof db?.carRequest?.count === 'function') {
+        total += Number(await db.carRequest.count({
+          where: { ...whereExtra, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+        })) || 0;
+      }
+      if (typeof db?.carAssignment?.count === 'function') {
+        total += Number(await db.carAssignment.count({
+          where: { ...whereExtra, requestId: { not: requestId }, releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null },
+        })) || 0;
+      }
+      return total;
+    };
+
+    if (await liveUseCount({ vehicleId: oldLeg.vehicleId }) > 0) {
+      return deny(`Previous vehicle ${oldVehicle.vehicleNo} is used by another live trip — the change cannot be undone`, 409);
+    }
+    if (await hasOpenFerryTrip(db, oldLeg.vehicleId)) {
+      return deny(`Previous vehicle ${oldVehicle.vehicleNo} is out on an open ferry trip — the change cannot be undone`, 409);
+    }
+    if (await vehicleHasOpenReturnLeg(db, oldLeg.vehicleId, { excludeRequestId: requestId })) {
+      return deny(`Previous vehicle ${oldVehicle.vehicleNo} is still returning from another trip — the change cannot be undone`, 409);
+    }
+    if (oldLeg.driverId) {
+      if (await liveUseCount({ driverId: oldLeg.driverId }) > 0) {
+        return deny(`Previous driver ${oldDriver?.name ?? '—'} is assigned to another live trip — the change cannot be undone`, 409);
+      }
+      if (await driverHasOpenFerryTrip(db, oldLeg.driverId)) {
+        return deny(`Previous driver ${oldDriver?.name ?? '—'} is out on an open ferry trip — the change cannot be undone`, 409);
+      }
+      if (await driverHasOpenReturnLeg(db, oldLeg.driverId, { excludeRequestId: requestId })) {
+        return deny(`Previous driver ${oldDriver?.name ?? '—'} is still returning another trip — the change cannot be undone`, 409);
+      }
+    }
+    if (await liveUseCount({ vehicleId: newLeg.vehicleId }) > 0) {
+      return deny(`Current vehicle ${newVehicle.vehicleNo} is used by another live trip — the change cannot be undone`, 409);
+    }
+    if (await hasOpenFerryTrip(db, newLeg.vehicleId)) {
+      return deny(`Current vehicle ${newVehicle.vehicleNo} is out on an open ferry trip — the change cannot be undone`, 409);
+    }
+    if (await vehicleHasOpenReturnLeg(db, newLeg.vehicleId, { excludeRequestId: requestId })) {
+      return deny(`Current vehicle ${newVehicle.vehicleNo} is still returning from another trip — the change cannot be undone`, 409);
+    }
+    if (newLeg.driverId) {
+      if (await liveUseCount({ driverId: newLeg.driverId }) > 0) {
+        return deny(`Current driver ${newDriver?.name ?? '—'} is assigned to another live trip — the change cannot be undone`, 409);
+      }
+      if (await driverHasOpenFerryTrip(db, newLeg.driverId)) {
+        return deny(`Current driver ${newDriver?.name ?? '—'} is out on an open ferry trip — the change cannot be undone`, 409);
+      }
+      if (await driverHasOpenReturnLeg(db, newLeg.driverId, { excludeRequestId: requestId })) {
+        return deny(`Current driver ${newDriver?.name ?? '—'} is still returning another trip — the change cannot be undone`, 409);
+      }
+    }
+
+    const beforeSnap: any = latestLog.before && typeof latestLog.before === 'object' ? latestLog.before : {};
+    const derivedOldStatus = oldLeg.departedAt != null
+      ? 'DEPARTED'
+      : (oldLeg.driverArrivedAt != null || oldLeg.startOdoKm != null || oldLeg.startOdoAt != null || oldLeg.pendingOdoStage === 'READY')
+        ? 'READY'
+        : oldLeg.driverNotedAt != null ? 'NOTED' : 'ASSIGNED';
+    const beforeStatus = typeof beforeSnap.status === 'string' ? beforeSnap.status : null;
+    const beforeCompatible = !!beforeStatus
+      && ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED'].includes(beforeStatus)
+      && (beforeStatus === derivedOldStatus || mode === 'DRIVER_HANDOVER' || mode === 'VEHICLE_DRIVER_CHANGE');
+    const restoredStatus = beforeCompatible
+      ? beforeStatus
+      : (mode === 'DRIVER_HANDOVER' || mode === 'VEHICLE_DRIVER_CHANGE' ? 'DEPARTED' : derivedOldStatus);
+
+    return {
+      allowed: true,
+      request,
+      assignment,
+      oldLeg,
+      newLeg,
+      latestLog,
+      reassignAudit,
+      mode,
+      restoredStatus,
+      oldVehicle,
+      newVehicle,
+      oldDriver,
+      newDriver,
+    };
+  }
+
+  /**
+   * §3.2 — Administration undoes the latest reassign/takeover/handover/swap
+   * before the new driver acts or the old leg finishes. One locked transaction;
+   * history rows are cancelled/restored, never deleted; best-effort cards after commit.
+   */
+  async undoLastChange(requestId: string, actor: Actor, reasonInput?: string) {
+    const reason = typeof reasonInput === 'string' ? reasonInput.trim() : '';
+    if (!reason) throw new BadRequestException('A reason is required to undo the driver/vehicle change');
+    if (reason.length > 500) throw new BadRequestException('Reason must be 1–500 characters');
+
+    let outcome: any = null;
+    let postCtx: any = null;
+
+    await this.prisma.$transaction(async (tx: any) => {
+      if (typeof tx?.$queryRawUnsafe === 'function') {
+        await tx.$queryRawUnsafe('SELECT id FROM car_assignments WHERE "requestId" = $1::uuid FOR UPDATE', requestId);
+      }
+      const state = await this.evaluateUndoChange(tx, requestId);
+      if (!state.allowed) {
+        const message = state.reason ?? 'The driver/vehicle change cannot be undone';
+        if (state.status === 404) throw new NotFoundException(message);
+        if (state.status === 400) throw new BadRequestException(message);
+        throw new ConflictException(message);
+      }
+      const s: any = state;
+      const { request, assignment, oldLeg, newLeg, latestLog, mode, restoredStatus } = s;
+      const now = new Date();
+      const restoredTripStatus = restoredStatus === 'DEPARTED' ? 'STARTED' : 'NOT_STARTED';
+
+      await tx.carTripLeg.update({
+        where: { id: oldLeg.id },
+        data: {
+          status: restoredStatus,
+          odoStatus: deriveLegOdoStatus(oldLeg, restoredStatus),
+          releasedAt: null,
+        },
+      });
+      await tx.carTripLeg.update({
+        where: { id: newLeg.id },
+        data: {
+          status: 'CANCELLED',
+          odoStatus: 'RELEASED',
+          releasedAt: now,
+        },
+      });
+
+      const keepAssignmentFields = new Set([
+        'requestId', 'carRequestId',
+        'estimatedReturnAt', 'requesterDelayUntil', 'requesterDelayMinutes',
+        'requesterDelayAskedAt', 'requesterArrivedAt', 'requesterReadyAt', 'requesterEtaCardSentAt',
+      ]);
+      const restoredAssignment: any = {
+        activeLegId: oldLeg.id,
+        issueReportedAt: null,
+        issueReason: null,
+        issueLocation: null,
+        odoNudgeAt: null,
+      };
+      for (const key of LEG_COPY_FIELDS) {
+        if (keepAssignmentFields.has(key)) continue;
+        restoredAssignment[key] = oldLeg[key] ?? null;
+      }
+      await tx.carAssignment.update({ where: { id: assignment.id }, data: restoredAssignment });
+      await tx.carRequest.update({
+        where: { requestId },
+        data: { vehicleId: oldLeg.vehicleId, driverId: oldLeg.driverId ?? null },
+      });
+
+      if (assignment.trip) {
+        const tripData: any = {
+          legId: oldLeg.id,
+          status: restoredTripStatus,
+          startMileage: oldLeg.startOdoKm ?? null,
+          endMileage: oldLeg.endOdoKm ?? null,
+          completedAt: null,
+          remarks: null,
+        };
+        if (restoredTripStatus === 'STARTED') {
+          tripData.startedAt = oldLeg.departedAt ?? oldLeg.startOdoAt ?? oldLeg.driverArrivedAt ?? assignment.trip.startedAt ?? now;
+        } else {
+          tripData.startedAt = null;
+        }
+        await tx.carTrip.update({ where: { id: assignment.trip.id }, data: tripData });
+      }
+
+      if (oldLeg.vehicleId) await tx.vehicle.update({ where: { id: oldLeg.vehicleId }, data: { status: 'IN_USE' } });
+      if (oldLeg.driverId) await tx.driver.update({ where: { id: oldLeg.driverId }, data: { status: 'ON_TRIP' } });
+      if (newLeg.vehicleId && newLeg.vehicleId !== oldLeg.vehicleId) {
+        await tx.vehicle.update({ where: { id: newLeg.vehicleId }, data: { status: 'AVAILABLE' } });
+      }
+      if (newLeg.driverId && newLeg.driverId !== oldLeg.driverId) {
+        await tx.driver.update({ where: { id: newLeg.driverId }, data: { status: 'AVAILABLE' } });
+      }
+
+      const undoLog = await tx.tripChangeLog.create({
+        data: {
+          requestId,
+          assignmentId: assignment.id,
+          legId: oldLeg.id,
+          oldLegId: newLeg.id,
+          newLegId: oldLeg.id,
+          changeType: 'UNDO_CHANGE',
+          actorId: actor.userId,
+          actorName: actor.username,
+          reason,
+          before: {
+            activeLegId: newLeg.id,
+            status: newLeg.status,
+            vehicleId: newLeg.vehicleId,
+            driverId: newLeg.driverId ?? null,
+            changeType: mode,
+            priorLogId: latestLog.id,
+          },
+          after: {
+            activeLegId: oldLeg.id,
+            status: restoredStatus,
+            vehicleId: oldLeg.vehicleId,
+            driverId: oldLeg.driverId ?? null,
+            cancelledLegId: newLeg.id,
+          },
+        },
+      });
+
+      await this.audit.log({
+        userId: actor.userId,
+        username: actor.username,
+        action: 'CAR_REASSIGN_UNDONE',
+        module: 'CARS',
+        recordId: requestId,
+        oldValue: {
+          vehicleId: newLeg.vehicleId,
+          driverId: newLeg.driverId ?? null,
+          newLegId: newLeg.id,
+          changeLogId: latestLog.id,
+          changeType: mode,
+        },
+        newValue: {
+          vehicleId: oldLeg.vehicleId,
+          driverId: oldLeg.driverId ?? null,
+          oldLegId: oldLeg.id,
+          cancelledLegId: newLeg.id,
+          restoredStatus,
+          reason,
+          priorChangeType: mode,
+          requestStatus: request.status,
+          auditAction: 'CAR_REASSIGN_UNDONE',
+          undoLogId: undoLog?.id ?? null,
+        },
+      }, tx, { rethrow: true });
+
+      outcome = {
+        success: true,
+        requestId,
+        assignmentId: assignment.id,
+        restoredLegId: oldLeg.id,
+        restoredVehicleId: oldLeg.vehicleId,
+        restoredDriverId: oldLeg.driverId ?? null,
+        cancelledLegId: newLeg.id,
+        cancelledVehicleId: newLeg.vehicleId,
+        cancelledDriverId: newLeg.driverId ?? null,
+        auditAction: 'CAR_REASSIGN_UNDONE',
+      };
+      postCtx = { request, assignment, oldLeg, newLeg, mode, restoredStatus, restoredTripStatus, restoredAssignment };
+    }, { timeout: 30000 });
+
+    // Best-effort after commit — card cleanup, resend, requester refresh, SSE.
+    this.telegram?.forgetOdometer?.(outcome.assignmentId);
+    if (postCtx) {
+      const { request, assignment, oldLeg, newLeg, restoredStatus, restoredTripStatus, restoredAssignment } = postCtx;
+      if (newLeg.driverId) {
+        await this.callTelegram('retireDriverCard', newLeg.driverId, newLeg.telegramMessageId ?? assignment.telegramMessageId);
+      }
+      if (oldLeg.driverId && oldLeg.telegramMessageId) {
+        await this.callTelegram('retireDriverCard', oldLeg.driverId, oldLeg.telegramMessageId);
+      }
+      await this.callTelegram('retractOpenDriverLegCards', assignment.id);
+      const restoredView: any = {
+        ...assignment,
+        ...restoredAssignment,
+        trip: assignment.trip ? {
+          ...assignment.trip,
+          legId: oldLeg.id,
+          status: restoredTripStatus,
+          startMileage: oldLeg.startOdoKm ?? null,
+          endMileage: null,
+        } : assignment.trip,
+      };
+      const startDate = request.carRequest?.startDate;
+      if (isDriverCardDue(startDate) || isAssignmentStarted(restoredView)) {
+        await this.callTelegram('sendAssignment', assignment.id);
+      }
+      await this.callTelegram('refreshRequesterAfterChange', assignment.id, assignment.estimatedReturnAt ?? null);
+      this.push(requestId);
+      try {
+        this.events.publish('driver.updated', { driverId: oldLeg.driverId ?? undefined });
+        if (newLeg.driverId && newLeg.driverId !== oldLeg.driverId) {
+          this.events.publish('driver.updated', { driverId: newLeg.driverId });
+        }
+      } catch {
+        /* SSE push is best-effort */
+      }
+    }
+    return outcome;
   }
 
   /**

@@ -57,6 +57,16 @@ interface CarRequest {
   canManagerAck?: boolean;
   /** server verdict: an accidental Override Back can still be undone (open, no endOdo) */
   canUndoBackAtOffice?: boolean;
+  /** server verdict: the latest reassign can still be undone (reason shown when blocked) */
+  canUndoChange?: {
+    allowed: boolean;
+    reason?: string;
+    oldVehicleNo?: string | null;
+    oldDriverName?: string | null;
+    newVehicleNo?: string | null;
+    newDriverName?: string | null;
+    changeType?: 'REASSIGN' | 'DRIVER_TAKEOVER' | 'DRIVER_HANDOVER' | 'VEHICLE_DRIVER_CHANGE';
+  };
   /** driver-reported requester no-show history; active = open for Web UI actions */
   requesterNoShow?: { flaggedAt: string; waitExtendedAt?: string | null; active: boolean } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
@@ -508,6 +518,7 @@ function tripLogEntry(e: {
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
   if (e.action === 'CAR_BACK_AT_OFFICE_UNDONE') return { icon: '↩️', text: 'Back at Office undone — trip reopened' };
+  if (e.action === 'CAR_REASSIGN_UNDONE') return { icon: '↩️', text: 'Driver/vehicle change undone — previous assignment restored', note: e.reason || undefined };
   if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
   if (e.action === 'DRIVER_NOTED') return { icon: '📝', text: '“Driver Noted” recorded' };
   if (e.action === 'CAR_ETA_SET') {
@@ -779,6 +790,7 @@ export function CarPanel({
   // photo + number (camera failure, phone call). Audit-logged as an override.
   const [confirmKiloOverride, setConfirmKiloOverride] = useState<'arrived' | 'returned' | null>(null);
   const [confirmUndoBack, setConfirmUndoBack] = useState(false);
+  const [confirmUndoChange, setConfirmUndoChange] = useState(false);
   const [confirmManagerAck, setConfirmManagerAck] = useState(false);
   // requester no-show resolution (Wait +15 / Requester arrived / End trip)
   const [confirmNoShowEnd, setConfirmNoShowEnd] = useState(false);
@@ -1077,6 +1089,7 @@ export function CarPanel({
   // Undo only an accidental Override Back the server still allows (open request,
   // no return odometer, latest return audit = override).
   const canUndoBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && car?.canUndoBackAtOffice === true;
+  const canUndoChange = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && car?.canUndoChange?.allowed === true;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (car.canManagerAck === true || canManagerAck || (canAssign && sysAdmin));
@@ -2315,7 +2328,7 @@ export function CarPanel({
         </div>
       )}
 
-      {(canManageAssignment || canChangeDriverHandover) && canSeeFleet && (() => {
+      {(canManageAssignment || canChangeDriverHandover || canUndoChange) && canSeeFleet && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
         <Disclosure title={isVehicleDriverSwap ? 'Change vehicle + driver (after departure)' : canSwapVehicleDriver ? 'Change vehicle / driver (swap or handover)' : 'Change vehicle / driver'}>
@@ -2352,6 +2365,24 @@ export function CarPanel({
               Change assignment
             </Button>
           </div>
+          {canUndoChange && car?.canUndoChange && (
+            <div className="mt-2 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Latest change can be undone: restore <b>{car.canUndoChange.oldVehicleNo ?? '—'}</b>
+                  {car.canUndoChange.oldDriverName ? <> / <b>{car.canUndoChange.oldDriverName}</b></> : null}
+                  {' '}in place of {car.canUndoChange.newVehicleNo ?? '—'}
+                  {car.canUndoChange.newDriverName ? ` / ${car.canUndoChange.newDriverName}` : ''}.
+                </span>
+                <Button variant="ghost" onClick={() => setConfirmUndoChange(true)}>
+                  ↩ Undo last driver/vehicle change
+                </Button>
+              </div>
+            </div>
+          )}
+          {!canUndoChange && car?.canUndoChange?.reason && car?.canUndoChange?.oldVehicleNo && (
+            <p className="text-xs text-gray-400 mt-1.5">Undo unavailable: {car.canUndoChange.reason}</p>
+          )}
           {pendingReadyCanClear && (
             <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
               <b>Clear pending Ready first</b> — the driver tapped Ready and the departure km/photo is not recorded yet.
@@ -2652,6 +2683,41 @@ export function CarPanel({
             load();
           }}
           onClose={() => setConfirmUndoBack(false)}
+        />
+      )}
+
+      {confirmUndoChange && (
+        <ConfirmDialog
+          title="Undo last driver/vehicle change?"
+          description={
+            <>
+              Cancels the current new leg/card and restores <b>{car?.canUndoChange?.oldVehicleNo ?? '—'}</b>
+              {car?.canUndoChange?.oldDriverName ? <> / <b>{car.canUndoChange.oldDriverName}</b></> : null}
+              {' '}in place of <b>{car?.canUndoChange?.newVehicleNo ?? '—'}</b>
+              {car?.canUndoChange?.newDriverName ? <> / <b>{car.canUndoChange.newDriverName}</b></> : null}.
+              The cancelled leg stays in history and the undo is written to the audit trail. A reason is required.
+            </>
+          }
+          confirmLabel="Undo change"
+          noteRequired
+          notePlaceholder="Reason (required) — logged in the audit trail"
+          onConfirm={async (note) => {
+            const reason = note?.trim() ?? '';
+            if (!reason) throw new Error('A reason is required to undo the driver/vehicle change');
+            try {
+              await api(`/cars/requests/${requestId}/undo-change`, {
+                method: 'POST',
+                body: { reason },
+              });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmUndoChange(false);
+            setReassignForm({ vehicleId: '', driverId: '' });
+            toast('Driver/vehicle change undone — previous assignment restored');
+            load();
+          }}
+          onClose={() => setConfirmUndoChange(false)}
         />
       )}
 

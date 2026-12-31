@@ -494,6 +494,13 @@ export class CarsController {
     }, this.actor(req));
   }
 
+  /** Plan shared-trip seat capacity + undo change — admin-only undo of the latest driver/vehicle change. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/undo-change')
+  undoChange(@Req() req, @Param('requestId') requestId: string, @Body() body: { reason?: string }) {
+    return this.cars.undoLastChange(requestId, this.actor(req), body?.reason);
+  }
+
   /** Plan §23 Phase B — Administration records the old vehicle's Back at Office after a swap (override). */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('legs/:legId/return')
