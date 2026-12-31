@@ -606,6 +606,24 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     assert.strictEqual(new Date(cards[0].eta).getTime(), sharedEta.getTime(), 'overdue ETA uses the shared ETA');
   });
 
+  await test('unstarted assigned trip gets no ending-soon or requester T-30 reminder', async () => {
+    setClock(RealDate.parse('2026-12-27T03:00:00Z'));
+    const base = assignmentRow();
+    const unstarted = assignmentRow({
+      id: 'a-unstarted', requestId: 'r-unstarted',
+      trip: { status: 'NOT_STARTED' },
+      startOdoKm: null, startOdoAt: null, driverArrivedAt: null, pendingOdoStage: null, endOdoKm: null, endOdoAt: null,
+      carRequest: { ...base.carRequest, startDate: at(15), endDate: at(20) },
+      request: { ...base.request, id: 'r-unstarted', docNumber: 'CAR-202612-9200', status: 'IN_PROGRESS' },
+    });
+    const h = reminderHarness([unstarted]);
+    await h.svc.endingSoonNudge();
+    await h.svc.requesterT30Nudge();
+    assert.strictEqual(h.driverMsgs.length, 0, 'no ending-soon driver nudge before the trip starts');
+    assert.strictEqual(h.cards.filter((c) => c.kind === 't30').length, 0, 'no requester T-30 card before the trip starts');
+    assert.strictEqual(h.notifications.length, 0, 'no reminder bell before the trip starts');
+  });
+
   (global as any).Date = RealDate;
   const failed = failures.length;
   console.log(`\n${passed} passed, ${failed} failed`);

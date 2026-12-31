@@ -1362,7 +1362,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
       carAssignment: {
         findMany: async () => [
           {
-            releasedAt: null, driverBackAtOfficeAt: null, trip: null,
+            releasedAt: null, driverBackAtOfficeAt: null, trip: { status: 'STARTED' },
             driver: { id: 'd1', name: 'Kyaw Thiha Maw', telegramChatId: 'chat-1' },
             vehicle: { vehicleNo: '2P2942' },
             request: { id: 'r-end', docNumber: 'CAR-202610-0099', requesterId: 'u-req', requester: { fullName: 'Rider One' } },
@@ -1560,7 +1560,13 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
             releasedAt: null, driverBackAtOfficeAt: null,
             estimatedReturnAt: new Date(now.getTime() + 60 * 60000),
             vehicle: { vehicleNo: 'V-1' }, driver: { name: 'Kyaw' },
-            request: { docNumber: 'CAR-D1', carRequest: { endDate: new Date(now.getTime() - 30 * 60000) } },
+            request: { docNumber: 'CAR-D1', carRequest: { startDate: new Date(now.getTime() - 3 * 3600000), endDate: new Date(now.getTime() - 30 * 60000) } },
+          },
+          {
+            releasedAt: null, driverBackAtOfficeAt: null,
+            estimatedReturnAt: null,
+            vehicle: { vehicleNo: 'V-7' }, driver: { name: 'Aye' },
+            request: { docNumber: 'CAR-D7', carRequest: { startDate: new Date(now.getTime() + 2 * 3600000), endDate: new Date(now.getTime() + 4 * 3600000) } },
           },
         ],
       },
@@ -1592,6 +1598,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     assert.strictEqual(chat, '999', 'sent to the linked Telegram chat');
     assert.ok(text.includes('Shift handover'), 'digest header present');
     assert.ok(text.includes('CAR-D1'), 'on-road trip listed');
+    assert.ok(!text.includes('CAR-D7'), 'future assigned booking is not listed as on-road');
     assert.ok(text.includes('ETA'), 'driver ETA surfaced');
     assert.ok(text.includes('CAR-D2'), 'upcoming trip listed');
     assert.ok(text.includes('V-9') && text.includes('Service'), 'blocked vehicle listed');
@@ -1622,6 +1629,17 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     await svcQ.listApprovedUnassigned();
     const gt = captured[0].where.carRequest.endDate.gt as Date;
     assert.ok(gt instanceof Date && Math.abs(Date.now() - gt.getTime() - 2 * 3600 * 1000) < 60_000, 'queue filter must exclude windows ended >2h ago');
+  });
+
+  await test('listApprovedUnassigned: supports upcoming filter, queue search and requested-start sort', async () => {
+    const captured: any[] = [];
+    const prismaQ: any = { requestDocument: { findMany: async (args: any) => { captured.push(args); return []; } } };
+    const svcQ: any = new CarsService(prismaQ, {} as any, {} as any, {} as any, {} as any, {} as any);
+    await svcQ.listApprovedUnassigned({ q: 'future', upcoming: true, sort: 'startDate_asc' });
+    const args = captured[0];
+    assert.ok(args.where.carRequest.startDate.gte instanceof Date, 'upcoming only keeps future start dates');
+    assert.ok(Array.isArray(args.where.OR) && args.where.OR.some((c: any) => c?.carRequest?.destination?.contains === 'future'), 'search looks at destination');
+    assert.deepStrictEqual(args.orderBy, [{ carRequest: { startDate: 'asc' } }, { updatedAt: 'desc' }]);
   });
 
   // ------------------------------------------------- 8) ⏰ ETA / effective-end (feature: driver Delay)
@@ -1827,7 +1845,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
       carAssignment: { findMany: async () => [
         { releasedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: eta, requesterDelayUntil: null, requesterDelayMinutes: null,
           vehicle: { vehicleNo: '5P8390', brandModel: 'Minicab' }, driver: { name: 'Naing Naing Tun' }, trip: { status: 'STARTED' },
-          request: { id: 'r-past', docNumber: 'CAR-202612-0032', carRequest: { endDate: pastEnd, destination: 'Site' } } },
+          request: { id: 'r-past', docNumber: 'CAR-202612-0032', carRequest: { startDate: new Date(now.getTime() - 2 * 3600000), endDate: pastEnd, destination: 'Site' } } },
       ] },
       carRequest: { findMany: async (a: any) => { args.push(a); return [
         { requestId: 'r-past', startDate: new Date(now.getTime() - 3 * 3600000), endDate: pastEnd, destination: 'Site', vehicle: { vehicleNo: '5P8390' }, driver: { name: 'Naing Naing Tun' },
@@ -2044,14 +2062,21 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
             releasedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: etaSoon,
             vehicle: { vehicleNo: 'V-1', brandModel: 'Probox' }, driver: { name: 'Kyaw' },
             trip: { status: 'STARTED' },
-            request: { id: 'r1', docNumber: 'CAR-H1', carRequest: { endDate: pastEnd, destination: 'Taunggyi' } },
+            request: { id: 'r1', docNumber: 'CAR-H1', carRequest: { startDate: new Date(now.getTime() - 2 * 3600000), endDate: pastEnd, destination: 'Taunggyi' } },
           },
           {
             // overdue: planned end passed, NO ETA — nothing accounts for the car
             releasedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null,
             vehicle: { vehicleNo: 'V-3', brandModel: 'Vitz' }, driver: { name: 'Mg Mg' },
             trip: { status: 'NOT_STARTED' },
-            request: { id: 'r3', docNumber: 'CAR-H3', carRequest: { endDate: pastEnd, destination: 'Office' } },
+            request: { id: 'r3', docNumber: 'CAR-H3', carRequest: { startDate: new Date(now.getTime() - 2 * 3600000), endDate: pastEnd, destination: 'Office' } },
+          },
+          {
+            // future booking assigned early: IN_PROGRESS but not yet on the road
+            releasedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null,
+            vehicle: { vehicleNo: 'V-6', brandModel: 'Probox' }, driver: { name: 'Tun Tun' },
+            trip: { status: 'NOT_STARTED' },
+            request: { id: 'r6', docNumber: 'CAR-H6', carRequest: { startDate: new Date(now.getTime() + 2 * 3600000), endDate: new Date(now.getTime() + 4 * 3600000), destination: 'Future' } },
           },
         ],
       },
@@ -2087,6 +2112,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     const svcH: any = new CarsService(prismaH, {} as any, {} as any, {} as any, {} as any, {} as any);
     const h = await svcH.handover();
     assert.strictEqual(h.onRoad.length, 2, 'both live assignments are on the road');
+    assert.ok(!h.onRoad.some((t: any) => t.docNumber === 'CAR-H6'), 'future assigned trip is not on the road right now');
     const h1 = h.onRoad.find((t: any) => t.docNumber === 'CAR-H1');
     const h3 = h.onRoad.find((t: any) => t.docNumber === 'CAR-H3');
     assert.strictEqual(new Date(h1.plannedEnd).getTime(), pastEnd.getTime(), 'plannedEnd surfaced');

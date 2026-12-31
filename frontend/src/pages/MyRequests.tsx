@@ -5,7 +5,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from 
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { Modal } from '../components/Modal';
-import { fmtDate } from '../util/yangonTime';
+import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -21,6 +21,7 @@ interface RequestRow {
   requester: { fullName: string };
   department?: { name: string } | null;
   _count?: { attachments: number };
+  carRequest?: { startDate?: string; endDate?: string } | null;
 }
 
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
@@ -188,6 +189,7 @@ export default function MyRequests() {
             <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
               <th className="px-4 py-3 font-medium">Doc No.</th>
               <th className="px-4 py-3 font-medium">Title</th>
+              <th className="px-4 py-3 font-medium">Request Date</th>
               <th className="px-4 py-3 font-medium">Type</th>
               <th className="px-4 py-3 font-medium text-center">Status</th>
               <th className="px-4 py-3 font-medium">Level</th>
@@ -196,13 +198,18 @@ export default function MyRequests() {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.length === 0 && <tr><td colSpan={7}><Empty /></td></tr>}
+            {rows.length === 0 && <tr><td colSpan={8}><Empty /></td></tr>}
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-gray-50">
                 <td className="px-4 py-3 font-medium">
                   <Link to={`/requests/${r.id}`} className="text-blue-600 hover:underline">{r.docNumber}</Link>
                 </td>
                 <td className="px-4 py-3">{r.title}</td>
+                <td className="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">
+                  {r.carRequest?.startDate && r.carRequest?.endDate
+                    ? `${fmtDateTime(r.carRequest.startDate)} → ${fmtDateTime(r.carRequest.endDate)}`
+                    : '—'}
+                </td>
                 <td className="px-4 py-3 text-gray-500">{r.docType.replace(/_REQUEST|_/, ' ')}</td>
                 <td className="px-4 py-3 text-center"><Badge color={STATUS_COLORS[r.status] ?? 'gray'}>{r.status}</Badge></td>
                 <td className="px-4 py-3 text-gray-500">{r.totalLevels ? `${r.currentLevel}/${r.totalLevels}` : '—'}</td>

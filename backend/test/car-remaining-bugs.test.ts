@@ -106,6 +106,7 @@ async function main() {
       carAssignment: {
         findMany: async () => [{
           id: 'a1', estimatedReturnAt: null, requesterDelayUntil: null, releasedAt: null, driverBackAtOfficeAt: null,
+          trip: { status: 'STARTED' },
           driver: { id: 'd1', name: 'D1', telegramChatId: null }, vehicle: { vehicleNo: 'V1' },
           request: { id: 'r1', docNumber: 'CAR-202612-0074', requesterId: 'u-req', requester: { fullName: 'Req' } },
         }],

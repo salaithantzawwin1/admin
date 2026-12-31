@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { Badge, Button, Card, Empty, PageHeader } from '../components/ui';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -15,12 +16,19 @@ interface RequestRow {
   submittedAt?: string;
   requester: { fullName: string };
   department?: { name: string } | null;
+  carRequest?: { startDate?: string; endDate?: string } | null;
+}
+
+function isFutureCarRequest(row?: RequestRow | null): boolean {
+  const start = row?.docType === 'CAR_REQUEST' ? row.carRequest?.startDate : null;
+  return !!start && new Date(start).getTime() > Date.now();
 }
 
 export default function Approvals() {
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [error, setError] = useState('');
   const [comment, setComment] = useState<{ id: string; value: string }>({ id: '', value: '' });
+  const [confirmFuture, setConfirmFuture] = useState<RequestRow | null>(null);
   const navigate = useNavigate();
 
   const loadLatest = useLatestRequest();
@@ -39,8 +47,17 @@ export default function Approvals() {
     return () => clearInterval(t);
   }, [load]);
 
-  const act = async (id: string, action: 'approve' | 'reject' | 'return') => {
+  const act = async (id: string, action: 'approve' | 'reject' | 'return', skipFutureConfirm = false) => {
     setError('');
+    // A future car booking gets an explicit date question before approval —
+    // never approve a future trip by a single accidental click.
+    if (action === 'approve' && !skipFutureConfirm) {
+      const row = rows.find((r) => r.id === id);
+      if (row && isFutureCarRequest(row)) {
+        setConfirmFuture(row);
+        return;
+      }
+    }
     // a comment is mandatory when rejecting — reveal the field instead of a server 400
     if (action === 'reject' && (comment.id !== id || !comment.value.trim())) {
       setComment({ id, value: comment.id === id ? comment.value : '' });
@@ -85,6 +102,11 @@ export default function Approvals() {
                 <div className="text-xs text-gray-500 mt-0.5">
                   {r.requester?.fullName ?? '—'} · {r.department?.name ?? '—'} · submitted {fmtDateTime(r.submittedAt)}
                 </div>
+                {r.carRequest?.startDate && r.carRequest?.endDate && (
+                  <div className="text-xs text-gray-600 mt-1">
+                    Request Date: {fmtDateTime(r.carRequest.startDate)} → {fmtDateTime(r.carRequest.endDate)}
+                  </div>
+                )}
               </div>
               <div className="flex gap-2 items-start">
                 <Button onClick={() => act(r.id, 'approve')}>Approve</Button>
@@ -107,6 +129,25 @@ export default function Approvals() {
           </Card>
         ))}
       </div>
+      {confirmFuture && confirmFuture.carRequest?.startDate && confirmFuture.carRequest?.endDate && (
+        <ConfirmDialog
+          title="Approve future car request?"
+          description={
+            <>
+              This trip was requested for{' '}
+              <b>{fmtDateTime(confirmFuture.carRequest.startDate)} → {fmtDateTime(confirmFuture.carRequest.endDate)}</b>.
+              Do you want to approve it?
+            </>
+          }
+          confirmLabel="Approve"
+          onConfirm={async () => {
+            const row = confirmFuture;
+            setConfirmFuture(null);
+            if (row) await act(row.id, 'approve', true);
+          }}
+          onClose={() => setConfirmFuture(null)}
+        />
+      )}
     </div>
   );
 }

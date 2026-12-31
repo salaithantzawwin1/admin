@@ -59,6 +59,8 @@ interface RequestRow {
     driver?: { name?: string } | null;
     /** shared-trip group — every member shows the ONE ride's driver taps */
     sharedTripId?: string | null;
+    /** shared ride's effective planned end = latest endDate in the group */
+    sharedEndDate?: string;
     /** the OTHER trips on this shared ride - rendered as the shared trip badge */
     sharedWith?: string[];
     sharedRide?: {
@@ -248,6 +250,7 @@ interface Handover {
 }
 
 type OdoFilter = 'recent' | 'older' | null;
+type RequestSort = 'newest' | 'startDate_asc' | 'startDate_desc';
 
 type IssueStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'DISMISSED';
 
@@ -301,7 +304,10 @@ export default function CarRequests() {
   // no) plus an exact department and driver — the desk thinks in people and
   // cars, not document numbers.
   const [qInput, setQInput] = useState('');
-  const [filters, setFilters] = useState({ q: '', departmentId: '', driverId: '', odometerIssue: odometerIssueFromUrl });
+  const [filters, setFilters] = useState<{
+    q: string; departmentId: string; driverId: string; odometerIssue: OdoFilter;
+    upcoming: boolean; sort: RequestSort;
+  }>({ q: '', departmentId: '', driverId: '', odometerIssue: odometerIssueFromUrl, upcoming: false, sort: 'newest' });
   const [odoIssueCounts, setOdoIssueCounts] = useState<{ recent: number; older: number } | null>(null);
   const [deptOptions, setDeptOptions] = useState<{ id: string; name: string }[]>([]);
   const [driverOptions, setDriverOptions] = useState<{ id: string; name: string }[]>([]);
@@ -318,6 +324,8 @@ export default function CarRequests() {
   const [issueSaving, setIssueSaving] = useState(false);
   const [issueError, setIssueError] = useState('');
   const [queue, setQueue] = useState<QueueRow[]>([]);
+  const [queueQInput, setQueueQInput] = useState('');
+  const [queueFilters, setQueueFilters] = useState<{ q: string; upcoming: boolean; sort: RequestSort }>({ q: '', upcoming: false, sort: 'startDate_asc' });
   const [acks, setAcks] = useState<ManagerAckRow[]>([]);
   const [fleet, setFleet] = useState<FleetVehicle[]>([]);
   const [handover, setHandover] = useState<Handover | null>(null);
@@ -350,6 +358,8 @@ export default function CarRequests() {
     if (filters.odometerIssue === 'recent') fq.set('odometerIssue', '1');
     else if (filters.odometerIssue === 'older') fq.set('odometerIssue', 'older');
     if (filters.odometerIssue && canAssign && showClosedIssues) fq.set('issueClosed', '1');
+    if (filters.upcoming) fq.set('upcoming', '1');
+    if (filters.sort !== 'newest') fq.set('sort', filters.sort);
     const filterQs = fq.toString();
     api<{ items: RequestRow[]; total: number }>(
       `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
@@ -384,13 +394,18 @@ export default function CarRequests() {
         .catch(() => { if (still()) setOdoIssueCounts(null); });
     }
     if (canAssign && canSeeFleet) {
-      api<QueueRow[]>('/cars/requests/approved-unassigned')
+      const qq = new URLSearchParams();
+      if (queueFilters.q) qq.set('q', queueFilters.q);
+      if (queueFilters.upcoming) qq.set('upcoming', '1');
+      if (queueFilters.sort !== 'newest') qq.set('sort', queueFilters.sort);
+      const queueQs = qq.toString();
+      api<QueueRow[]>(`/cars/requests/approved-unassigned${queueQs ? `?${queueQs}` : ''}`)
         .then((v) => { if (still()) setQueue(v); })
         .catch(() => { if (still()) setQueue([]); });
       // shift-handover summary (next Administration shift picks up from here)
       api<Handover>('/cars/handover').then((v) => { if (still()) setHandover(v); }).catch(() => { if (still()) setHandover(null); });
     }
-  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId, filters.odometerIssue, showClosedIssues]);
+  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId, filters.odometerIssue, filters.upcoming, filters.sort, showClosedIssues, queueFilters.q, queueFilters.upcoming, queueFilters.sort]);
 
   useEffect(load, [load]);
 
@@ -409,6 +424,14 @@ export default function CarRequests() {
     }, 350);
     return () => clearTimeout(t);
   }, [qInput]);
+
+  // Approved queue search: debounce too, so typing does not storm the API
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQueueFilters((f) => (f.q === queueQInput.trim() ? f : { ...f, q: queueQInput.trim() }));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [queueQInput]);
 
   // Filter options — Administration filters across every request, so only the
   // people who can see them load the lists (a requester keeps the search box).
@@ -488,7 +511,7 @@ export default function CarRequests() {
   const clearRequestFilters = () => {
     setQInput('');
     setShowClosedIssues(false);
-    setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: null });
+    setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: null, upcoming: false, sort: 'newest' });
     setPage(1);
     if (searchParams.get('odometerIssue')) {
       const nextParams = new URLSearchParams(searchParams);
@@ -809,8 +832,37 @@ export default function CarRequests() {
             Approved requests that still need a car. Open one and assign a vehicle + driver in the Car panel.
             {pastQueue.length > 0 && ' Trips whose window has already passed are listed separately below.'}
           </p>
+          <div className="flex flex-col sm:flex-row gap-2 mb-3">
+            <div className="flex-1">
+              <Input
+                value={queueQInput}
+                onChange={(e) => setQueueQInput(e.target.value)}
+                placeholder="Search queue: doc no, requester, destination…"
+                aria-label="Search approved queue"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 h-10 px-2 text-xs text-gray-600 whitespace-nowrap" title="Only future trips whose start time has not passed">
+              <input
+                type="checkbox"
+                checked={queueFilters.upcoming}
+                onChange={(e) => setQueueFilters((f) => ({ ...f, upcoming: e.target.checked }))}
+              />
+              Upcoming only
+            </label>
+            <div className="sm:w-56">
+              <Select
+                value={queueFilters.sort}
+                onChange={(e) => setQueueFilters((f) => ({ ...f, sort: e.target.value as RequestSort }))}
+                aria-label="Sort approved queue by requested start date"
+              >
+                <option value="startDate_asc">Requested start ↑ (soonest)</option>
+                <option value="startDate_desc">Requested start ↓ (latest)</option>
+                <option value="newest">Recently updated</option>
+              </Select>
+            </div>
+          </div>
           {queue.length === 0 ? (
-            <Empty label="No approved requests waiting — all caught up" />
+            <Empty label={queueFilters.q || queueFilters.upcoming ? 'No approved requests match this filter' : 'No approved requests waiting — all caught up'} />
           ) : (
             <>
               {liveQueue.length === 0 ? (
@@ -930,7 +982,26 @@ export default function CarRequests() {
                 Show resolved/dismissed
               </label>
             )}
-            {(filters.q || filters.departmentId || filters.driverId || filters.odometerIssue) && (
+            <label className="inline-flex items-center gap-1.5 h-10 px-2 text-xs text-gray-600 whitespace-nowrap" title="Future car requests whose requested start time has not passed">
+              <input
+                type="checkbox"
+                checked={filters.upcoming}
+                onChange={(e) => { setFilters((f) => ({ ...f, upcoming: e.target.checked })); setPage(1); }}
+              />
+              Upcoming only
+            </label>
+            <div className="sm:w-52">
+              <Select
+                value={filters.sort}
+                onChange={(e) => { setFilters((f) => ({ ...f, sort: e.target.value as RequestSort })); setPage(1); }}
+                aria-label="Sort car requests by requested start date"
+              >
+                <option value="newest">Newest created</option>
+                <option value="startDate_asc">Requested start ↑</option>
+                <option value="startDate_desc">Requested start ↓</option>
+              </Select>
+            </div>
+            {(filters.q || filters.departmentId || filters.driverId || filters.odometerIssue || filters.upcoming || filters.sort !== 'newest') && (
               <button
                 type="button"
                 onClick={clearRequestFilters}
@@ -963,7 +1034,7 @@ export default function CarRequests() {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={(canAssign ? 7 : 6) + (filters.odometerIssue && canAssign ? 1 : 0)}>
-                  <Empty label={filters.odometerIssue === 'recent' ? `No car requests with odometer issues in the last 30 days${odoIssueCounts?.older ? ` — see Older issues (${odoIssueCounts.older})` : ''}` : filters.odometerIssue === 'older' ? 'No car requests with older odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
+                  <Empty label={filters.odometerIssue === 'recent' ? `No car requests with odometer issues in the last 30 days${odoIssueCounts?.older ? ` — see Older issues (${odoIssueCounts.older})` : ''}` : filters.odometerIssue === 'older' ? 'No car requests with older odometer issues' : filters.q || filters.departmentId || filters.driverId || filters.upcoming ? 'No requests match this filter' : 'No car requests yet'} />
                 </td>
               </tr>
             )}
@@ -1061,7 +1132,7 @@ export default function CarRequests() {
                     <DriverAckStages a={r.carRequest?.assignment} sharedRide={r.carRequest?.sharedRide} />
                   )}
                   {r.status === 'IN_PROGRESS' && r.carRequest?.assignment?.estimatedReturnAt && (
-                    <EtaChip eta={r.carRequest.assignment.estimatedReturnAt} plannedEnd={r.carRequest?.endDate} />
+                    <EtaChip eta={r.carRequest.assignment.estimatedReturnAt} plannedEnd={r.carRequest?.sharedEndDate ?? r.carRequest?.endDate} />
                   )}
                 </td>
                 <td className="px-4 py-3 text-gray-500">{r.totalLevels ? `${r.currentLevel}/${r.totalLevels}` : '—'}</td>                      <td className="px-4 py-3 text-gray-500">{fmtDate(r.createdAt)}</td>

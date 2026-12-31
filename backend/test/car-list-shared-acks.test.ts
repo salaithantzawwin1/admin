@@ -207,6 +207,37 @@ async function main() {
     assert.strictEqual(items[1].carRequest.sharedWith, undefined, 'a cancelled row itself must not be badged as a shared ride');
   });
 
+  await test('shared group members expose the group max endDate as sharedEndDate (EtaChip effective end)', async () => {
+    const earlyEnd = new Date('2027-01-05T08:00:00Z');
+    const lateEnd = new Date('2027-01-05T11:30:00Z');
+    const rows = [
+      {
+        id: 'r-e1', docNumber: 'CAR-202701-0101', status: 'IN_PROGRESS',
+        carRequest: { vehicleId: 'v1', sharedTripId: GROUP, startDate: new Date('2027-01-05T02:00:00Z'), endDate: earlyEnd, assignment: { driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null } },
+      },
+      {
+        id: 'r-e2', docNumber: 'CAR-202701-0102', status: 'IN_PROGRESS',
+        carRequest: { vehicleId: 'v1', sharedTripId: GROUP, startDate: new Date('2027-01-05T02:00:00Z'), endDate: lateEnd, assignment: { driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null } },
+      },
+    ];
+    const { svc, calls } = makeService(rows, [
+      { sharedTripId: GROUP, endDate: earlyEnd, request: { docNumber: 'CAR-202701-0101', status: 'IN_PROGRESS' }, assignment: null },
+      { sharedTripId: GROUP, endDate: lateEnd, request: { docNumber: 'CAR-202701-0102', status: 'IN_PROGRESS' }, assignment: null },
+    ]);
+    const res = await (svc as any).list({ page: 1, pageSize: 20, docType: 'CAR_REQUEST' }, ACTOR);
+    for (const item of res.items) {
+      assert.strictEqual(new Date(item.carRequest.sharedEndDate).getTime(), lateEnd.getTime(), `${item.docNumber} must use the group max endDate`);
+    }
+    assert.strictEqual(calls.groupArgs.select.endDate, true, 'shared-trip select must fetch endDate for group max');
+  });
+
+  await test('mixed list API (My Requests) fetches carRequest dates without a docType', async () => {
+    const { svc, calls } = makeService([], []);
+    await (svc as any).list({ page: 1, pageSize: 100, mine: true }, ACTOR);
+    assert.strictEqual(calls.listArgs.include.carRequest.select.startDate, true, 'mixed list must fetch startDate for car requests');
+    assert.strictEqual(calls.listArgs.include.carRequest.select.endDate, true, 'mixed list must fetch endDate for car requests');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);
 }

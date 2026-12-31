@@ -150,8 +150,16 @@ export class CarsController {
    *  ANY logged-in user could read it (same for /assignments and /availability below). */
   @RequirePermissions(PERMISSIONS.FLEET_READ)
   @Get('requests/approved-unassigned')
-  approvedUnassigned() {
-    return this.cars.listApprovedUnassigned();
+  approvedUnassigned(
+    @Query('q') q?: string,
+    @Query('upcoming') upcoming?: string,
+    @Query('sort') sort?: string,
+  ) {
+    return this.cars.listApprovedUnassigned({
+      q: (q ?? '').trim().slice(0, 80) || undefined,
+      upcoming: upcoming === '1' || upcoming === 'true',
+      sort: sort === 'startDate_asc' || sort === 'startDate_desc' ? sort : 'newest',
+    });
   }
 
   /** Shift-handover summary: on-road trips (⏰ delays flagged), today's trips,

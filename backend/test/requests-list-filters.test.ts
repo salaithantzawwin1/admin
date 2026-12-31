@@ -37,11 +37,12 @@ function test(name: string, fn: () => void | Promise<void>) {
 const ACTOR = { userId: 'u-admin', username: 'sysadmin' };
 
 function makePrisma() {
-  const calls: { where?: any } = {};
+  const calls: { where?: any; orderBy?: any } = {};
   const prisma: any = {
     requestDocument: {
       findMany: async (a: any) => {
         calls.where = a?.where;
+        calls.orderBy = a?.orderBy;
         return [];
       },
       count: async () => 0,
@@ -168,6 +169,36 @@ async function main() {
     const w = await where({ odometerIssue: 'recent', docType: 'GENERIC_REQUEST' });
     const and = Array.isArray(w.AND) ? w.AND : [w.AND];
     assert.ok(and.some((c: any) => Array.isArray(c?.id?.in) && c.id.in.length === 0), 'empty id filter');
+  });
+
+  await test('upcoming filters car requests by requested start date (future only)', async () => {
+    const before = Date.now();
+    const w = await where({ upcoming: true });
+    const and = Array.isArray(w.AND) ? w.AND : [w.AND];
+    const clause = and.find((c: any) => c?.carRequest?.startDate?.gte);
+    assert.ok(clause, 'upcoming filter must be applied: ' + JSON.stringify(w));
+    assert.ok(new Date(clause.carRequest.startDate.gte).getTime() >= before - 1000, 'start threshold is now');
+  });
+
+  await test('sort=startDate_asc orders car requests by requested start date, then newest created', async () => {
+    const { prisma, calls } = makePrisma();
+    const svc = makeService(prisma);
+    await svc.list({ page: 1, pageSize: 10, docType: 'CAR_REQUEST', sort: 'startDate_asc', upcoming: true }, ACTOR);
+    assert.deepStrictEqual(calls.orderBy, [{ carRequest: { startDate: 'asc' } }, { createdAt: 'desc' }]);
+  });
+
+  await test('sort=startDate_desc orders car requests latest requested start first', async () => {
+    const { prisma, calls } = makePrisma();
+    const svc = makeService(prisma);
+    await svc.list({ page: 1, pageSize: 10, docType: 'CAR_REQUEST', sort: 'startDate_desc' }, ACTOR);
+    assert.deepStrictEqual(calls.orderBy, [{ carRequest: { startDate: 'desc' } }, { createdAt: 'desc' }]);
+  });
+
+  await test('start-date sort does not apply to non-car document types', async () => {
+    const { prisma, calls } = makePrisma();
+    const svc = makeService(prisma);
+    await svc.list({ page: 1, pageSize: 10, docType: 'GENERIC_REQUEST', sort: 'startDate_asc' }, ACTOR);
+    assert.deepStrictEqual(calls.orderBy, { createdAt: 'desc' });
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

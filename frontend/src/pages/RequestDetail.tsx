@@ -151,6 +151,8 @@ export default function RequestDetail() {
   // ⌛ past-window guard: approving a car request whose trip window already ended
   // gets an explicit warning first (allowed, but must be deliberate)
   const [confirmPastApprove, setConfirmPastApprove] = useState<{ start: string; end: string } | null>(null);
+  // future car request: confirm the requested date range before approving
+  const [confirmFutureApprove, setConfirmFutureApprove] = useState<{ start: string; end: string } | null>(null);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -187,6 +189,10 @@ export default function RequestDetail() {
         const car = await api<{ startDate?: string; endDate?: string } | null>(`/cars/requests/${id}`);
         if (car?.endDate && new Date(car.endDate).getTime() < Date.now()) {
           setConfirmPastApprove({ start: car.startDate ?? car.endDate, end: car.endDate });
+          return;
+        }
+        if (car?.startDate && new Date(car.startDate).getTime() > Date.now()) {
+          setConfirmFutureApprove({ start: car.startDate, end: car.endDate ?? car.startDate });
           return;
         }
       } catch {
@@ -317,6 +323,24 @@ export default function RequestDetail() {
             await act('approve', true);
           }}
           onClose={() => setConfirmPastApprove(null)}
+        />
+      )}
+      {confirmFutureApprove && (
+        <ConfirmDialog
+          title="Approve future car request?"
+          description={
+            <>
+              This trip was requested for{' '}
+              <b>{fmtDateTime(new Date(confirmFutureApprove.start))} → {fmtDateTime(new Date(confirmFutureApprove.end))}</b>.
+              Do you want to approve it?
+            </>
+          }
+          confirmLabel="Approve"
+          onConfirm={async () => {
+            setConfirmFutureApprove(null);
+            await act('approve', true);
+          }}
+          onClose={() => setConfirmFutureApprove(null)}
         />
       )}
 

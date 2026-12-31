@@ -112,6 +112,9 @@ export class WorkflowController {
     @Query('odometerIssue') odometerIssue?: string,
     // "Show resolved/dismissed" on the odometer issue list
     @Query('issueClosed') issueClosed?: string,
+    // Requests-tab upcoming/future filter + requested-start sort
+    @Query('upcoming') upcoming?: string,
+    @Query('sort') sort?: string,
   ) {
     // RBAC: the office-wide (unscoped) list needs requests.read.all — callers
     // without it are silently scoped down to their own requests instead of 403
@@ -134,6 +137,8 @@ export class WorkflowController {
         ? 'older'
         : (odometerIssue === '1' || odometerIssue === 'true' ? 'recent' : undefined),
       odometerIssueIncludeClosed: issueClosed === '1' || issueClosed === 'true',
+      upcoming: upcoming === '1' || upcoming === 'true',
+      sort: sort === 'startDate_asc' || sort === 'startDate_desc' ? sort : 'newest',
       mine: effectiveScope === 'mine',
       dept: effectiveScope === 'dept',
     }, this.actor(req));

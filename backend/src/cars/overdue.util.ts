@@ -74,11 +74,29 @@ export function isOutOnRoad(a: {
   );
 }
 
+/** True when the ride already started (even if before its requested start time). */
+export function isAssignmentStarted(a: any): boolean {
+  if (!a) return false;
+  if (a.trip?.status === 'STARTED' || a.departedAt != null) return true;
+  return isOutOnRoad(a);
+}
+
 
 /** Default grace after the effective return end before a live ride reads overdue.
  *  Configurable in system_settings under STALE_RETURN_AFTER_KEY (minutes). */
 export const DEFAULT_STALE_RETURN_AFTER_MINUTES = 240;
 export const STALE_RETURN_AFTER_KEY = 'car.stale_return_after_minutes';
+
+/** Future-assigned driver trip card: send this long before the requested start. */
+export const DRIVER_CARD_LEAD_MS = 20 * 60 * 1000;
+
+/** True when the driver's trip card is due now (within 20 min of start, or already started). */
+export function isDriverCardDue(startDate?: unknown, now = Date.now()): boolean {
+  if (!startDate) return true;
+  const d = startDate instanceof Date ? startDate : new Date(String(startDate));
+  const t = d.getTime();
+  return Number.isNaN(t) || t <= now + DRIVER_CARD_LEAD_MS;
+}
 
 /** A valid Date from a Date/string/null value, or null. */
 function validReturnDate(value: unknown): Date | null {

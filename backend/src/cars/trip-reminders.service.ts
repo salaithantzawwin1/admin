@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
-import { driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, requestHasOpenReturnLeg, vehicleHasOpenReturnLeg } from './overdue.util';
+import { DRIVER_CARD_LEAD_MS, driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, outOnRoadWhere, requestHasOpenReturnLeg, vehicleHasOpenReturnLeg } from './overdue.util';
 import { legModelEnabled, syncLegForAssignment } from './leg-model';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
@@ -38,6 +38,8 @@ export class TripRemindersService {
   private readonly logger = new Logger(TripRemindersService.name);
   /** capture key → when its one nudge went out (see nudgePendingKilo) */
   private readonly kiloNudged = new Map<string, number>();
+  /** assignments whose deferred driver card is being sent right now */
+  private readonly assignmentCardInFlight = new Set<string>();
 
   constructor(
     private prisma: PrismaService,
@@ -45,6 +47,11 @@ export class TripRemindersService {
     private telegram: TelegramService,
     private permissions: PermissionsService,
   ) {}
+
+  /** A window-ending / T-30 reminder only applies to a ride that has actually started. */
+  private startedForReminder(a: any): boolean {
+    return a?.trip?.status === 'STARTED' || isOutOnRoad(a);
+  }
 
   /**
    * §24.3 rule 2 — group-level planned end / effective end for a shared ride.
@@ -172,6 +179,84 @@ export class TripRemindersService {
       sent++;
     }
     return sent;
+  }
+
+  /**
+   * Deferred driver trip card for future assignments: sendAssignment() is skipped
+   * at assign time when the trip starts more than 20 minutes later, and this
+   * minute sweep sends the card once the start is within 20 minutes.
+   * Near-start and already-started trips still get their card at assign time.
+   */
+  @Cron('0 * * * * *')
+  async sendDueAssignmentCards(): Promise<number> {
+    try {
+      const dueUntil = new Date(Date.now() + DRIVER_CARD_LEAD_MS);
+      const due = await this.prisma.carAssignment.findMany({
+        where: {
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+          endOdoAt: null,
+          driverId: { not: null },
+          telegramMessageId: null,
+          driverNotedAt: null,
+          driverArrivedAt: null,
+          departedAt: null,
+          request: {
+            status: { in: ['APPROVED', 'IN_PROGRESS'] as never[] },
+            carRequest: { startDate: { lte: dueUntil } },
+          },
+          OR: [{ trip: null }, { trip: { status: 'NOT_STARTED' } }],
+        },
+        select: {
+          id: true,
+          driver: { select: { telegramChatId: true } },
+          request: { select: { carRequest: { select: { sharedTripId: true } } } },
+        },
+        orderBy: { assignedAt: 'asc' },
+        take: 100,
+      });
+      let sent = 0;
+      const handledGroups = new Set<string>();
+      for (const a of due) {
+        if (!a.driver?.telegramChatId) continue; // binds later -> bind push / next sweep
+        if (this.assignmentCardInFlight.has(a.id)) continue;
+        const group = a.request?.carRequest?.sharedTripId ?? null;
+        if (group) {
+          if (handledGroups.has(group)) continue;
+          handledGroups.add(group);
+          // One shared ride = one driver card: skip if an active member already has it.
+          const findFirst = (this.prisma.carAssignment as any)?.findFirst;
+          const existing = typeof findFirst === 'function'
+            ? await findFirst.call(this.prisma.carAssignment, {
+                where: {
+                  id: { not: a.id },
+                  releasedAt: null,
+                  telegramMessageId: { not: null },
+                  request: { carRequest: { sharedTripId: group } },
+                },
+                select: { id: true },
+              }).catch(() => null)
+            : null;
+          if (existing) continue;
+        }
+        const tg: any = this.telegram;
+        if (typeof tg?.sendAssignment !== 'function') continue;
+        this.assignmentCardInFlight.add(a.id);
+        try {
+          await tg.sendAssignment(a.id);
+          sent++;
+        } catch {
+          /* messageId stays null -> retried on the next minute sweep */
+        } finally {
+          this.assignmentCardInFlight.delete(a.id);
+        }
+      }
+      if (sent > 0) this.logger.log(`sent ${sent} deferred driver trip card(s) (T-20)`);
+      return sent;
+    } catch (e) {
+      this.logger.warn(`sendDueAssignmentCards failed: ${(e as Error).message}`);
+      return 0;
+    }
   }
 
   // twice hourly (:25/:55) — a single 07:30 tick died with the morning reboots
@@ -1188,15 +1273,22 @@ export class TripRemindersService {
             { estimatedReturnAt: { lte: soon } },
             { requesterDelayUntil: { lte: soon } },
           ],
+          // Never nudge a trip that has not started (e.g. a future booking
+          // assigned early still sitting at IN_PROGRESS).
+          AND: [
+            { OR: [{ trip: { status: 'STARTED' } }, outOnRoadWhere] },
+          ],
         },
         include: {
           driver: { select: { id: true, name: true, telegramChatId: true } },
           vehicle: { select: { vehicleNo: true } },
+          trip: { select: { status: true } },
           request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true } }, carRequest: { select: { endDate: true, sharedTripId: true } } } },
         },
       });
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       for (const a of ending) {
+        if (!this.startedForReminder(a)) continue;
         const end = (await this.sharedGroupPlan(a)).end;
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const when = yangonClock(end);
@@ -1278,8 +1370,14 @@ export class TripRemindersService {
             { estimatedReturnAt: { lte: soon } },
             { requesterDelayUntil: { lte: soon } },
           ],
+          // Same started guard as the driver T-15 nudge — an assigned future
+          // booking must not send the requester a pickup-time card early.
+          AND: [
+            { OR: [{ trip: { status: 'STARTED' } }, outOnRoadWhere] },
+          ],
         },
         include: {
+          trip: { select: { status: true } },
           request: {
             select: {
               id: true,
@@ -1293,6 +1391,7 @@ export class TripRemindersService {
       });
       let sent = 0;
       for (const a of ending) {
+        if (!this.startedForReminder(a)) continue;
         const end = (await this.sharedGroupPlan(a)).end;
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const key = `REQUESTER_T30:${a.request.id}:${end.toISOString()}`;
@@ -1547,10 +1646,12 @@ export class TripRemindersService {
         include: {
           vehicle: { select: { vehicleNo: true } },
           driver: { select: { name: true } },
-          request: { select: { docNumber: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
+          request: { select: { docNumber: true, carRequest: { select: { startDate: true, endDate: true, sharedTripId: true } } } },
         },
       });
-      const onRoad = liveAssignments.filter((a) => a.request?.carRequest);
+      // Future bookings assigned ahead are not on the road yet (same rule as
+      // the Handover page).
+      const onRoad = liveAssignments.filter((a) => a.request?.carRequest && new Date(a.request.carRequest.startDate).getTime() <= now.getTime());
       const handoverPlan = new Map<string, { plannedEnd: Date | null; end: Date | null }>();
       for (const a of onRoad) handoverPlan.set(a.id, await this.sharedGroupPlan(a));
       const delayed = onRoad.filter((a) => {

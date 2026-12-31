@@ -597,7 +597,7 @@ export class WorkflowService {
     return rows.map((r) => r.requestId);
   }
 
-  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean | 'recent' | 'older'; odometerIssueIncludeClosed?: boolean }, actor: Actor) {
+  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean | 'recent' | 'older'; odometerIssueIncludeClosed?: boolean; upcoming?: boolean; sort?: 'newest' | 'startDate_asc' | 'startDate_desc' }, actor: Actor) {
     const where: Prisma.RequestDocumentWhereInput = {};
     if (params.mine) where.requesterId = actor.userId;
     if (params.status) where.status = params.status as WorkflowStatus;
@@ -656,11 +656,23 @@ export class WorkflowService {
         : { id: { in: [] as string[] } };
       where.AND = Array.isArray(where.AND) ? [...where.AND, issueClause] : where.AND ? [where.AND, issueClause] : issueClause;
     }
+    // Requests-tab "Upcoming only": car requests whose requested start time has
+    // not passed yet. With sort=startDate_asc it finds future bookings created
+    // long ago that would fall off the newest-created pages.
+    if (params.upcoming && params.docType === 'CAR_REQUEST') {
+      const upcomingClause = { carRequest: { startDate: { gte: new Date() } } };
+      where.AND = Array.isArray(where.AND) ? [...where.AND, upcomingClause] : where.AND ? [where.AND, upcomingClause] : upcomingClause;
+    }
+    const startSort = params.docType === 'CAR_REQUEST'
+      ? (params.sort === 'startDate_asc' ? 'asc' as const : params.sort === 'startDate_desc' ? 'desc' as const : null)
+      : null;
 
     const [items, total] = await this.prisma.$transaction([
       this.prisma.requestDocument.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: startSort
+          ? [{ carRequest: { startDate: startSort } }, { createdAt: 'desc' as const }]
+          : { createdAt: 'desc' as const },
         skip: (params.page - 1) * params.pageSize,
         take: params.pageSize,
         include: {
@@ -700,7 +712,11 @@ export class WorkflowService {
                 },
               },
             },
-          } : {}),
+          } : params.docType ? {} : {
+            // My Requests (mixed doc types) still needs the requested trip window
+            // so a future car request shows its date range beside Created.
+            carRequest: { select: { startDate: true, endDate: true } },
+          }),
         },
       }),
       this.prisma.requestDocument.count({ where }),
@@ -729,6 +745,7 @@ export class WorkflowService {
       orderBy: { startDate: 'asc' },
       select: {
         sharedTripId: true,
+        endDate: true,
         request: { select: { docNumber: true, status: true } },
         assignment: { select: { driverNotedAt: true, driverArrivedAt: true, departedAt: true, driverBackAtOfficeAt: true } },
       },
@@ -738,11 +755,19 @@ export class WorkflowService {
     // group membership is independent of taps/status: every member learns who
     // else is on the ride, so the badge survives an untouched or finished trip
     const docNumbers = new Map<string, string[]>();
+    // the shared ride's effective planned end = the group's latest endDate;
+    // a member with an earlier own endDate must not read as late (EtaChip)
+    const groupEnd = new Map<string, Date>();
     for (const m of members) {
       if (!m.sharedTripId || !rides(m.request.status)) continue;
       const list = docNumbers.get(m.sharedTripId) ?? [];
       list.push(m.request.docNumber);
       docNumbers.set(m.sharedTripId, list);
+      if (m.endDate) {
+        const end = new Date(m.endDate);
+        const prevEnd = groupEnd.get(m.sharedTripId);
+        if (!prevEnd || end > prevEnd) groupEnd.set(m.sharedTripId, end);
+      }
     }
     // one representative per group: the member with the most driver taps
     const best = new Map<string, { docNumber: string; notedAt: Date | null; arrivedAt: Date | null; departedAt: Date | null; backAtOfficeAt: Date | null; taps: number }>();
@@ -769,6 +794,8 @@ export class WorkflowService {
       // every group member carries the badge, own taps or not
       const others = (docNumbers.get(cr.sharedTripId) ?? []).filter((d) => d !== item.docNumber);
       if (others.length > 0) cr.sharedWith = others;
+      const sharedEnd = groupEnd.get(cr.sharedTripId);
+      if (sharedEnd) cr.sharedEndDate = sharedEnd;
       const own = cr.assignment;
       if (own?.driverNotedAt || own?.driverArrivedAt || own?.departedAt || own?.driverBackAtOfficeAt) continue; // own taps win
       const partner = best.get(cr.sharedTripId);
@@ -1564,7 +1591,12 @@ export class WorkflowService {
         orderBy: { submittedAt: 'asc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { requester: { select: { username: true, fullName: true } }, department: { select: { name: true } } },
+        include: {
+          requester: { select: { username: true, fullName: true } },
+          department: { select: { name: true } },
+          // Pending Approvals shows a future car request's requested date range
+          carRequest: { select: { startDate: true, endDate: true } },
+        },
       }),
       this.prisma.requestDocument.count({ where }),
     ]);

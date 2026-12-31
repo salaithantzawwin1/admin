@@ -13,7 +13,7 @@ import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
-import { openReturnLegWhere, requestHasOpenReturnLeg, resolveStaleCarReturn } from '../cars/overdue.util';
+import { isDriverCardDue, isAssignmentStarted, openReturnLegWhere, requestHasOpenReturnLeg, resolveStaleCarReturn } from '../cars/overdue.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
 import { canTransitionLegCard } from './leg-card-state';
 import { carBookingWindow } from '../cars/ferry-availability-read.util';
@@ -1728,10 +1728,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       const assignments = await this.prisma.carAssignment.findMany({
         where: { driverId, releasedAt: null },
-        select: { id: true },
+        select: {
+          id: true,
+          telegramMessageId: true,
+          releasedAt: true,
+          driverBackAtOfficeAt: true,
+          endOdoAt: true,
+          startOdoKm: true,
+          startOdoAt: true,
+          driverArrivedAt: true,
+          pendingOdoStage: true,
+          departedAt: true,
+          trip: { select: { status: true } },
+          request: { select: { carRequest: { select: { startDate: true } } } },
+        },
         take: 3, // requestId is unique on car_assignments — at most one active per request
       });
       for (const a of assignments) {
+        // A future assignment's card is still deferred; the T-20 sweep sends it.
+        if (!a.telegramMessageId && !isDriverCardDue(a.request?.carRequest?.startDate)
+          && !isAssignmentStarted(a)) continue;
         await this.sendAssignment(a.id);
       }
       // §23 T10 — a driver who binds after the swap also needs the Old Car

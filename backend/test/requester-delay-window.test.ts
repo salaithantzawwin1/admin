@@ -159,7 +159,7 @@ function conflictRow(over: Row = {}): Row {
         request: {
           id: 'r-1',
           docNumber: 'CAR-202612-0001',
-          carRequest: { endDate: plannedEnd, destination: 'Head Office' },
+          carRequest: { startDate: new Date(plannedEnd.getTime() - 60 * MIN), endDate: plannedEnd, destination: 'Head Office' },
         },
       },
     ];

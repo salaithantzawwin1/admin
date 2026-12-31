@@ -220,6 +220,8 @@ const SUITES = [
   'telegram-message-retention',
   // W1/W6/double-tap odometer hardening — rejected prefill/reuse, manual-close cleanup, atomic confirm claim.
   'odometer-pending-hardening',
+  // Future car assignment — defer the driver's Car Trip card until 20 minutes before start.
+  'future-assignment-card',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

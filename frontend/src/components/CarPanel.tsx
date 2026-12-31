@@ -727,6 +727,9 @@ export function CarPanel({
   // ⌛ past-window guard: assigning a trip whose window already ended gets an
   // explicit warning (approval/assign of stale windows is allowed but must be deliberate)
   const [confirmAssign, setConfirmAssign] = useState(false);
+  // future booking assign guard: assigning a trip that starts later gets an
+  // explicit date question before the car/driver are committed
+  const [confirmFutureAssign, setConfirmFutureAssign] = useState(false);
   // change vehicle/driver of a live assignment (fleet plan change)
   const [reassignForm, setReassignForm] = useState({ vehicleId: '', driverId: '' });
   const [confirmReassign, setConfirmReassign] = useState(false);
@@ -1969,6 +1972,11 @@ export function CarPanel({
             <Button
               disabled={!liveShareCandidate && !assignForm.vehicleId}
               onClick={() => {
+                // future booking → confirm the requested date before assigning
+                if (tripStart.getTime() > Date.now()) {
+                  setConfirmFutureAssign(true);
+                  return;
+                }
                 if (liveShareCandidate) {
                   setConfirmLiveShare(true);
                   return;
@@ -2086,6 +2094,33 @@ export function CarPanel({
             if (ok) setConfirmAssign(false);
           }}
           onClose={() => setConfirmAssign(false)}
+        />
+      )}
+
+      {confirmFutureAssign && (
+        <ConfirmDialog
+          title="Assign vehicle for future trip?"
+          description={
+            <>
+              This trip was requested for{' '}
+              <b>{fmtDateTime(car.startDate)} → {fmtDateTime(car.endDate)}</b>.
+              {assignForm.vehicleId && (
+                <> Vehicle: <b>{vehicles.find((v) => v.id === assignForm.vehicleId)?.vehicleNo ?? 'selected vehicle'}</b>.</>
+              )}
+              {' '}Do you want to assign it now?
+            </>
+          }
+          confirmLabel="Assign vehicle"
+          onConfirm={async () => {
+            if (liveShareCandidate) {
+              setConfirmFutureAssign(false);
+              setConfirmLiveShare(true);
+              return;
+            }
+            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+            if (ok) setConfirmFutureAssign(false);
+          }}
+          onClose={() => setConfirmFutureAssign(false)}
         />
       )}
 

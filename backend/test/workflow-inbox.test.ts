@@ -59,7 +59,7 @@ interface PrismaOpts {
 }
 
 function makePrisma(opts: PrismaOpts) {
-  const calls: { finalWhere?: any } = {};
+  const calls: { finalWhere?: any; finalInclude?: any } = {};
   const roles = opts.roles ?? {};
   const prisma: any = {
     userRole: {
@@ -90,7 +90,7 @@ function makePrisma(opts: PrismaOpts) {
         // amount-routed pending query: select {id, docType, currentLevel}, no include
         if (a?.select?.currentLevel !== undefined) return opts.amountPending ?? [];
         // only the paged list query carries the requester/department include
-        if (a?.include) calls.finalWhere = a?.where;
+        if (a?.include) { calls.finalWhere = a?.where; calls.finalInclude = a?.include; }
         return [];
       },
       count: async () => 0,
@@ -276,6 +276,15 @@ async function main() {
     );
     const or = orClauses(where);
     assert.ok(or.some((c) => c.id === 'pr-2'), 'FINANCE holds the frozen step, so the request must reach them');
+  });
+
+  await test('inbox include carries carRequest dates for Pending Approvals cards', async () => {
+    const prisma = makePrisma({ roles: { 'u-admin': ['SYSTEM_ADMIN'] }, pendingDocTypes: ['CAR_REQUEST'], workflows: [CAR_WORKFLOW] });
+    const svc = makeService(prisma);
+    await svc.inbox(ACTOR, 1, 20);
+    const sel = prisma.__calls.finalInclude?.carRequest?.select;
+    assert.strictEqual(sel?.startDate, true, 'inbox must fetch carRequest.startDate');
+    assert.strictEqual(sel?.endDate, true, 'inbox must fetch carRequest.endDate');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

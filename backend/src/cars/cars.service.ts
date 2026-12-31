@@ -16,7 +16,7 @@ import { yangonShort } from '../util/yangon-time';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
-import { driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, resolveReturnOverdue, staleReturnAfterMinutesFrom, vehicleHasOpenReturnLeg } from './overdue.util';
+import { isDriverCardDue, isAssignmentStarted, driverHasOpenReturnLeg, effectiveReturnEnd, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, resolveReturnOverdue, staleReturnAfterMinutesFrom, vehicleHasOpenReturnLeg } from './overdue.util';
 import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS } from './leg-model';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
@@ -734,8 +734,12 @@ export class CarsService {
     // the driver's Telegram card carries the trip words and instructions — repaint
     // it in place while the ride is live so every admin edit reaches the driver
     // without a re-send
+    // an early future assignment has no driver card yet — wait for the T-20 sweep
+    const deferAssignmentCard = !!currentAssignment && !currentAssignment.telegramMessageId
+      && !isDriverCardDue(car.startDate) && !isAssignmentStarted(currentAssignment);
     if (currentAssignment && request.status === 'IN_PROGRESS'
-      && !currentAssignment.releasedAt && !currentAssignment.driverBackAtOfficeAt) {
+      && !currentAssignment.releasedAt && !currentAssignment.driverBackAtOfficeAt
+      && !deferAssignmentCard) {
       await this.telegram.sendAssignment(currentAssignment.id, true).catch(() => undefined);
       // a separate driver message with Acknowledge gives a visible record that
       // the driver was told; the flat card repaint alone left the change silent
@@ -2131,7 +2135,8 @@ export class CarsService {
       if (legacyInheritedDepartedAt) {
         await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
       }
-    } else {
+    } else if (isDriverCardDue(start)) {
+      // Future trips assigned early get their card from the T-20 sweep instead.
       this.telegram.sendAssignment(assignment.id).catch(() => undefined);
     }
     await this.audit.log({
@@ -3535,6 +3540,7 @@ export class CarsService {
     }
     const driverChanged = (data.driverId ?? null) !== (assignment.driverId ?? null);
     const vehicleChanged = data.vehicleId !== assignment.vehicleId;
+    const wasStarted = isAssignmentStarted(assignment);
     const oldMessageId = assignment.telegramMessageId;
     const oldLeg = (assignment as any).activeLeg ?? null;
     // Phase 6: preserve ETA/wait across Change vehicle/driver; the requester card
@@ -3900,7 +3906,9 @@ export class CarsService {
         await this.telegram.notifyDriverOfReassign(requestId, request.docNumber, previousDriverId, `${vehicle.vehicleNo} (${vehicle.brandModel})`).catch(() => undefined);
       }
     }
-    await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    if (isDriverCardDue(carReq.startDate) || wasStarted) {
+      await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    }
     // Phase C: old driver gets the Old Car Return card to send the Back at Office photo + km.
     if (handoverMode === 'SWAP' && oldLeg?.id) {
       await this.callTelegram('sendLegReturnCard', oldLeg.id);
@@ -4682,6 +4690,7 @@ export class CarsService {
     const cr = request.carRequest;
     const assignment = cr.assignment;
     if (!assignment || assignment.releasedAt !== null) throw new BadRequestException('No active assignment to replace');
+    const wasStarted = isAssignmentStarted(assignment);
     if (!(assignment as any).issueReportedAt) throw new BadRequestException('No issue is reported on this assignment');
     if (assignment.trip?.status === 'WAITING_HANDOVER') {
       throw new ConflictException('A driver handover is in progress — finish it before assigning a replacement');
@@ -4811,7 +4820,9 @@ export class CarsService {
         });
       }
     });
-    await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    if (isDriverCardDue(cr.startDate) || wasStarted) {
+      await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_REPLACEMENT_ASSIGNED', module: 'CARS', recordId: requestId,
@@ -5358,10 +5369,11 @@ export class CarsService {
         vehicle: { select: { vehicleNo: true, brandModel: true } },
         driver: { select: { name: true } },
         request: { select: { docNumber: true, requesterId: true, status: true } },
-        carRequest: { select: { endDate: true, sharedTripId: true } },
+        carRequest: { select: { startDate: true, endDate: true, sharedTripId: true } },
       },
     });
     if (!assignment || assignment.releasedAt !== null) throw new NotFoundException('No active assignment for this request');
+    const wasStarted = isAssignmentStarted(assignment);
 
     const planned = assignment.carRequest ? new Date(assignment.carRequest.endDate) : new Date();
     const now = new Date();
@@ -5516,8 +5528,13 @@ export class CarsService {
         }).catch(() => undefined);
       }
     }
-    // the driver's own trip card shows the ETA line (editStageMessage repaints it)
-    await this.telegram.sendAssignment(assignment.id, true).catch(() => undefined);
+    // the driver's own trip card shows the ETA line (editStageMessage repaints it).
+    // An early future assignment has no card yet — the T-20 sweep sends it later.
+    const cardDeferred = !assignment.telegramMessageId
+      && !isDriverCardDue(assignment.carRequest?.startDate) && !wasStarted;
+    if (!cardDeferred) {
+      await this.telegram.sendAssignment(assignment.id, true).catch(() => undefined);
+    }
     if (sharedGroupIds.length > 1 && typeof (this.telegram as any)?.repaintDriverCards === 'function') {
       await (this.telegram as any).repaintDriverCards(assignment.id).catch(() => undefined);
     }
@@ -5557,11 +5574,14 @@ export class CarsService {
         vehicle: { select: { vehicleNo: true, brandModel: true } },
         driver: { select: { name: true } },
         trip: { select: { status: true } },
-        request: { select: { id: true, docNumber: true, carRequest: { select: { endDate: true, destination: true } } } },
+        request: { select: { id: true, docNumber: true, carRequest: { select: { startDate: true, endDate: true, destination: true } } } },
       },
     });
     const onRoad = liveAssignments
-      .filter((a) => a.request?.carRequest)
+      // "On the road right now" is only for trips that have reached their start
+      // time. A future booking assigned days ahead sits at IN_PROGRESS but must
+      // not appear on the road (or count as a delayed trip) before it starts.
+      .filter((a) => a.request?.carRequest && new Date(a.request.carRequest.startDate).getTime() <= now.getTime())
       .map((a) => {
         const plannedEnd = new Date(a.request.carRequest!.endDate);
         const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
@@ -5685,16 +5705,32 @@ export class CarsService {
    * them shortly after; serving them would book a car for a ride that cannot
    * happen (the rider forgot to cancel).
    */
-  async listApprovedUnassigned() {
+  async listApprovedUnassigned(params: { q?: string; upcoming?: boolean; sort?: 'newest' | 'startDate_asc' | 'startDate_desc' } = {}) {
+    const carRequestWhere: any = {
+      vehicleId: null,
+      // 2 hours, matching expireStaleRequests(): a window that is over cannot be
+      // served, so it leaves this queue instead of lingering for a day
+      endDate: { gt: new Date(Date.now() - 2 * 3600 * 1000) },
+    };
+    // Upcoming only: future bookings whose requested start time has not passed.
+    if (params.upcoming) carRequestWhere.startDate = { gte: new Date() };
+    const where: any = { docType: 'CAR_REQUEST', status: 'APPROVED', carRequest: carRequestWhere };
+    if (params.q) {
+      const text = { contains: params.q, mode: 'insensitive' as const };
+      where.OR = [
+        { docNumber: text },
+        { title: text },
+        { requester: { fullName: text } },
+        { department: { name: text } },
+        { carRequest: { destination: text } },
+      ];
+    }
+    const orderBy = params.sort === 'startDate_asc' || params.sort === 'startDate_desc'
+      ? [{ carRequest: { startDate: params.sort === 'startDate_asc' ? 'asc' as const : 'desc' as const } }, { updatedAt: 'desc' as const }]
+      : { updatedAt: 'desc' as const };
     return this.prisma.requestDocument.findMany({
-      where: {
-        docType: 'CAR_REQUEST',
-        status: 'APPROVED',
-        // 2 hours, matching expireStaleRequests(): a window that is over cannot be
-        // served, so it leaves this queue instead of lingering for a day
-        carRequest: { vehicleId: null, endDate: { gt: new Date(Date.now() - 2 * 3600 * 1000) } },
-      },
-      orderBy: { updatedAt: 'desc' },
+      where,
+      orderBy,
       include: {
         requester: { select: { username: true, fullName: true } },
         department: { select: { name: true } },
