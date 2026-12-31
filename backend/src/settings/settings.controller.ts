@@ -238,6 +238,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryAutoReleasedDriver?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryAutoReleasedAdmin?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryAdminAutoCompleted?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAutoReleasedFollowUp?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripCompletedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripCompletedBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverNotedAdminTitle?: string;
@@ -1070,6 +1071,11 @@ class FleetStaleReturnDto {
   @IsInt() @Min(0) @Max(1440) minutes!: number;
 }
 
+class FerryAutoReleaseTimeDto {
+  /** §13 — HH:mm (24-hour, Asia/Yangon), e.g. 05:00. */
+  @IsString() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Cutoff time must be HH:mm (24-hour), for example 05:00' }) time!: string;
+}
+
 @ApiTags('settings')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -1094,6 +1100,19 @@ export class SettingsController {
   @Put('timetable')
   setTimetable(@Body() dto: TimetableDto, @Req() req) {
     return this.timetable.update(dto as Partial<CompanyTimetable>, { userId: req.user.id, username: req.user.username });
+  }
+
+  /** §13 — daily ferry auto-release cutoff (HH:mm, Asia/Yangon; default 05:00). */
+  @Get('ferry-auto-release-time')
+  async getFerryAutoReleaseTime() {
+    return { time: await this.timetable.ferryAutoReleaseTime() };
+  }
+
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Put('ferry-auto-release-time')
+  async setFerryAutoReleaseTime(@Body() dto: FerryAutoReleaseTimeDto, @Req() req) {
+    const time = await this.timetable.setFerryAutoReleaseTime(dto.time, { userId: req.user.id, username: req.user.username });
+    return { time };
   }
 
   /** Fleet hand-back buffer (minutes) — "likely free from ~end + buffer" on the fleet card. */

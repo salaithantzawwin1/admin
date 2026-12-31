@@ -61,6 +61,7 @@ const ACTION_LABELS: Record<string, string> = {
   FERRY_TRIP_CORRECTION_NOTE_FIXED: 'Ferry correction note fixed',
   FERRY_TRIP_AUTO_RELEASED: 'Ferry trip auto-released (missing end reading)',
   FERRY_TRIP_AUTO_RELEASE_COMPLETED: 'Ferry trip completed after auto-release',
+  FERRY_AUTO_RELEASE_TIME_UPDATED: 'Ferry auto-release cutoff time updated',
   FERRY_START_STALLED: 'Ferry start stalled',
   DRIVER_NOTED: 'Driver noted the assignment',
   DRIVER_ARRIVED: 'Driver ready — car departed',

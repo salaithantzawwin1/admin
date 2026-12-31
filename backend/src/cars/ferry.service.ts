@@ -18,6 +18,8 @@ import { releaseFerryVehicle } from './ferry-availability.util';
 import { lastVehicleReading } from './vehicle-reading.util';
 import { hasCarBookingOverlap } from './ferry-availability-read.util';
 import { ferryOffRoadReason } from './ferry-eligibility';
+import { autoReleaseTimeSetting } from './ferry-auto-release.util';
+export { DEFAULT_AUTO_RELEASE_TIME, AUTO_RELEASE_TIME_KEY, parseAutoReleaseTime, autoReleaseTimeSetting } from './ferry-auto-release.util';
 
 /**
  * Driver-initiated ferry trips (docs/FERRY_TRIP_PLAN.md §12 P2).
@@ -107,28 +109,6 @@ export interface FerryCorrectInput extends FerryLegInput {
   note: string;
   /** follow-up photo leg: 'END' (default) or 'START' — anything else means END */
   endOdoPhoto?: string;
-}
-
-/** §13: daily ferry auto-release cutoff (Asia/Yangon wall clock). */
-export const DEFAULT_AUTO_RELEASE_TIME = '05:00';
-export const AUTO_RELEASE_TIME_KEY = 'car.ferry_auto_release_time';
-
-/** Parse an HH:mm string; null when invalid. */
-export function parseAutoReleaseTime(value: unknown): string | null {
-  const s = typeof value === 'string' ? value.trim() : '';
-  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s);
-  return m ? s : null;
-}
-
-/** Active cutoff time from system_settings, default 05:00. */
-export async function autoReleaseTimeSetting(db: any): Promise<string> {
-  try {
-    const row = await db?.systemSetting?.findUnique?.({ where: { key: AUTO_RELEASE_TIME_KEY } });
-    const raw = row?.value == null ? null : (() => { try { return JSON.parse(row.value); } catch { return row.value; } })();
-    return parseAutoReleaseTime(raw) ?? DEFAULT_AUTO_RELEASE_TIME;
-  } catch {
-    return DEFAULT_AUTO_RELEASE_TIME;
-  }
 }
 
 /** UTC instant of Yangon local midnight for the calendar date of `now`. */

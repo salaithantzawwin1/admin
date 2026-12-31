@@ -143,6 +143,7 @@ const SUITES = [
   'auto-complete-release',
   'car-trip-instruction',
   'ferry-history',
+  'ferry-auto-release',
   'ferry-manual',
   'ferry-rejected-photo',
   'odometer-same-photo',

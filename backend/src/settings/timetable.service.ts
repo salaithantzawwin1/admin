@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { staleReturnAfterMinutes, STALE_RETURN_AFTER_KEY } from '../cars/overdue.util';
+import { AUTO_RELEASE_TIME_KEY, autoReleaseTimeSetting, parseAutoReleaseTime } from '../cars/ferry-auto-release.util';
 
 /**
  * Company Time Table — the office hours used company-wide.
@@ -205,6 +206,29 @@ export class TimetableService {
       oldValue: { minutes: before }, newValue: { minutes: n },
     });
     return n;
+  }
+
+  /** §13 — daily ferry auto-release cutoff (HH:mm, Asia/Yangon; default 05:00). */
+  async ferryAutoReleaseTime(): Promise<string> {
+    return autoReleaseTimeSetting(this.prisma);
+  }
+
+  /** Set the auto-release cutoff (HH:mm, 24-hour, Asia/Yangon). Audited. */
+  async setFerryAutoReleaseTime(time: string, actor: { userId: string; username: string }): Promise<string> {
+    const next = parseAutoReleaseTime(time);
+    if (!next) throw new BadRequestException('Cutoff time must be HH:mm (24-hour), for example 05:00');
+    const before = await this.ferryAutoReleaseTime();
+    await this.prisma.systemSetting.upsert({
+      where: { key: AUTO_RELEASE_TIME_KEY },
+      update: { value: JSON.stringify(next) },
+      create: { key: AUTO_RELEASE_TIME_KEY, value: JSON.stringify(next) },
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'FERRY_AUTO_RELEASE_TIME_UPDATED', module: 'SETTINGS', recordId: AUTO_RELEASE_TIME_KEY,
+      oldValue: { time: before }, newValue: { time: next },
+    });
+    return next;
   }
 
   /** Set the hand-back buffer (0–240 minutes; 0 disables the hint). */

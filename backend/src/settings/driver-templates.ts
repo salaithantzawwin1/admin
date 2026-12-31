@@ -312,6 +312,7 @@ export interface DriverTemplates {
   ferryAutoReleasedDriver: string;
   ferryAutoReleasedAdmin: string;
   ferryAdminAutoCompleted: string;
+  ferryAutoReleasedFollowUp: string;
   ferryWhatNumberOnly: string;
   ferryWhatPhotoAndNumber: string;
   ferryRejectedReasonFallback: string;
@@ -1296,6 +1297,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryAutoReleasedDriver: "⏱️ Ferry Trip အလိုအလျောက် Cancel ဖြစ်ကြောင်း\nယာဉ်: {vehicleNo}\nTrip ထွက်ခဲ့သည့်ရက်: {startedDate} (Ferry)\nCancel ဖြစ်သည့်အချိန်: {releasedDate}၊ {autoReleaseTime} (Yangon) cutoff\nလက်ရှိအခြေအနေ: ကားနှင့် ယာဉ်မောင်း AVAILABLE ဖြစ်ပါပြီ။\n⚠️ ဆောင်ရွက်ရန်: End odometer မဖြည့်ရသေးပါသဖြင့် Administration ကို ဆက်သွယ်၍ ဖြည့်ပေးပါရန်။",
   ferryAutoReleasedAdmin: "⏱ <b>Ferry auto-released — {vehicleNo}</b>\nDriver: {driverName}\nStarted: {startedAt} ({hours} h)\nCutoff: {autoReleaseTime} Yangon (previous-day OPEN trip)\nEnd odometer/photo: missing\nTrip auto-cancelled; vehicle and driver released.",
   ferryAdminAutoCompleted: "✅ Ferry trip ကို Administration က ပြန်ဖြည့်ပြီးပါပြီ — {vehicleNo} · {startKm} → {endKm} km\n{note}",
+  ferryAutoReleasedFollowUp: "⏱ {vehicleNo} ရဲ့ ferry trip ကို {autoReleaseTime} (Yangon) cutoff မှာ အလိုအလျောက် cancel လုပ်ပြီးသားဖြစ်ပါတယ်။ End odometer ကို Administration က ပြန်ဖြည့်ပေးပါမယ် — ထပ်မံပို့ရန် မလိုပါ။",
   ferryWhatNumberOnly: "ဂဏန်း (km) သာ ကျန်သည်",
   ferryWhatPhotoAndNumber: "odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်",
   ferryRejectedReasonFallback: "ဂဏန်း မမှန်ပါ",

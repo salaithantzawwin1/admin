@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
-import { FerryActor, LATE_END_PHOTO_WINDOW_MIN, FerryService } from './ferry.service';
+import { FerryActor, LATE_END_PHOTO_WINDOW_MIN, FerryService, autoReleaseTimeSetting } from './ferry.service';
 import { listFerryFreeCars } from './ferry-availability.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
@@ -142,7 +142,20 @@ export class FerryTelegramService {
     // ✖️ on the long-open return card — the driver's own trip only
     if (action === 'cancel' && value) {
       const open = await this.openTripOf(driver.id);
-      if (!open || open.id !== value) return false;
+      if (!open || open.id !== value) {
+        if (!open) {
+          // §13 follow-up: an old 12 h card whose trip was auto-released
+          const old = await this.prisma.ferryTrip.findFirst({
+            where: { id: value, driverId: driver.id, status: 'CANCELLED', autoReleasedAt: { not: null } },
+            include: { vehicle: { select: { vehicleNo: true } } },
+          });
+          if (old) {
+            await this.sayAutoReleasedAfter(chatId, old);
+            return true;
+          }
+        }
+        return false;
+      }
       await this.handleCancel(chatId);
       return true;
     }
@@ -243,7 +256,12 @@ export class FerryTelegramService {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
-    if (!trip) return false;
+    if (!trip) {
+      // §13 follow-up: a return number after auto-release gets the editable
+      // "already auto-cancelled — Administration will fill the missing reading" reply.
+      if (await this.autoReleasedFollowUp(chatId, driver.id)) return true;
+      return false;
+    }
 
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
     // START leg: a number already on the row means the photo is still missing.
@@ -276,7 +294,11 @@ export class FerryTelegramService {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
-    if (!trip) return false;
+    if (!trip) {
+      // §13 follow-up: /cancel after auto-release points at the cancelled trip
+      if (await this.autoReleasedFollowUp(chatId, driver.id)) return true;
+      return false;
+    }
     // a completed start is evidence of a real drive — throwing it away loses the
     // miles, so the typed command points at the return leg instead (P3-5)
     if (opts.explainAfterStart && trip.startOdoKm != null && trip.startOdoPhoto) {
@@ -310,6 +332,9 @@ export class FerryTelegramService {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     try {
+      // §13 follow-up: a return photo after auto-release is not attached to the
+      // cancelled trip; the driver gets the editable reply instead.
+      if (await this.autoReleasedFollowUp(chatId, driver.id)) return true;
       const res = await this.ferry.attachLateEndPhoto(driver.id, photo, DRIVER_ACTOR);
       const tp = await this.tpl();
       if (res.state === 'READY') {
@@ -398,6 +423,38 @@ export class FerryTelegramService {
       where: { driverId, status: 'OPEN' },
       include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true } } },
     });
+  }
+
+  /**
+   * §13 follow-up: the driver's latest ferry trip was auto-released
+   * (CANCELLED with autoReleasedAt). An end photo/number or /cancel sent after
+   * that must not reopen or touch the row — it gets the editable reply.
+   */
+  private async latestAutoReleasedTripOf(driverId: string) {
+    const last = await this.prisma.ferryTrip.findFirst({
+      where: { driverId },
+      orderBy: { startedAt: 'desc' },
+      include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true } } },
+    });
+    if (!last) return null;
+    return last.status === 'CANCELLED' && (last as any).autoReleasedAt != null ? last : null;
+  }
+
+  private async sayAutoReleasedAfter(chatId: string, trip: { vehicle?: { vehicleNo?: string } | null }) {
+    const cutoff = await autoReleaseTimeSetting(this.prisma);
+    await this.say(chatId, fillTemplate((await this.tpl()).ferryAutoReleasedFollowUp, {
+      vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? '—'),
+      autoReleaseTime: cutoff,
+    }));
+  }
+
+  /** True when the follow-up reply was sent; a live car trip keeps its own flow. */
+  private async autoReleasedFollowUp(chatId: string, driverId: string): Promise<boolean> {
+    const last = await this.latestAutoReleasedTripOf(driverId);
+    if (!last) return false;
+    if (await this.liveCarBlockMessage(driverId)) return false;
+    await this.sayAutoReleasedAfter(chatId, last);
+    return true;
   }
 
   /**

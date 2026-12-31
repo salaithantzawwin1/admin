@@ -406,6 +406,9 @@ function AdminSettingsPage() {
   const [odoStart, setOdoStart] = useState<string | null>(null);
   const [odoStartMsg, setOdoStartMsg] = useState('');
   const [odoStartBusy, setOdoStartBusy] = useState(false);
+  const [ferryAutoReleaseTime, setFerryAutoReleaseTime] = useState<string>('05:00');
+  const [ferryAutoReleaseMsg, setFerryAutoReleaseMsg] = useState('');
+  const [ferryAutoReleaseBusy, setFerryAutoReleaseBusy] = useState(false);
   const [fleetError, setFleetError] = useState('');
 
   // ---------- Approval Workflows (amount bands, design §8) state ----------
@@ -621,6 +624,9 @@ function AdminSettingsPage() {
     api<{ date: string | null }>('/settings/fleet-odometer-start')
       .then((r) => { if (still()) setOdoStart(r.date); })
       .catch(() => { if (still()) setOdoStart(null); });
+    api<{ time: string }>('/settings/ferry-auto-release-time')
+      .then((r) => { if (still()) setFerryAutoReleaseTime(r.time || '05:00'); })
+      .catch(() => { if (still()) setFerryAutoReleaseTime('05:00'); });
     return () => { fleetBufLatest.cancel(); };
   }, [tab, fleetBufLatest]);
 
@@ -633,6 +639,20 @@ function AdminSettingsPage() {
       setFleetMsg(`Hand-back buffer saved — the fleet card now shows "likely free from ~end + ${saved.minutes} min".`);
     } catch (e) {
       setFleetError(e instanceof Error ? e.message : 'Failed to save the buffer');
+    }
+  };
+
+  const saveFerryAutoReleaseTime = async () => {
+    setFerryAutoReleaseMsg(''); setFleetError('');
+    setFerryAutoReleaseBusy(true);
+    try {
+      const saved = await api<{ time: string }>('/settings/ferry-auto-release-time', { method: 'PUT', body: { time: ferryAutoReleaseTime } });
+      setFerryAutoReleaseTime(saved.time);
+      setFerryAutoReleaseMsg(`Auto-release cutoff saved — previous-day OPEN ferry trips auto-release at ${saved.time} (Asia/Yangon).`);
+    } catch (e) {
+      setFleetError(e instanceof Error ? e.message : 'Failed to save the auto-release cutoff');
+    } finally {
+      setFerryAutoReleaseBusy(false);
     }
   };
 
@@ -1193,6 +1213,7 @@ function AdminSettingsPage() {
         { sub: 'Auto-release', fields: [
           ['ferryAutoReleasedDriver', 'Auto-released — driver notice (uses {vehicleNo}, {startedDate}, {releasedDate}, {autoReleaseTime})', 7],
           ['ferryAutoReleasedAdmin', 'Auto-released — Admin notice (uses {vehicleNo}, {driverName}, {startedAt}, {hours}, {autoReleaseTime})', 6],
+          ['ferryAutoReleasedFollowUp', 'Auto-released — follow-up after driver sends end photo/number or /cancel (uses {vehicleNo}, {autoReleaseTime})', 3],
         ] },
       ],
     },
@@ -2815,6 +2836,36 @@ function AdminSettingsPage() {
           <Button onClick={saveFleetBuffer} disabled={fleetBuffer == null || fleetBuffer < 0 || fleetBuffer > 240}>Save</Button>
         </div>
         )}
+      </div>
+      )}
+
+      {/* ---------- Tab: Fleet (ferry auto-release cutoff) ---------- */}
+      {tab === 'fleet' && (
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-semibold text-gray-800">Fleet — ferry auto-release cutoff</h2>
+          <Badge color="blue">{ferryAutoReleaseTime} Yangon</Badge>
+        </div>
+        <p className="text-sm text-gray-500 mb-4">
+          Previous-day OPEN ferry trips are auto-cancelled after this Yangon time. Today's trips are never touched.
+          The same time fills {'{autoReleaseTime}'} in ferry reminder messages. Every change is written to the Audit Log.
+        </p>
+        {ferryAutoReleaseMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{ferryAutoReleaseMsg}</div>}
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label htmlFor="settings-ferry-auto-release-time" className="block text-xs text-gray-500 mb-1">Cutoff time (Asia/Yangon, HH:mm)</label>
+            <Input
+              id="settings-ferry-auto-release-time"
+              type="time"
+              value={ferryAutoReleaseTime}
+              onChange={(e) => setFerryAutoReleaseTime(e.target.value)}
+              className="!w-36"
+            />
+          </div>
+          <Button onClick={saveFerryAutoReleaseTime} disabled={ferryAutoReleaseBusy || !/^([01]\d|2[0-3]):[0-5]\d$/.test(ferryAutoReleaseTime)}>
+            {ferryAutoReleaseBusy ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </div>
       )}
 
