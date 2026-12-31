@@ -1020,7 +1020,7 @@ git checkout main           # return checkout to main after rollback
 
 ## 15. Future car-request workflow, queue visibility and T-20 driver card — implementation and check record (2026-12-31)
 
-**Scope.** Future car-request handling and driver trip-card timing. Code commit `fca34a2` on local `main` (not pushed). No Production change; no deploy was run after this commit. Testing `:8030` was deployed from the same working tree before this commit.
+**Scope.** Future car-request handling and driver trip-card timing. Code commit `fca34a2` and record commit `7cdef32` on `main` (`origin/main`). Production rollout completed 2026-12-31 (§15.1); Testing `:8030` was initially deployed from the working tree before `fca34a2` and redeployed at `7cdef32` after the watchdog lock fix (§15.2).
 
 **Implementation (commit `fca34a2`).**
 - Requested trip dates: Pending Approvals and My Requests show the requested start–end range; Request Detail uses the same range.
@@ -1036,4 +1036,47 @@ git checkout main           # return checkout to main after rollback
 - Targeted tests passed: `future-assignment-card` 5, `cars-fixes` 107, `phase6-reminders-eta` 15, `phase45-handover` 19, `phase45-replacement` 12, `phase8-swap` 18, `phase8-leg-return` 11, `car-live-share` 11, `car-trip-instruction` 18, `shared-trip-sync` 6, `telegram-assign-e2e` all checks passed, `car-next-trip-guard` 9, `car-change-reason` 6; earlier affected tests passed: `requests-list-filters` 17, `car-list-shared-acks` 9, `car-remaining-bugs` 9, `requester-delay-window` 6, `workflow-inbox` 10.
 - Testing `:8030` deploy: `NO_PULL=1 bash scripts/server/deploy-testing.sh` exit 0; build stamp `b2397a0` (image built from this working tree before commit `fca34a2`); night-clock gate **169 / 169** suites at 03:00 Yangon; odo parity, SSE auth and ferry live E2E gates passed (ferry 36/36); health 200. No Testing deploy was repeated after commit.
 - Live Testing check (`ams-test-backend-1` running cron): temporary fixture with requested start 24 minutes away stayed `telegramMessageId = null` across the next minute tick (card not sent early). Moving the requested start to 18 minutes away made the running cron send the card on the next tick (`telegramMessageId = 1474`; log `sent 1 deferred driver trip card(s) (T-20)` at 12:18:00 Yangon; ~17 minutes lead because of the minute cadence). Temporary fixture cleaned up (0 rows); one test card may remain in the Testing Telegram chat.
-- Production `:80`: untouched; Production containers were not restarted.
+- Production `:80` during the initial Testing pass: untouched; Production containers were not restarted. Later deployed on 2026-12-31 — see §15.1. Testing `:8030` redeployed at `7cdef32` with the watchdog lock fix — see §15.2.
+
+### 15.1 Production rollout on `:80` — PASS (2026-12-31)
+
+**Scope and commits.** Production rollout of §14–§15 future-request changes (`b2397a0`, `fca34a2`, `7cdef32`). Previous Production build and Rollback A target: `921cbb9`. Deployed build: `7cdef32` (`main` / `origin/main`).
+
+**Pre-deploy backup (UTC 2026-12-31 06:03).**
+- Database: `/opt/admin/backups/ams-prod_2026-12-31_060337.sql.gz` — 127 tables, 1.4M; SHA-256 `eca2f42536370940c2326156525971f97a77964b001a36f74fc2c5b9c3e290b1`; `gzip -t` OK; dump complete marker OK.
+- Uploads: `/opt/admin/backups/ams-uploads_2026-12-31_060337.tgz` — 423 files, 58M; SHA-256 `5816a6424a36d620de23ef2a186e39824e8b7a3aaa95811066dce37d45f6e8ed`; `tar -tzf` OK.
+- Evidence dir: `/opt/admin/backups/evidence/future-request-7cdef32_20261231_060335/` — `pre-deploy.txt`, `backup-db.txt`, `backup-uploads.txt`, `backup-sha256.txt`, `migration-status.txt`, `migration-dry-run.txt`, `post-deploy.txt`.
+- Pre-deploy snapshot: backend/frontend build `921cbb9`; health `status=ok`, `env=production`, `db=up`, uploads ok (423 files); latest applied migration `20261230170000_ferry_auto_release` at `2026-12-31 04:11:28 UTC`.
+
+**Migration dry-run.**
+- `git diff --name-only 921cbb9..7cdef32 -- backend/prisma` = **0 files**: this rollout changes no Prisma schema or migration.
+- `npx prisma migrate status` inside Production backend: `176 migrations found` → `Database schema is up to date!`; no pending migration applied by this deploy.
+- Read-only `prisma migrate diff` against the live database reported pre-existing schema drift outside this change; no schema change and no manual SQL were done.
+
+**Deploy and watchdog race recovery.**
+- First run: `ROLLBACK_COMMIT=921cbb9 bash scripts/server/deploy-prod.sh` (log `/opt/admin/backups/deploy-prod_20261231_future-request_7cdef32.log`) built both images from `7cdef32`, archived 1181 frontend chunks, and passed night gate **169 / 169 suites** at 03:00 Yangon. It then failed in `compose up -d` while recreating frontend: the 2-minute watchdog cron saw the brief health gap caused by compose stopping containers and ran `compose restart backend frontend`. Docker rejected the restart (`Bind for 0.0.0.0:80 failed: port is already allocated`) and compose could not remove the running old frontend (`container is running: stop the container before removing or force remove`). Backend became `7cdef32`; frontend stayed `921cbb9`; a temporary `21cece123997_ams-frontend-1` container was left in `Created`. Watchdog log: `2026-12-31T06:08:06+00:00 prod health failed → restarting (prod stack)` → `2026-12-31T06:08:16+00:00 prod recovered`.
+- Recovery before Rollback A: waited for a >=50s gap before the next even-minute watchdog tick; removed the non-running stale temp container; ran `docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d` → frontend recreated to `7cdef32`; both images healthy. Then re-ran `ROLLBACK_COMMIT=921cbb9 REBUILD=0 bash scripts/server/deploy-prod.sh` → **exit 0** (log `/opt/admin/backups/deploy-prod_20261231_future-request_7cdef32_retry.log`). Rollback A was not needed; previous build `921cbb9` and pre-deploy backups remain recorded as rollback state.
+
+**Verification.**
+- Deploy gates: night gate **169 / 169 suites passed** at 03:00 Yangon; build provenance backend `7cdef32`, frontend `7cdef32` (`OK — both images built from this checkout`); uploads volume guard OK; health `status=ok`, `env=production`, `db=up`, uploads ok (423 files); odo-status parity **PASS** (usage totals, CSV, leg lists); SSE auth **PASS** (401 without session, streams with Authorization header); post-deploy `176 migrations found` / `Database schema is up to date!`.
+- Public/HTTP: Production UI `http://127.0.0.1:80/` **200**; `/build.txt` **200** → `7cdef32`; `/api/requests` without auth **401**; backend/frontend containers Up.
+- Browser read-only Production check: header `Production · v0.1.0 · build 7cdef32 / 7cdef32`; Requests tab shows Request Date column and `Upcoming only` + requested-start sort controls; queue overview shows search, `Upcoming only` and sort controls; browser console empty. No Production test fixtures or data writes were created.
+- Testing `:8030` health stayed `ok` while the Production rollout ran; no Testing deploy ran during that rollout.
+
+### 15.2 Watchdog deploy-lock fix and Testing verification (2026-12-31)
+
+**Cause.** `scripts/server/watchdog.sh` runs from cron every 2 minutes and restarts a stack when `/api/health` fails twice. During `deploy-prod.sh` / `deploy-testing.sh`, `docker compose up -d` briefly stops containers during recreate; watchdog saw that gap and restarted the stack, racing compose recreate (the Production failure in §15.1).
+
+**Fix.** Three host scripts changed together in this commit:
+- Shared per-stack `flock` lock files: `/tmp/ams-deploy-prod.lock` (Production) and `/tmp/ams-deploy-test.lock` (Testing); directory override `AMS_DEPLOY_LOCK_DIR` supports isolated tests.
+- `deploy-prod.sh` and `deploy-testing.sh` acquire an exclusive lock (`exec 9>>"$LOCK_FILE"`; `flock -w 45 9`) before pull/build/up and hold it until script exit. A second deploy or watchdog restart is waited on for up to 45s, then the script stops before pull/build/restart with a clear error.
+- `watchdog.sh` takes the same lock non-blockingly (`flock -n 9`) in a per-stack subshell. If held, it logs `<stack> deploy or watchdog operation in progress — watchdog skip` and does not probe or restart that stack. Normal healthy/failure/cooldown logic is unchanged when the lock is free.
+
+**Checks and Testing `:8030` verification (no Production deploy or restart).**
+- `bash -n` on all three scripts: OK.
+- Isolated mock watchdog test (temporary lock dir, stub `curl` and `docker`): holding the test lock made watchdog log `test deploy or watchdog operation in progress — watchdog skip` with **0** docker calls; after releasing the lock, healthy probe path also made **0** docker calls. PASS.
+- Real Testing deploy: `NO_PULL=1 bash scripts/server/deploy-testing.sh` → **exit 0** (log `/opt/admin/backups/deploy-testing_20261231_watchdog-lock.log`). Log began `deploy lock held: /tmp/ams-deploy-test.lock`; lock was held during the deploy; watchdog cron logged test skips at `2026-12-31T06:20:01+00:00` and `2026-12-31T06:22:01+00:00`; compose recreated test backend/frontend cleanly.
+- Testing result: backend/frontend `7cdef32`; health `status=ok`, `env=testing`, `db=up`; night gate **169 / 169 suites passed**; provenance OK; odo parity PASS; SSE PASS; ferry live E2E **36 passed, 0 failed**; `/build.txt` → `7cdef32`. After exit, both test and prod lock files were free (`TEST_LOCK_FREE`, `PROD_LOCK_FREE`).
+- Production `:80` stayed untouched during the fix test: container IDs and started times unchanged (`ams-backend-1` started `2026-12-31T06:08:06Z`, `ams-frontend-1` started `2026-12-31T06:10:38Z`), both stamps still `7cdef32`, health `status=ok`. No Production deploy or restart was run after the §15.1 rollout.
+
+**Record commit.** This section and the three script changes are committed on the server (not pushed). No deploy was run for this docs/script commit.

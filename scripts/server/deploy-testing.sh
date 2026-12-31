@@ -24,6 +24,16 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$DIR"
 UI_URL="http://127.0.0.1:8030"
 
+# Serialize with the 2-minute watchdog: it must not restart this stack while
+# compose is recreating containers. Shared lock name: test.
+LOCK_FILE="${AMS_DEPLOY_LOCK_DIR:-/tmp}/ams-deploy-test.lock"
+exec 9>>"$LOCK_FILE"
+if ! flock -w 45 9; then
+  echo "ERROR: another Testing deploy or watchdog restart is still running — stopped before pull/build/restart."
+  exit 1
+fi
+echo "   deploy lock held: $LOCK_FILE"
+
 COMPOSE="docker compose -f compose.yaml -f compose.test.yaml --env-file .env.test"
 
 echo "== 1. Pull latest code =="

@@ -16,6 +16,16 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$DIR"
 
+# Serialize with the 2-minute watchdog: it must not restart Production while
+# compose is recreating containers. Shared lock name: prod.
+LOCK_FILE="${AMS_DEPLOY_LOCK_DIR:-/tmp}/ams-deploy-prod.lock"
+exec 9>>"$LOCK_FILE"
+if ! flock -w 45 9; then
+  echo "ERROR: another Production deploy or watchdog restart is still running — stopped before pull/build/restart."
+  exit 1
+fi
+echo "   deploy lock held: $LOCK_FILE"
+
 echo "== 0. Pre-deploy reminder — read docs/DEPLOYMENT.md Section 6 and Rollback A first =="
 # Read-only: find the build that is serving production right now, before any
 # pull, build or container restart can change it.

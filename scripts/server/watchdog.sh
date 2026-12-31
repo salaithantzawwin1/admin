@@ -23,6 +23,7 @@ REPO="${REPO:-/opt/admin}"
 LOG="${WATCHDOG_LOG:-$HOME/watchdog.log}"
 STATE="${WATCHDOG_STATE:-$HOME/.watchdog-last}"
 COOLDOWN=600
+LOCK_DIR="${AMS_DEPLOY_LOCK_DIR:-/tmp}"
 
 probe() { curl -fsS -m 5 "$1" >/dev/null 2>&1; }
 say() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG"; }
@@ -36,34 +37,46 @@ compose_for() {
 
 heal() {
   local name="$1" url="$2"
-  probe "$url" && return 0
+  local lock="$LOCK_DIR/ams-deploy-$name.lock"
+  (
+    # Shared with deploy-prod.sh / deploy-testing.sh. Do not probe/restart a
+    # stack while its deploy holds the lock: compose briefly stops containers
+    # during recreate, and a watchdog restart in that gap races `up -d`.
+    if ! flock -n 9; then
+      say "$name deploy or watchdog operation in progress — watchdog skip"
+      exit 0
+    fi
 
-  local now last=0
-  now=$(date +%s)
-  # a restart takes a few seconds; a second probe after it catches a real outage
-  sleep 5
-  probe "$url" && return 0
-  [ -f "$STATE.$name" ] && last=$(cat "$STATE.$name" 2>/dev/null || echo 0)
-  if [ $((now - last)) -lt "$COOLDOWN" ]; then
-    say "$name still down — restart suppressed (${COOLDOWN}s cooldown)"
-    return 1
-  fi
+    probe "$url" && exit 0
 
-  echo "$now" >"$STATE.$name"
-  say "$name health failed → restarting ($name stack)"
-  local cmd
-  cmd=$(compose_for "$name")
-  (cd "$REPO" && $cmd restart backend frontend >>"$LOG" 2>&1)
-  sleep 10
-  if probe "$url"; then
-    # the cooldown only exists to stop a crash loop from being restarted every
-    # 2 minutes; once a restart actually held, the next outage is a new event
-    rm -f "$STATE.$name"
-    say "$name recovered"
-  else
-    say "$name STILL DOWN after restart — needs a human"
-    return 1
-  fi
+    local now last=0
+    now=$(date +%s)
+    # a restart takes a few seconds; a second probe after it catches a real outage
+    sleep 5
+    probe "$url" && exit 0
+    [ -f "$STATE.$name" ] && last=$(cat "$STATE.$name" 2>/dev/null || echo 0)
+    if [ $((now - last)) -lt "$COOLDOWN" ]; then
+      say "$name still down — restart suppressed (${COOLDOWN}s cooldown)"
+      exit 1
+    fi
+
+    echo "$now" >"$STATE.$name"
+    say "$name health failed → restarting ($name stack)"
+    local cmd
+    cmd=$(compose_for "$name")
+    (cd "$REPO" && $cmd restart backend frontend >>"$LOG" 2>&1)
+    sleep 10
+    if probe "$url"; then
+      # the cooldown only exists to stop a crash loop from being restarted every
+      # 2 minutes; once a restart actually held, the next outage is a new event
+      rm -f "$STATE.$name"
+      say "$name recovered"
+      exit 0
+    else
+      say "$name STILL DOWN after restart — needs a human"
+      exit 1
+    fi
+  ) 9>>"$lock"
 }
 
 rc=0
