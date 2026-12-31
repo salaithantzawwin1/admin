@@ -2246,7 +2246,7 @@ Checked, no busy change: `runOnce()` 65-110, `escalateUnacknowledged()` 287-370,
 
 ## 25. Future work — Odometer Trip Continuity check (Start vs previous End) — PROPOSED, NOT IMPLEMENTED (2026-12-31)
 
-- **Status:** deferred future work; reviewed only. No code, schema, migration, config or deploy change. Source proposal (chat attachment): `ODOMETER_TRIP_CONTINUITY_PLAN.md` (2026-12-31; not yet saved in repo docs). Do not start implementation until the open points below are agreed.
+- **Status:** deferred future work; reviewed only. No code, schema, migration, config or deploy change. Source proposal: [ODOMETER_TRIP_CONTINUITY_PLAN.md](ODOMETER_TRIP_CONTINUITY_PLAN.md) (2026-12-31; saved in repo docs). Do not start implementation until the open points below are agreed.
 - **Goal:** when a driver submits the Ready departure odometer (photo + number), compare it with the same vehicle's previous recorded End reading (any driver); send an immediate Telegram warning when `|Start - previous End| > odometer.gap_tolerance_km` (proposed default `0`). No auto-fill of the previous number; proposed buttons "✅ 325484 မှန်ပါတယ်" / "✏️ ပြန်ရိုက်မယ်"; save the confirmed reading and flag Admin review (`gap_confirmed`, `gap_unanswered`, `ok`); no endless retype loop; when paired with AI/OCR, keep the driver's last confirmed number. Out of scope in the proposal: OCR/backfill and blocking/closing trips.
 - **Proposed data/UI (not created):** `car_assignments.odoPrevKm`, `odoGapKm`, `odoGapStatus`, `odoGapNote`, `odoGapReviewedBy`, `odoGapReviewedAt`; Admin list with previous End vs Start, both photos, "စစ်ပြီး" button + note; audit every driver answer and Admin action.
 - **Review gaps to settle before implementation (2026-12-31):**
