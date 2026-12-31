@@ -244,6 +244,21 @@ per-stack cooldown stops a crash loop from being restarted every 2 minutes; the 
 state is cleared as soon as a restart actually holds. Exit code is non-zero when a stack
 was still down at the end.
 
+**Deploy lock (2026-12-31):** the deploy scripts and watchdog share a per-stack `flock`
+lock so watchdog cannot restart a stack while its deploy is recreating containers.
+
+- Lock files: `/tmp/ams-deploy-prod.lock` (Production) and `/tmp/ams-deploy-test.lock`
+  (Testing). `AMS_DEPLOY_LOCK_DIR` overrides the directory for isolated tests.
+- `deploy-prod.sh` and `deploy-testing.sh` take an exclusive lock (`flock -w 45 9`)
+  before pull/build/up and hold it until the script exits. If the lock is still busy
+  after 45s, they exit 1 before pull/build/restart.
+- `watchdog.sh` tries the same lock non-blockingly (`flock -n 9`) for each stack. If it
+  is held, watchdog logs `<stack> deploy or watchdog operation in progress — watchdog skip`
+  in `~/watchdog.log` and does not probe or restart that stack. The other stack and the
+  normal healthy/failure/cooldown logic are unchanged.
+- Keep the watchdog cron enabled during deploys; run the deploy scripts as usual. A
+  manual `docker compose up -d` outside the scripts does not take this lock.
+
 ## 5c. "Ping is gone in the morning" - the box stops dead
 
 2026-12-01, twice (02:20 and 07:31 UTC): journald stops in the middle of a routine
@@ -368,6 +383,9 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
 - `REBUILD=0` reuses the images already on the host; the gate then runs on those and
   prints `GATE_ALLOW_STALE=1`, because their `node_modules` are not this checkout's.
 - Production containers: `ams-backend-1`, `ams-db-1`, `ams-frontend-1`.
+- Deploy lock: `deploy-prod.sh` holds `/tmp/ams-deploy-prod.lock` from start to exit, so
+  the 2-minute watchdog skips Production during the deploy instead of racing `up -d`
+  (see §5b). `deploy-testing.sh` uses `/tmp/ams-deploy-test.lock` the same way.
 - Deploy order: verify on testing (`:8030`) first, then deploy prod (`:80`).
 - Before every deploy, record the current known-good production commit. Read the running backend build stamp first:
   `docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod exec -T backend cat /app/dist/BUILD_COMMIT`.
