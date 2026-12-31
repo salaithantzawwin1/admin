@@ -495,6 +495,7 @@ function buildWorld(mode: Mode = 'REASSIGN', over: any = {}) {
 
   const telegram: any = {
     forgetOdometer: (id: any) => {
+      if (over.forgetThrows) throw new Error('forgetOdometer failed');
       state.tgCalls.push(['forgetOdometer', id]);
     },
     retireDriverCard: async (...args: any[]) => {
@@ -635,7 +636,6 @@ async function main() {
     assert.strictEqual(a.newValue.cancelledLegId, 'leg2');
     assert.strictEqual(a.newValue.reason, 'wrong driver selected');
     assert.strictEqual(a.newValue.restoredStatus, 'NOTED');
-    assert.strictEqual(a.newValue.auditAction, 'CAR_REASSIGN_UNDONE');
     assert.strictEqual(a.newValue.undoLogId, undoLog.id);
 
     assert.ok(h.state.tgCalls.some((c: any) => c[0] === 'forgetOdometer' && c[1] === ASG));
@@ -1010,6 +1010,27 @@ async function main() {
     const denied = await blocked.svc.undoChangeVerdict(REQ);
     assert.strictEqual(denied.allowed, false);
     assert.match(String(denied.reason), /Noted/);
+  });
+
+  await test('restored old status follows mode/stamps when the before snapshot is stale', async () => {
+    const h = buildWorld('VEHICLE_DRIVER_CHANGE', {
+      latestLog: { before: { status: 'READY', vehicleId: 'v1', driverId: 'd1', tripInstruction: 'old instruction' } },
+    });
+    const res = await h.svc.undoLastChange(REQ, ACTOR, 'stale snapshot');
+    assert.strictEqual(res.restoredLegId, 'leg1');
+    assert.strictEqual(h.state.legs.leg1.status, 'DEPARTED');
+    assert.strictEqual(h.state.trip.status, 'STARTED');
+    assert.strictEqual(h.state.audits[0].newValue.restoredStatus, 'DEPARTED');
+  });
+
+  await test('post-commit notification failure does not fail the committed undo', async () => {
+    const h = buildWorld('REASSIGN', { forgetThrows: true });
+    const res = await h.svc.undoLastChange(REQ, ACTOR, 'notification failure');
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(h.state.assignment.activeLegId, 'leg1');
+    assert.strictEqual(h.state.legs.leg2.status, 'CANCELLED');
+    assert.strictEqual(h.state.audits.length, 1);
+    assert.ok(h.state.tgCalls.some((c: any) => c[0] === 'sendAssignment'), 'later post-commit steps still run');
   });
 
   await test('findByRequest attaches canUndoChange verdict (source pin) and audit/filter allowlist includes undo', () => {

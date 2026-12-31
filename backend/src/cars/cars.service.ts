@@ -80,7 +80,6 @@ type UndoChangeState = {
   oldLeg?: any;
   newLeg?: any;
   latestLog?: any;
-  reassignAudit?: any;
   mode?: UndoChangeMode;
   restoredStatus?: string;
   oldVehicle?: any;
@@ -4191,27 +4190,17 @@ export class CarsService {
     const request = await db.requestDocument.findUnique({
       where: { id: requestId },
       select: {
-        id: true, docNumber: true, status: true, requesterId: true,
+        id: true, status: true,
         carRequest: {
           select: {
-            id: true, requestId: true, vehicleId: true, driverId: true, sharedTripId: true,
-            startDate: true, endDate: true,
+            sharedTripId: true, startDate: true,
             assignment: {
               select: {
-                id: true, requestId: true, carRequestId: true, activeLegId: true,
-                vehicleId: true, driverId: true, assignedById: true, assignedAt: true,
-                tripInstruction: true, releasedAt: true, driverNotedAt: true, driverArrivedAt: true,
-                departedAt: true, driverBackAtOfficeAt: true, issueReportedAt: true,
-                startOdoKm: true, startOdoPhoto: true, startOdoAt: true,
+                id: true, activeLegId: true, releasedAt: true,
+                driverBackAtOfficeAt: true, issueReportedAt: true,
                 endOdoKm: true, endOdoPhoto: true, endOdoAt: true,
-                pendingOdoStage: true, pendingOdoPhoto: true, pendingOdoFileId: true,
-                pendingOdoKm: true, pendingOdoAt: true,
-                odoReadKm: true, odoReadAt: true, odoReadSource: true, odoReadConfidence: true, odoCheckedAt: true,
-                telegramMessageId: true, odoNudgeAt: true, issueReason: true, issueLocation: true,
-                estimatedReturnAt: true, requesterDelayUntil: true, requesterDelayMinutes: true,
-                requesterDelayAskedAt: true, requesterArrivedAt: true, requesterReadyAt: true,
-                requesterEtaCardSentAt: true, requesterCardMessageId: true,
-                trip: { select: { id: true, status: true, legId: true, startMileage: true, endMileage: true, startedAt: true, completedAt: true, remarks: true } },
+                estimatedReturnAt: true, telegramMessageId: true,
+                trip: { select: { id: true, status: true, startedAt: true } },
               },
             },
           },
@@ -4240,10 +4229,7 @@ export class CarsService {
     const latestLog = await db.tripChangeLog.findFirst({
       where: { assignmentId: assignment.id },
       orderBy: { createdAt: 'desc' },
-      select: {
-        id: true, requestId: true, assignmentId: true, legId: true, oldLegId: true, newLegId: true,
-        changeType: true, actorId: true, actorName: true, reason: true, before: true, after: true, createdAt: true,
-      },
+      select: { id: true, oldLegId: true, newLegId: true, changeType: true, before: true, createdAt: true },
     });
     if (!latestLog) return deny('No recent driver/vehicle change to undo', 409);
     if (latestLog.changeType === 'UNDO_CHANGE') return deny('The latest change is already undone — nothing left to undo', 409);
@@ -4258,7 +4244,7 @@ export class CarsService {
         reassignAudit = await db.auditLog.findFirst({
           where: { recordId: requestId, action: 'CAR_REASSIGNED' },
           orderBy: { createdAt: 'desc' },
-          select: { id: true, oldValue: true, newValue: true, createdAt: true, username: true },
+          select: { id: true, newValue: true, createdAt: true },
         });
       } catch {
         reassignAudit = null;
@@ -4414,18 +4400,19 @@ export class CarsService {
     }
 
     const beforeSnap: any = latestLog.before && typeof latestLog.before === 'object' ? latestLog.before : {};
+    const beforeStatus = typeof beforeSnap.status === 'string' ? beforeSnap.status : null;
     const derivedOldStatus = oldLeg.departedAt != null
       ? 'DEPARTED'
       : (oldLeg.driverArrivedAt != null || oldLeg.startOdoKm != null || oldLeg.startOdoAt != null || oldLeg.pendingOdoStage === 'READY')
         ? 'READY'
         : oldLeg.driverNotedAt != null ? 'NOTED' : 'ASSIGNED';
-    const beforeStatus = typeof beforeSnap.status === 'string' ? beforeSnap.status : null;
-    const beforeCompatible = !!beforeStatus
-      && ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED'].includes(beforeStatus)
-      && (beforeStatus === derivedOldStatus || mode === 'DRIVER_HANDOVER' || mode === 'VEHICLE_DRIVER_CHANGE');
-    const restoredStatus = beforeCompatible
-      ? beforeStatus
-      : (mode === 'DRIVER_HANDOVER' || mode === 'VEHICLE_DRIVER_CHANGE' ? 'DEPARTED' : derivedOldStatus);
+    // Handover/SWAP always restore the old departed leg (plan §3.2 step 3).
+    // Reassign/Take Over trust before.status only when it matches the old-leg stamps.
+    const restoredStatus = mode === 'DRIVER_HANDOVER' || mode === 'VEHICLE_DRIVER_CHANGE'
+      ? 'DEPARTED'
+      : beforeStatus && ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED'].includes(beforeStatus) && beforeStatus === derivedOldStatus
+        ? beforeStatus
+        : derivedOldStatus;
 
     return {
       allowed: true,
@@ -4434,7 +4421,6 @@ export class CarsService {
       oldLeg,
       newLeg,
       latestLog,
-      reassignAudit,
       mode,
       restoredStatus,
       oldVehicle,
@@ -4594,7 +4580,6 @@ export class CarsService {
           reason,
           priorChangeType: mode,
           requestStatus: request.status,
-          auditAction: 'CAR_REASSIGN_UNDONE',
           undoLogId: undoLog?.id ?? null,
         },
       }, tx, { rethrow: true });
@@ -4615,41 +4600,50 @@ export class CarsService {
     }, { timeout: 30000 });
 
     // Best-effort after commit — card cleanup, resend, requester refresh, SSE.
-    this.telegram?.forgetOdometer?.(outcome.assignmentId);
-    if (postCtx) {
-      const { request, assignment, oldLeg, newLeg, restoredStatus, restoredTripStatus, restoredAssignment } = postCtx;
-      if (newLeg.driverId) {
-        await this.callTelegram('retireDriverCard', newLeg.driverId, newLeg.telegramMessageId ?? assignment.telegramMessageId);
-      }
-      if (oldLeg.driverId && oldLeg.telegramMessageId) {
-        await this.callTelegram('retireDriverCard', oldLeg.driverId, oldLeg.telegramMessageId);
-      }
-      await this.callTelegram('retractOpenDriverLegCards', assignment.id);
-      const restoredView: any = {
-        ...assignment,
-        ...restoredAssignment,
-        trip: assignment.trip ? {
-          ...assignment.trip,
-          legId: oldLeg.id,
-          status: restoredTripStatus,
-          startMileage: oldLeg.startOdoKm ?? null,
-          endMileage: null,
-        } : assignment.trip,
-      };
-      const startDate = request.carRequest?.startDate;
-      if (isDriverCardDue(startDate) || isAssignmentStarted(restoredView)) {
-        await this.callTelegram('sendAssignment', assignment.id);
-      }
-      await this.callTelegram('refreshRequesterAfterChange', assignment.id, assignment.estimatedReturnAt ?? null);
-      this.push(requestId);
-      try {
-        this.events.publish('driver.updated', { driverId: oldLeg.driverId ?? undefined });
-        if (newLeg.driverId && newLeg.driverId !== oldLeg.driverId) {
-          this.events.publish('driver.updated', { driverId: newLeg.driverId });
+    // A notification failure must never turn a committed undo into a 500.
+    try {
+      this.telegram?.forgetOdometer?.(outcome.assignmentId);
+    } catch {
+      /* post-commit odometer cleanup is best-effort */
+    }
+    try {
+      if (postCtx) {
+        const { request, assignment, oldLeg, newLeg, restoredStatus, restoredTripStatus, restoredAssignment } = postCtx;
+        if (newLeg.driverId) {
+          await this.callTelegram('retireDriverCard', newLeg.driverId, newLeg.telegramMessageId ?? assignment.telegramMessageId);
         }
-      } catch {
-        /* SSE push is best-effort */
+        if (oldLeg.driverId && oldLeg.telegramMessageId) {
+          await this.callTelegram('retireDriverCard', oldLeg.driverId, oldLeg.telegramMessageId);
+        }
+        await this.callTelegram('retractOpenDriverLegCards', assignment.id);
+        const restoredView: any = {
+          ...assignment,
+          ...restoredAssignment,
+          trip: assignment.trip ? {
+            ...assignment.trip,
+            legId: oldLeg.id,
+            status: restoredTripStatus,
+            startMileage: oldLeg.startOdoKm ?? null,
+            endMileage: null,
+          } : assignment.trip,
+        };
+        const startDate = request.carRequest?.startDate;
+        if (isDriverCardDue(startDate) || isAssignmentStarted(restoredView)) {
+          await this.callTelegram('sendAssignment', assignment.id);
+        }
+        await this.callTelegram('refreshRequesterAfterChange', assignment.id, assignment.estimatedReturnAt ?? null);
+        this.push(requestId);
+        try {
+          this.events.publish('driver.updated', { driverId: oldLeg.driverId ?? undefined });
+          if (newLeg.driverId && newLeg.driverId !== oldLeg.driverId) {
+            this.events.publish('driver.updated', { driverId: newLeg.driverId });
+          }
+        } catch {
+          /* SSE push is best-effort */
+        }
       }
+    } catch {
+      /* post-commit notifications are best-effort */
     }
     return outcome;
   }

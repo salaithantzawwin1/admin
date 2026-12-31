@@ -2380,9 +2380,6 @@ export function CarPanel({
               </div>
             </div>
           )}
-          {!canUndoChange && car?.canUndoChange?.reason && car?.canUndoChange?.oldVehicleNo && (
-            <p className="text-xs text-gray-400 mt-1.5">Undo unavailable: {car.canUndoChange.reason}</p>
-          )}
           {pendingReadyCanClear && (
             <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
               <b>Clear pending Ready first</b> — the driver tapped Ready and the departure km/photo is not recorded yet.
