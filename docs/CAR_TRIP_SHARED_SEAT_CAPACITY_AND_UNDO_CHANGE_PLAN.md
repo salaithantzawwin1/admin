@@ -341,7 +341,7 @@ No Prisma schema/migration files are planned. No environment/config change is pl
   - restore Testing baseline fixtures/messages.
 - Run full gate (including new suites); record evidence in docs.
 
-### Stage 6 — Production rollout — A DEPLOYED (`8ed4abb`, 2026-12-31); B not implemented / not deployed
+### Stage 6 — Production rollout — A DEPLOYED (`8ed4abb`, 2026-12-31); B implemented + Testing verified (`513aac2`), not deployed to Production
 
 - **A — Shared-trip seat capacity warning: DEPLOYED on Production `:80` as build `8ed4abb` (2026-12-31).** Commits `3408e8b` (warning-only feature) and `8ed4abb` (review cleanup: JSDoc placement, unused `seat-preview` `driverId` removed, `shareCandidates` trimmed to the warning only; details come from preview). Testing `:8030` build `3408e8b` browser checks passed for preview, live share, and reassign dialog warnings; actions stayed unblocked and fixtures were removed. Testing remains `3408e8b`.
 - **Backup:** `/opt/admin/backups/ams-prod_2026-12-31_073719.sql.gz` (127 tables, 1.4M; SHA-256 `4a24a2511d74a1ecce6c12f98a2b9d4083552107989a11cd84377361467acb88`) and `/opt/admin/backups/ams-uploads_2026-12-31_073719.tgz` (423 files, 58M; SHA-256 `5816a6424a36d620de23ef2a186e39824e8b7a3aaa95811066dce37d45f6e8ed`).
@@ -349,7 +349,18 @@ No Prisma schema/migration files are planned. No environment/config change is pl
 - **Deploy command/log:** `ROLLBACK_COMMIT=7cdef32 bash scripts/server/deploy-prod.sh` exit `0`; log `/opt/admin/backups/deploy-prod_20261231_shared-seat_8ed4abb.log`; rollback target `7cdef32`, Rollback A not used.
 - **Verification:** night gate `170/170` suites; backend/frontend provenance and `/api/build` = `8ed4abb`; uploads mount guard OK; health `status: ok`, `db: up`, uploads ok (423 files / 170 dbRefs); odoStatus parity PASS; SSE auth PASS; Production UI header `Production · build 8ed4abb`; `/build.txt` `8ed4abb`; unauthenticated `seat-preview` returned 401.
 - **Evidence recorded:** `CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §21.4 and end-of-file status entry (commit `6368c58`).
-- **B — Admin-only undo driver/vehicle change:** not implemented and not deployed; Stages 3–4 remain future work.
+- **B — Admin-only undo driver/vehicle change: IMPLEMENTED; Testing `:8030` verified as build `513aac2` (2026-12-31); NOT deployed to Production.**
+  - **Commits:** `68e969e` (endpoint + locked transaction/guards/verdict + CarPanel button/ConfirmDialog + `car-undo-change` suite), `8a18435` (cancel the new leg before restoring the old leg for the partial unique active-leg index; keep restored assignment live with `releasedAt=null`), `513aac2` (review cleanup: trim undo select, always restore HANDOVER/SWAP old leg to `DEPARTED`, verify REASSIGN/TAKEOVER `before.status` against old-leg stamps, make post-commit notifications best-effort, drop dead muted hint). Server `origin/main` = `513aac2`.
+  - **Testing deploy:** `NO_PULL=1 bash scripts/server/deploy-testing.sh` exit `0`; logs `/opt/admin/backups/deploy-testing_20261231_stage6b_8a18435.log` and `/opt/admin/backups/deploy-testing_20261231_stage6b_modes_513aac2.log`. Backend/frontend stamps `513aac2`; health `status: ok`, `db: up`, uploads ok; night gate `171/171` suites + `phase1-leg-sync-consolidation` `8/8`; odoStatus parity PASS; SSE auth PASS; ferry live E2E `36/0`.
+  - **Unit/type checks:** `car-undo-change.test.ts` `16/16` PASS; backend `tsc --noEmit` PASS; frontend `tsc -b` PASS; focused regressions (`car-undo-back`, `shared-seat-capacity`, `phase45-handover`, `phase8-returning-leg`, `shared-trip-sync`, `car-live-share`, `car-change-reason`) PASS.
+  - **Live API/DB verification on Testing `:8030` build `513aac2` (temporary fixtures; all removed, residual fixture rows `0`):**
+    - `REASSIGN`: panel `canUndoChange.allowed=true` (`changeType REASSIGN`, old/new vehicle+driver names); admin POST `201`; old leg `NOTED/ACTIVE/releasedAt=null`, new leg `CANCELLED/RELEASED`, trip `NOT_STARTED`, old vehicle/driver restored, new vehicle/driver `AVAILABLE`, `UNDO_CHANGE` log + `CAR_REASSIGN_UNDONE` audit, second POST `409`.
+    - `DRIVER_TAKEOVER`: panel `allowed=true` (`DRIVER_TAKEOVER`); old leg `READY/ACTIVE/releasedAt=null`, new leg `CANCELLED/RELEASED`, trip `NOT_STARTED`, same vehicle `IN_USE`, old driver `ON_TRIP`, new driver `AVAILABLE`, audit/log correct, second POST `409`.
+    - `DRIVER_HANDOVER`: panel `allowed=true` (`DRIVER_HANDOVER`); old leg `DEPARTED/ACTIVE/releasedAt=null`, new leg `CANCELLED/RELEASED`, trip `STARTED`, old vehicle/driver restored, audit/log correct, second POST `409`.
+    - `VEHICLE_DRIVER_CHANGE` (SWAP): panel `allowed=true`; old leg `RETURNING` restored `DEPARTED/ACTIVE` with no returning leg left open, new leg `CANCELLED/RELEASED` (history links kept), trip `STARTED`, old vehicle/driver restored, new vehicle/driver `AVAILABLE`, audit/log correct, second POST `409`.
+    - Guards live-checked per mode: non-admin `403`; empty/whitespace reason `400`; second undo `409`; requester ETA/delay fields preserved across undo; restored assignment has no pending odometer, Back at Office, or end odometer.
+  - **Browser UI on `513aac2` (SWAP fixture):** panel showed old→new vehicle/driver names; confirm dialog required a reason; `POST /cars/requests/:id/undo-change` returned `201`; toast `Driver/vehicle change undone — previous assignment restored`; panel reloaded to old vehicle/driver with trip progress/stamps and undo button hidden; Administration changes showed the undo reason; console only had the expected fixture fake-photo `404` (no app error). REASSIGN browser UI was also verified earlier on `8a18435`.
+  - **Status:** implemented and verified only on Testing `:8030`; Production `:80` stays on `8ed4abb` (health ok, untouched); Production rollout remains future work with separate approval.
 
 ---
 
@@ -373,7 +384,7 @@ No Prisma schema/migration files are planned. No environment/config change is pl
 
 - [ ] Business decisions in Stage 0 recorded in this plan or the main analysis doc.
 - [ ] Shared-trip seat warning implemented for assign/share-live/reassign targets; warning shown in UI and audit; never blocks; tests pass.
-- [ ] Admin-only undo driver/vehicle change endpoint, panel verdict, button, mandatory reason, audit, and card cleanup implemented; all four modes + guard tests pass.
-- [ ] No Prisma migration added; no unrelated dirty/untracked files changed.
-- [ ] Testing `:8030` verification recorded for both features (future, requires deploy approval).
+- [x] Admin-only undo driver/vehicle change endpoint, panel verdict, button, mandatory reason, audit, and card cleanup implemented; all four modes + guard tests pass (Testing verified `513aac2`, 2026-12-31).
+- [x] No Prisma migration added; no unrelated dirty/untracked files changed.
+- [x] Testing `:8030` verification recorded for both features (shared-seat A on `3408e8b`/`8ed4abb`; undo B on `513aac2`, all four modes; Production unchanged for B).
 - [ ] Production rollout recorded separately after explicit approval (future; not part of this docs-only plan).
