@@ -201,6 +201,22 @@ export class CarsController {
     return this.cars.shareCandidates(requestId);
   }
 
+  /** Read-only seat-capacity preview for the Assign/Join dialog (warning only). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Get('requests/:requestId/seat-preview')
+  seatPreview(
+    @Param('requestId') requestId: string,
+    @Query('vehicleId') vehicleId?: string,
+    @Query('driverId') driverId?: string,
+    @Query('shareWithRequestId') shareWithRequestId?: string,
+  ) {
+    return this.cars.seatPreview(requestId, {
+      vehicleId: vehicleId || undefined,
+      driverId: driverId || undefined,
+      shareWithRequestId: shareWithRequestId || undefined,
+    });
+  }
+
   @Get('requests/:requestId')
   byRequest(@Req() req, @Param('requestId') requestId: string) {
     return this.cars.findByRequest(requestId, this.actor(req));

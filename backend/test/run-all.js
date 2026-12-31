@@ -195,6 +195,8 @@ const SUITES = [
   'phase45-janitor-exemption',
   // Plan §24 — shared-trip Depart/ETA sync: one stage/ETA for every active member.
   'shared-trip-sync',
+  // Plan shared-trip seat capacity — warning-only group total (assign/share/reassign).
+  'shared-seat-capacity',
   // Plan §21 Q19 — live share after Ready/Depart (shareWithRequestId).
   'car-live-share',
   // Plan §21 Q19 — real-Postgres two-session race test for the live-share row lock.

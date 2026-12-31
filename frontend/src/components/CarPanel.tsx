@@ -11,6 +11,15 @@ import { ZoomableImage } from './ZoomableImage';
 import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
+interface SeatLoad {
+  capacity: number;
+  requestPassengers: number;
+  groupPassengers: number;
+  totalPassengers: number;
+  overBy: number;
+  warning: string | null;
+}
+
 interface ReassignImpact {
   sharedWith: { requestId: string; docNumber: string | null }[];
   affectedTrips: {
@@ -23,6 +32,7 @@ interface ReassignImpact {
     affects: string[];
   }[];
   driverConflict?: { docNumber: string | null; startDate: string; endDate: string } | null;
+  seatCapacity?: SeatLoad | null;
 }
 
 interface CarRequest {
@@ -186,6 +196,12 @@ interface ShareCandidate {
   driverId: string;
   driverName?: string | null;
   stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
+  passengers?: number;
+  vehicleCapacity?: number;
+  sharedGroupPassengers?: number;
+  totalPassengersWithThisRequest?: number;
+  overBy?: number;
+  warning?: string | null;
 }
 const LIVE_STAGE_LABEL: Record<ShareCandidate['stage'], string> = {
   ASSIGNED: 'assigned',
@@ -718,6 +734,7 @@ export function CarPanel({
   // live-share picker (§21): explicit join target; selecting it fills vehicle+driver
   const [shareWithRequestId, setShareWithRequestId] = useState('');
   const [shareCandidates, setShareCandidates] = useState<ShareCandidate[]>([]);
+  const [seatPreview, setSeatPreview] = useState<SeatLoad | null>(null);
   const [confirmLiveShare, setConfirmLiveShare] = useState(false);
   const [shiftForm, setShiftForm] = useState({ startDate: '', endDate: '' });
   const [tripForm, setTripForm] = useState({ startMileage: '', endMileage: '', remarks: '' });
@@ -879,6 +896,24 @@ export function CarPanel({
     return () => { active = false; };
   }, [share, requestId, canAssign, car?.status, selfDrive]);
 
+  // read-only seat preview while sharing (warning only): live candidates already
+  // carry the server group load; this covers a plain shared ride too
+  useEffect(() => {
+    if (!share || !canAssign || !car || car.status !== 'APPROVED' || selfDrive || !assignForm.vehicleId) {
+      setSeatPreview(null);
+      return;
+    }
+    let active = true;
+    const qs = new URLSearchParams();
+    qs.set('vehicleId', assignForm.vehicleId);
+    if (assignForm.driverId) qs.set('driverId', assignForm.driverId);
+    if (shareWithRequestId) qs.set('shareWithRequestId', shareWithRequestId);
+    api<SeatLoad | null>(`/cars/requests/${requestId}/seat-preview?${qs.toString()}`)
+      .then((res) => { if (active) setSeatPreview(res); })
+      .catch(() => { if (active) setSeatPreview(null); });
+    return () => { active = false; };
+  }, [share, canAssign, car?.status, selfDrive, requestId, assignForm.vehicleId, assignForm.driverId, shareWithRequestId]);
+
   // trip window of the current request (fallbacks keep the hook call stable while loading)
   const tripStart = car ? new Date(car.startDate) : new Date(0);
   const tripEnd = car ? new Date(car.endDate) : new Date(8640000000000000);
@@ -992,6 +1027,20 @@ export function CarPanel({
     ...(liveShareCandidate ? { shareWithRequestId: liveShareCandidate.requestId, routeConfirmed: true } : {}),
     driverId: selfDrive ? undefined : assignForm.driverId || undefined,
   });
+  // The server warning never blocks; show it after success so a plain shared
+  // ride (partner resolved at commit time) still reaches the desk.
+  const assignWithWarning = async (): Promise<boolean> => {
+    let warnings: string[] = [];
+    const ok = await act(async () => {
+      const res = await api<{ warnings?: string[] }>(`/cars/requests/${requestId}/assign`, {
+        method: 'POST',
+        body: assignBody(),
+      });
+      warnings = res?.warnings ?? [];
+    });
+    if (ok && warnings.length) toast(`⚠ ${warnings.join(' · ')}`);
+    return ok;
+  };
   // A COMPLETED (or cancelled) request keeps an unreleased assignment row, so
   // gating on the row alone offered Start trip / Change assignment on a trip that
   // is already closed — the click then failed with "Only IN_PROGRESS assignments
@@ -1114,18 +1163,24 @@ export function CarPanel({
 
   const saveAdminEdit = async () => {
     if (!adminForm) return;
-    const ok = await act(() => api(`/cars/requests/${requestId}/admin-edit`, {
-      method: 'PATCH',
-      body: {
-        destination: adminForm.destination.trim(),
-        purpose: adminForm.purpose.trim(),
-        passengers: Math.max(1, Math.floor(Number(adminForm.passengers) || 1)),
-        ...(assignment ? { tripInstruction: adminForm.tripInstruction.trim() } : {}),
-      },
-    }));
-    if (ok) {
+    setError('');
+    try {
+      const res = await api<{ warnings?: string[] }>(`/cars/requests/${requestId}/admin-edit`, {
+        method: 'PATCH',
+        body: {
+          destination: adminForm.destination.trim(),
+          purpose: adminForm.purpose.trim(),
+          passengers: Math.max(1, Math.floor(Number(adminForm.passengers) || 1)),
+          ...(assignment ? { tripInstruction: adminForm.tripInstruction.trim() } : {}),
+        },
+      });
       setAdminEditing(false);
-      toast('Trip details updated — logged in Administration changes');
+      load();
+      toast(res?.warnings?.length
+        ? `Trip details updated — ⚠ ${res.warnings.join(' · ')}`
+        : 'Trip details updated — logged in Administration changes');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed');
     }
   };
 
@@ -1923,9 +1978,15 @@ export function CarPanel({
           && picked.vehicleType && picked.vehicleType !== car.vehicleTypeRequired
           ? `This is a ${picked.vehicleType}; the request asked for ${car.vehicleTypeRequired}.`
           : '';
-        const paxWarning = picked && picked.capacity != null && (car.passengers ?? 1) > picked.capacity
-          ? `${car.passengers} passengers exceed ${picked.vehicleNo}'s ${picked.capacity} seats.`
-          : '';
+        // Shared trip uses the server group-total warning; a plain share may use
+        // the read-only preview, otherwise keep the ordinary single-request warning.
+        const paxWarning = liveShareCandidate
+          ? (liveShareCandidate.warning ?? '')
+          : share && seatPreview?.warning
+            ? seatPreview.warning
+            : picked && picked.capacity != null && (car.passengers ?? 1) > picked.capacity
+              ? `${car.passengers} passengers exceed ${picked.vehicleNo}'s ${picked.capacity} seats.`
+              : '';
         return (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Assign vehicle (Administration)</div>
@@ -1987,7 +2048,7 @@ export function CarPanel({
                   setConfirmAssign(true);
                   return;
                 }
-                void act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+                void assignWithWarning();
               }}
             >
               Assign
@@ -2090,7 +2151,7 @@ export function CarPanel({
           }
           confirmLabel="Assign anyway"
           onConfirm={async () => {
-            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+            const ok = await assignWithWarning();
             if (ok) setConfirmAssign(false);
           }}
           onClose={() => setConfirmAssign(false)}
@@ -2117,7 +2178,7 @@ export function CarPanel({
               setConfirmLiveShare(true);
               return;
             }
-            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+            const ok = await assignWithWarning();
             if (ok) setConfirmFutureAssign(false);
           }}
           onClose={() => setConfirmFutureAssign(false)}
@@ -2137,7 +2198,7 @@ export function CarPanel({
           }
           confirmLabel="Share live trip"
           onConfirm={async () => {
-            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+            const ok = await assignWithWarning();
             if (ok) {
               setConfirmLiveShare(false);
               setShare(false);
@@ -2665,6 +2726,11 @@ export function CarPanel({
               {reassignImpact?.driverConflict && (
                 <div className="mt-2 text-xs text-amber-800">
                   Driver clash: {reassignImpact.driverConflict.docNumber ?? 'another trip'} ({fmtDateTime(reassignImpact.driverConflict.startDate)} → {fmtDateTime(reassignImpact.driverConflict.endDate)}).
+                </div>
+              )}
+              {reassignImpact?.seatCapacity?.warning && (
+                <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800" role="status">
+                  ⚠ {reassignImpact.seatCapacity.warning}. Change only if this vehicle is intended.
                 </div>
               )}
             </>

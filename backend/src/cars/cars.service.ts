@@ -725,11 +725,30 @@ export class CarsService {
       }
     });
 
+    // Seat-capacity warning after a passenger edit: uses the current shared
+    // group and the assigned vehicle; warning only, never blocks the edit.
+    const warnings: string[] = [];
+    const editedVehicleId = currentAssignment?.vehicleId ?? car.vehicleId ?? null;
+    if (passengers !== car.passengers && editedVehicleId && typeof (this.prisma as any).vehicle?.findUnique === 'function') {
+      const editedVehicle = await this.prisma.vehicle.findUnique({
+        where: { id: editedVehicleId },
+        select: { vehicleNo: true, capacity: true },
+      });
+      if (editedVehicle) {
+        const seatLoad = await this.sharedSeatLoad(this.prisma, {
+          requestId,
+          passengers,
+          sharedTripId: car.sharedTripId ?? null,
+          vehicle: editedVehicle,
+        });
+        if (seatLoad.warning) warnings.push(seatLoad.warning);
+      }
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_REQUEST_ADMIN_EDITED', module: 'CARS', recordId: requestId,
       oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired, tripInstruction: previousInstruction },
-      newValue: { destination, purpose, passengers, driverRequired, ...(tripInstruction !== undefined ? { tripInstruction } : {}), changes },
+      newValue: { destination, purpose, passengers, driverRequired, ...(tripInstruction !== undefined ? { tripInstruction } : {}), changes, ...(warnings.length ? { warnings } : {}) },
     });
     // the driver's Telegram card carries the trip words and instructions — repaint
     // it in place while the ride is live so every admin edit reaches the driver
@@ -760,7 +779,7 @@ export class CarsService {
       }).catch(() => undefined);
     }
     this.push(requestId);
-    return { success: true, changed: changes.length, changes };
+    return { success: true, changed: changes.length, changes, ...(warnings.length ? { warnings } : {}) };
   }
 
   /**
@@ -1571,10 +1590,64 @@ export class CarsService {
    * (open-ended once the car is out on the road), B not self-drive and window
    * still open. The admin must still pick the trip explicitly.
    */
+  /**
+   * Seat load for a request on a target vehicle. A shared trip counts every
+   * active member of the same shared group (APPROVED / IN_PROGRESS) plus this
+   * request. Warning only: callers never block an assignment for capacity.
+   */
+  private async sharedSeatLoad(
+    db: any,
+    opts: {
+      requestId?: string | null;
+      passengers: number;
+      sharedTripId?: string | null;
+      vehicle: { vehicleNo?: string | null; capacity: number };
+      extraPassengers?: number;
+      shared?: boolean;
+    },
+  ): Promise<{
+    capacity: number;
+    requestPassengers: number;
+    groupPassengers: number;
+    totalPassengers: number;
+    overBy: number;
+    warning: string | null;
+  }> {
+    const requestPassengers = Math.max(1, opts.passengers ?? 1);
+    const capacity = Number(opts.vehicle.capacity ?? 0);
+    const sharedTripId = opts.sharedTripId ?? null;
+    let groupPassengers = 0;
+    if (sharedTripId && typeof db?.carRequest?.findMany === 'function') {
+      const others = await db.carRequest.findMany({
+        where: {
+          sharedTripId,
+          ...(opts.requestId ? { requestId: { not: opts.requestId } } : {}),
+          request: { status: { in: ['APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
+        },
+        select: { passengers: true },
+      });
+      groupPassengers = (others || []).reduce(
+        (sum: number, row: any) => sum + Math.max(1, row.passengers ?? 1),
+        0,
+      );
+    }
+    groupPassengers += Math.max(0, Number(opts.extraPassengers ?? 0));
+    const totalPassengers = requestPassengers + groupPassengers;
+    const overBy = Math.max(0, totalPassengers - capacity);
+    const isShared = !!(sharedTripId || opts.extraPassengers || opts.shared);
+    const vehicleNo = opts.vehicle.vehicleNo ?? 'vehicle';
+    const warning = overBy > 0
+      ? isShared
+        ? `Shared trip: ${totalPassengers} passengers exceed ${vehicleNo}'s capacity of ${capacity} (over by ${overBy})`
+        : `${requestPassengers} passengers exceed ${vehicleNo}'s capacity of ${capacity}`
+      : null;
+    return { capacity, requestPassengers, groupPassengers, totalPassengers, overBy, warning };
+  }
+
   async shareCandidates(requestId: string) {
     const own = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      select: { status: true, carRequest: { select: { startDate: true, endDate: true, driverRequired: true } } },
+      select: { status: true, carRequest: { select: { startDate: true, endDate: true, driverRequired: true, passengers: true } } },
     });
     if (!own) throw new NotFoundException('Car request not found');
     const cr = own.carRequest;
@@ -1594,8 +1667,10 @@ export class CarsService {
         driverId: true,
         startDate: true,
         endDate: true,
+        sharedTripId: true,
+        passengers: true,
         request: { select: { docNumber: true } },
-        vehicle: { select: { vehicleNo: true } },
+        vehicle: { select: { vehicleNo: true, capacity: true } },
         driver: { select: { name: true } },
         assignment: {
           select: {
@@ -1612,8 +1687,15 @@ export class CarsService {
       vehicleId: string; vehicleNo: string | null;
       driverId: string; driverName: string | null;
       stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
+      passengers: number;
+      vehicleCapacity: number;
+      sharedGroupPassengers: number;
+      totalPassengersWithThisRequest: number;
+      overBy: number;
+      warning: string | null;
     };
     const out: Candidate[] = [];
+    const ownPassengers = Math.max(1, cr.passengers ?? 1);
     for (const row of rows) {
       const pa = row.assignment;
       if (!pa || !row.vehicleId || !row.driverId) continue;
@@ -1621,6 +1703,23 @@ export class CarsService {
       const onRoad = isOutOnRoad(pa as any) || pa.departedAt != null;
       const end = onRoad ? null : this.effectiveEnd(row.endDate, pa.estimatedReturnAt, pa.requesterDelayUntil);
       if (end && cr.startDate.getTime() >= end.getTime()) continue;
+      const partnerPassengers = Math.max(1, row.passengers ?? 1);
+      const vehicleCapacity = Number(row.vehicle?.capacity ?? 0);
+      const seatLoad = row.sharedTripId
+        ? await this.sharedSeatLoad(this.prisma, {
+            requestId,
+            passengers: ownPassengers,
+            sharedTripId: row.sharedTripId,
+            vehicle: { vehicleNo: row.vehicle?.vehicleNo ?? null, capacity: vehicleCapacity },
+          })
+        : await this.sharedSeatLoad(this.prisma, {
+            requestId,
+            passengers: ownPassengers,
+            sharedTripId: null,
+            extraPassengers: partnerPassengers,
+            shared: true,
+            vehicle: { vehicleNo: row.vehicle?.vehicleNo ?? null, capacity: vehicleCapacity },
+          });
       out.push({
         requestId: row.requestId,
         docNumber: row.request?.docNumber ?? '—',
@@ -1632,6 +1731,12 @@ export class CarsService {
         stage: pa.departedAt != null
           ? 'DEPARTED'
           : onRoad ? 'READY' : pa.driverNotedAt != null ? 'NOTED' : 'ASSIGNED',
+        passengers: partnerPassengers,
+        vehicleCapacity,
+        sharedGroupPassengers: seatLoad.groupPassengers,
+        totalPassengersWithThisRequest: seatLoad.totalPassengers,
+        overBy: seatLoad.overBy,
+        warning: seatLoad.warning,
       });
     }
     return out;
@@ -1690,7 +1795,9 @@ export class CarsService {
     if (carReq.vehicleTypeRequired && carReq.vehicleTypeRequired !== vehicle.vehicleType) {
       warnings.push(`Vehicle type ${vehicle.vehicleType} differs from the requested ${carReq.vehicleTypeRequired}`);
     }
-    if (passengers > vehicle.capacity) {
+    // A shared trip uses the group total computed inside the transaction once
+    // the group is resolved; keep the single-request warning for ordinary rides.
+    if (!share && passengers > vehicle.capacity) {
       warnings.push(`${passengers} passengers exceed ${vehicle.vehicleNo}'s capacity of ${vehicle.capacity}`);
     }
     if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
@@ -2017,6 +2124,16 @@ export class CarsService {
       // keep the base document in step with the car-specific status (list badges,
       // dashboards and 'my requests' views read request_documents)
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'IN_PROGRESS' } });
+      if (share) {
+        const seatLoad = await this.sharedSeatLoad(tx, {
+          requestId,
+          passengers,
+          sharedTripId,
+          shared: true,
+          vehicle,
+        });
+        if (seatLoad.warning) warnings.push(seatLoad.warning);
+      }
       await tx.vehicle.update({
         where: { id: data.vehicleId },
         data: { status: 'IN_USE' },
@@ -3670,6 +3787,16 @@ export class CarsService {
         );
       }
     }
+    // Reassign clears this request's shared-group stamp, so the target seat
+    // check counts only this request's passengers (warning only, never blocks).
+    const warnings: string[] = [];
+    const seatLoad = await this.sharedSeatLoad(this.prisma, {
+      requestId,
+      passengers: Math.max(1, carReq.passengers ?? 1),
+      sharedTripId: null,
+      vehicle,
+    });
+    if (seatLoad.warning) warnings.push(seatLoad.warning);
     const previousDriverId = assignment.driverId;
 
     // driver double-booking guard for the REPLACEMENT driver — same rule as
@@ -4010,12 +4137,14 @@ export class CarsService {
         ...(sharedSplit ? { sharedSplit: true } : {}),
         ...(handoverMode !== 'NONE' ? { handover: handoverMode } : {}),
         ...(handoverMode === 'SWAP' ? { swap: true } : {}),
+        ...(warnings.length ? { warnings } : {}),
       },
     });
 
     // a re-assign of a released booking re-opens it (APPROVED → IN_PROGRESS)
     this.push(requestId);
-    return this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
+    const changed = await this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
+    return changed ? { ...changed, warnings } : changed;
   }
 
   /**
@@ -4398,6 +4527,21 @@ export class CarsService {
     const targetVehicleId = opts.vehicleId || cr.vehicleId || cr.assignment?.vehicleId || null;
     const targetDriverId = opts.driverId !== undefined ? (opts.driverId || null) : (cr.driverId ?? cr.assignment?.driverId ?? null);
     const sharedTripId = cr.sharedTripId ?? null;
+    // Reassign leaves the shared group, so the preview counts this request only.
+    const targetVehicle = targetVehicleId && typeof (this.prisma as any).vehicle?.findUnique === 'function'
+      ? await this.prisma.vehicle.findUnique({
+          where: { id: targetVehicleId },
+          select: { vehicleNo: true, capacity: true },
+        })
+      : null;
+    const seatCapacity = targetVehicle
+      ? await this.sharedSeatLoad(this.prisma, {
+          requestId,
+          passengers: Math.max(1, cr.passengers ?? 1),
+          sharedTripId: null,
+          vehicle: targetVehicle,
+        })
+      : null;
     const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
 
     const sharedWith: Array<{ requestId: string; docNumber: string | null }> = sharedTripId
@@ -4472,8 +4616,63 @@ export class CarsService {
       sharedTripId,
       sharedWith,
       affectedTrips,
+      seatCapacity,
       driverConflict: clash ? { docNumber: clash.request?.docNumber ?? null, startDate: clash.startDate, endDate: clash.endDate } : null,
     };
+  }
+
+  /**
+   * Read-only seat-capacity preview for the Assign/Join dialog. Warning only:
+   * no writes, no audit row, and it never blocks an assignment. With
+   * shareWithRequestId it previews joining that live trip's shared group.
+   */
+  async seatPreview(
+    requestId: string,
+    opts: { vehicleId?: string; driverId?: string; shareWithRequestId?: string } = {},
+  ) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: true },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) {
+      throw new NotFoundException('Car request not found');
+    }
+    const cr = request.carRequest;
+    const targetVehicleId = opts.vehicleId || cr.vehicleId || null;
+    if (!targetVehicleId) return null;
+    const vehicle = await this.prisma.vehicle.findUnique({
+      where: { id: targetVehicleId },
+      select: { vehicleNo: true, capacity: true },
+    });
+    if (!vehicle) return null;
+    const passengers = Math.max(1, cr.passengers ?? 1);
+    let sharedTripId = cr.sharedTripId ?? null;
+    let extraPassengers = 0;
+    let shared = !!sharedTripId;
+    if (opts.shareWithRequestId && opts.shareWithRequestId !== requestId) {
+      const partner = await this.prisma.carRequest.findUnique({
+        where: { requestId: opts.shareWithRequestId },
+        select: { passengers: true, sharedTripId: true },
+      });
+      if (partner) {
+        shared = true;
+        if (partner.sharedTripId) {
+          sharedTripId = partner.sharedTripId;
+          extraPassengers = 0;
+        } else {
+          sharedTripId = null;
+          extraPassengers = Math.max(1, partner.passengers ?? 1);
+        }
+      }
+    }
+    return this.sharedSeatLoad(this.prisma, {
+      requestId,
+      passengers,
+      sharedTripId,
+      extraPassengers,
+      shared,
+      vehicle,
+    });
   }
 
   /** Free a vehicle/driver only when no other live booking still uses them. */
