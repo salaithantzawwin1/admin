@@ -401,7 +401,7 @@ function buildWorld(mode: Mode = 'REASSIGN', over: any = {}) {
       findMany: async () => [],
     },
     carTripLeg: {
-      findUnique: async (args: any) => state.legs[args?.where?.id] ?? null,
+      findUnique: async (args: any) => (state.legs[args?.where?.id] ? { ...state.legs[args.where.id] } : null),
       findFirst: async (args: any) => {
         const w = args?.where || {};
         if (w.status === 'RETURNING') {
@@ -414,8 +414,15 @@ function buildWorld(mode: Mode = 'REASSIGN', over: any = {}) {
         state.writes.push({ table: 'carTripLeg', args });
         const leg = state.legs[args.where.id];
         if (!leg) throw new Error(`leg not found: ${args.where.id}`);
+        const nextStatus = args.data.status ?? leg.status;
+        const active = ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED', 'BACK_AT_OFFICE'];
+        if (active.includes(nextStatus)) {
+          const conflict = Object.values(state.legs).find((l: any) =>
+            l.id !== leg.id && l.requestId === leg.requestId && active.includes(l.status));
+          if (conflict) throw new Error('Unique constraint failed on the fields: (`requestId`)');
+        }
         Object.assign(leg, args.data);
-        return leg;
+        return { ...leg };
       },
     },
     carTrip: {
@@ -570,6 +577,7 @@ async function main() {
     assert.strictEqual(h.state.transactionStarted, true);
 
     assert.strictEqual(h.state.assignment.activeLegId, 'leg1');
+    assert.strictEqual(h.state.assignment.releasedAt, null, 'restored assignment is live, not released from the stale old-leg snapshot');
     assert.strictEqual(h.state.assignment.vehicleId, 'v1');
     assert.strictEqual(h.state.assignment.driverId, 'd1');
     assert.strictEqual(h.state.assignment.driverNotedAt.getTime(), T0.getTime());

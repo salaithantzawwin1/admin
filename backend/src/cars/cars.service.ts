@@ -4473,14 +4473,10 @@ export class CarsService {
       const now = new Date();
       const restoredTripStatus = restoredStatus === 'DEPARTED' ? 'STARTED' : 'NOT_STARTED';
 
-      await tx.carTripLeg.update({
-        where: { id: oldLeg.id },
-        data: {
-          status: restoredStatus,
-          odoStatus: deriveLegOdoStatus(oldLeg, restoredStatus),
-          releasedAt: null,
-        },
-      });
+      // Cancel the new leg first: the partial unique index
+      // car_trip_legs_one_active_per_request allows only one active leg per
+      // request, so activating the old leg while the new one is still active
+      // would fail the transaction.
       await tx.carTripLeg.update({
         where: { id: newLeg.id },
         data: {
@@ -4489,14 +4485,23 @@ export class CarsService {
           releasedAt: now,
         },
       });
+      await tx.carTripLeg.update({
+        where: { id: oldLeg.id },
+        data: {
+          status: restoredStatus,
+          odoStatus: deriveLegOdoStatus(oldLeg, restoredStatus),
+          releasedAt: null,
+        },
+      });
 
       const keepAssignmentFields = new Set([
-        'requestId', 'carRequestId',
+        'requestId', 'carRequestId', 'releasedAt',
         'estimatedReturnAt', 'requesterDelayUntil', 'requesterDelayMinutes',
         'requesterDelayAskedAt', 'requesterArrivedAt', 'requesterReadyAt', 'requesterEtaCardSentAt',
       ]);
       const restoredAssignment: any = {
         activeLegId: oldLeg.id,
+        releasedAt: null,
         issueReportedAt: null,
         issueReason: null,
         issueLocation: null,
