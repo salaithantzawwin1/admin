@@ -56,6 +56,20 @@ interface SearchHit {
 
 const titleOf = (t: { titleEn: string; titleMm: string | null }) => t.titleMm || t.titleEn;
 
+/** Depth-first order: chapter, its pages, and each page's sub-pages. */
+const flattenToc = (items: TocItem[]): TocItem[] =>
+  items.flatMap((item) => [item, ...flattenToc(item.children ?? [])]);
+
+/** The chapter → page → sub-page chain that leads to `slug`. */
+const tocPath = (items: TocItem[], slug: string): TocItem[] => {
+  for (const item of items) {
+    if (item.slug === slug) return [item];
+    const childPath = tocPath(item.children ?? [], slug);
+    if (childPath.length > 0) return [item, ...childPath];
+  }
+  return [];
+};
+
 const BOOKMARK_KEY = 'ams_manual_bookmarks';
 const FEEDBACK_KEY = 'ams_manual_feedback';
 
@@ -191,7 +205,7 @@ export default function Manual() {
   const startPrintAll = useCallback(async () => {
     setPrintAll(true);
     setPrintPages([]);
-    for (const item of toc.flatMap((c) => [c, ...c.children])) {
+    for (const item of flattenToc(toc)) {
       try {
         const pg = await api<PageView>(`/manual/sections/${encodeURIComponent(item.slug)}`);
         setPrintPages((prev) => [...prev, pg]);
@@ -348,9 +362,9 @@ export default function Manual() {
     [navigate],
   );
 
-  const flat = useMemo(() => toc.flatMap((c) => [c, ...c.children]), [toc]);
-  const active = flat.find((s) => s.slug === slug) ?? null;
-  const activeChapter = active?.parentId ? toc.find((c) => c.id === active.parentId) ?? null : active;
+  const flat = useMemo(() => flattenToc(toc), [toc]);
+  const activePath = useMemo(() => (slug ? tocPath(toc, slug) : []), [toc, slug]);
+  const activeChapter = activePath[0] ?? null;
   // Keyboard shortcuts: [ toggles the TOC, / focuses search, ←/→ change page.
   // Range/number inputs, edit dialogs and content-editable fields keep their
   // own keys; the manual body itself is not editable, so arrows are safe there.
@@ -385,6 +399,30 @@ export default function Manual() {
   }, [page, lightbox, editOpen, toggleTocCollapsed, open]);
 
   const pageIndex = slug ? flat.findIndex((s) => s.slug === slug) : -1;
+
+  const renderTocBranch = (nodes: TocItem[], depth: number) => (
+    <ul className={depth === 1 ? 'mt-0.5 ml-2 border-l border-gray-200 pl-2' : 'mt-0.5 ml-2 border-l border-gray-100 pl-2'}>
+      {nodes.map((node) => (
+        <li key={node.id}>
+          <Link
+            to={`/manual/${node.slug}`}
+            onClick={(e) => {
+              e.preventDefault();
+              open(node.slug);
+            }}
+            className={`block rounded-md px-2.5 py-1.5 ${depth === 1 ? 'text-[13px]' : 'text-[12px]'} ${
+              node.slug === slug
+                ? 'bg-blue-50 font-medium text-blue-700'
+                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+            }`}
+          >
+            {titleOf(node)}
+          </Link>
+          {node.children?.length > 0 && renderTocBranch(node.children, depth + 1)}
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div ref={readerShellRef}>
@@ -482,7 +520,7 @@ export default function Manual() {
                   <div className="mb-2 border-b border-gray-100 pb-2">
                     <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">★ Bookmarks</div>
                     <ul>
-                      {toc.flatMap((c) => [c, ...c.children]).filter((s) => bookmarks.includes(s.slug)).map((s) => (
+                      {flattenToc(toc).filter((s) => bookmarks.includes(s.slug)).map((s) => (
                         <li key={s.id}>
                           <button type="button" onClick={() => open(s.slug)} className="block w-full rounded-md px-2.5 py-1.5 text-left text-[13px] text-gray-600 hover:bg-gray-50">{titleOf(s)}</button>
                         </li>
@@ -507,28 +545,7 @@ export default function Manual() {
                         >
                           {titleOf(chapter)}
                         </Link>
-                        {showPages && chapter.children.length > 0 && (
-                          <ul className="mt-0.5 ml-2 border-l border-gray-200 pl-2">
-                            {chapter.children.map((child) => (
-                              <li key={child.id}>
-                                <Link
-                                  to={`/manual/${child.slug}`}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    open(child.slug);
-                                  }}
-                                  className={`block rounded-md px-2.5 py-1.5 text-[13px] ${
-                                    child.slug === slug
-                                      ? 'bg-blue-50 font-medium text-blue-700'
-                                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                                  }`}
-                                >
-                                  {titleOf(child)}
-                                </Link>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                        {showPages && chapter.children.length > 0 && renderTocBranch(chapter.children, 1)}
                       </div>
                     );
                   })}

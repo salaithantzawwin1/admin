@@ -91,7 +91,7 @@ function safeAnchorAttributes(tag: string): string {
  */
 const SAFE_IMG_SRC = /^\/api\/attachments\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/download$/;
 
-/** `src` + `alt` (+ an optional width %) only — no other attribute we ever emit. */
+/** `src` + `alt` (+ optional width % and fixed-height style) only — no other attribute we ever emit. */
 function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
   const pick = (name: string) => {
     const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
@@ -105,16 +105,23 @@ function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
   if (allowedIds && !allowedIds.has(srcMatch[1].toLowerCase())) return '';
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const alt = pick('alt').slice(0, 200);
-  // a manual figure width (editor slider/buttons). Parsed as a number from the
-  // range 10-100% and re-emitted — never copied raw, so `width:100%;position:fixed`
+  // a manual figure width (editor slider/buttons). Parsed as an integer from
+  // the range 10-100% and re-emitted — never copied raw, so `width:100%;position:fixed`
   // cannot ride along. Preferred attribute, then a width: declaration.
+  const style = pick('style').toLowerCase();
   const rawWidth = pick('width').replace(/%$/, '');
-  const styleWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(pick('style').toLowerCase())?.[1];
-  const pct = parseInt(rawWidth || styleWidth || '', 10);
-  // the reader CSS has one rule per step of 5 (10…100); any other number would
-  // save fine but render at the wrong size, so only those steps survive
-  const width = Number.isFinite(pct) && pct >= 10 && pct <= 100 && pct % 5 === 0 ? ` width="${pct}%"` : '';
-  return ` src="${esc(src)}" alt="${esc(alt)}"${width}`;
+  const styleWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1];
+  const pct = parseInt((/^\d+$/.test(rawWidth) ? rawWidth : '') || styleWidth || '', 10);
+  const width = Number.isFinite(pct) && pct >= 10 && pct <= 100 ? ` width="${pct}%"` : '';
+  // optional fixed photo height (40-1200 px). Rebuilt as a fixed style with
+  // object-fit: cover so a changed height never stretches the picture.
+  const rawHeight = pick('height').replace(/px$/i, '');
+  const styleHeight = /(?:^|;)\s*height\s*:\s*(\d{1,4})\s*px\b/.exec(style)?.[1];
+  const hpx = parseInt(/^\d+$/.test(rawHeight) ? rawHeight : (styleHeight || ''), 10);
+  const height = Number.isFinite(hpx) && hpx >= 40 && hpx <= 1200
+    ? ` style="height: ${hpx}px; object-fit: cover"`
+    : '';
+  return ` src="${esc(src)}" alt="${esc(alt)}"${width}${height}`;
 }
 
 /**
@@ -135,8 +142,8 @@ function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
  * `font-size` is the shared font-size picker: only the fixed sizes below
  * survive (rebuilt from the list, never copied raw), and only where
  * `fontSizes` is on.
- * `width` (figure only, images on) is the editor's image width: the same
- * 10-100 step-5 percents the `<img width>` keeps, rebuilt from the style.
+ * `width` (figure only, images on) is the editor's image width: any integer
+ * 10-100 percent the `<img width>` keeps, rebuilt from the style.
  * For a floated figure it is the figure's share of the column (the reader
  * CSS sizes the figure, the picture fills it) — without it a floated
  * picture saves at its natural size while the editor shows the cap.
@@ -224,9 +231,9 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
     if (float) decls.push(`float: ${float}`);
   }
   if (allowWidth) {
-    // same step-5 percents as the <img width> (10-100), rebuilt — never raw
+    // any integer 10-100 percent, rebuilt — never raw
     const wpct = parseInt(/width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1] ?? '', 10);
-    if (Number.isFinite(wpct) && wpct >= 10 && wpct <= 100 && wpct % 5 === 0) decls.push(`width: ${wpct}%`);
+    if (Number.isFinite(wpct) && wpct >= 10 && wpct <= 100) decls.push(`width: ${wpct}%`);
   }
   if (allowHeight) {
     // row resize (manual tables): an integer pixel height, bounded so a bad

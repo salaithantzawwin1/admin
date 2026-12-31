@@ -306,11 +306,20 @@ function test(name: string, fn: () => void | Promise<void>) {
     }
   });
 
-  await test('sanitizer keeps a width only on a step of 5', () => {
+  await test('sanitizer keeps any integer 10-100 width and a bounded image height', () => {
     const src = `/api/attachments/${IMG_ID}/download`;
-    assert.ok(sanitizeHtml(`<img src="${src}" width="45%" />`, MANUAL).includes('width="45%"'));
-    for (const bad of ['42%', '11%', '101%', '0%']) {
+    for (const good of ['45%', '33%', '31%']) {
+      assert.ok(sanitizeHtml(`<img src="${src}" width="${good}" />`, MANUAL).includes(`width="${good}"`), `width lost: ${good}`);
+    }
+    for (const bad of ['9%', '101%', '0%', '45.5%']) {
       assert.ok(!sanitizeHtml(`<img src="${src}" width="${bad}" />`, MANUAL).includes('width='), `width kept: ${bad}`);
+    }
+    const tall = sanitizeHtml(`<figure><img src="${src}" alt="x" width="33%" style="height: 160px; object-fit: cover" /></figure>`, MANUAL);
+    assert.ok(tall.includes('width="33%"') && tall.includes('style="height: 160px; object-fit: cover"'), `image height lost: ${tall}`);
+    for (const bad of ['height: 20px', 'height: 1500px', 'height: 160px; position: fixed']) {
+      const out = sanitizeHtml(`<img src="${src}" alt="x" style="${bad}" />`, MANUAL);
+      assert.ok(!/position/i.test(out), `height payload survived: ${bad} -> ${out}`);
+      assert.ok(!/height:\s*(20|1500)px/.test(out), `bad height kept: ${bad} -> ${out}`);
     }
   });
 
@@ -332,10 +341,12 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(annW.includes('<figure style="float: left; width: 45%">'), `announcement figure width lost: ${annW}`);
     const manW = sanitizeHtml(`<figure style="float: right; width: 35%"><img src="${src}" alt="x" width="35%" /></figure>`, MANUAL);
     assert.ok(manW.includes('<figure style="float: right; width: 35%">'), `manual figure width lost: ${manW}`);
-    for (const bad of ['width: 42%', 'width: 200%', 'width: 45%;position:fixed']) {
+    const fracW = sanitizeHtml(`<figure style="float: left; width: 42%"><img src="${src}" alt="x" width="42%" /></figure>`, MANUAL);
+    assert.ok(fracW.includes('<figure style="float: left; width: 42%">') && fracW.includes('width="42%"'), `1% figure width lost: ${fracW}`);
+    for (const bad of ['width: 9%', 'width: 200%', 'width: 42.5%', 'width: 45%;position:fixed']) {
       const out = sanitizeHtml(`<figure style="float: left; ${bad}"><img src="${src}" alt="x" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
       assert.ok(!/position/i.test(out), `figure width payload survived: ${bad} -> ${out}`);
-      assert.ok(!/width:\s*42%|width:\s*200%/.test(out), `bad figure width kept: ${bad} -> ${out}`);
+      assert.ok(!/width:\s*9%|width:\s*200%|width:\s*42\.5%/.test(out), `bad figure width kept: ${bad} -> ${out}`);
     }
     // centered (non-float) figure width is kept too: safeStyle rebuilds it for every figure.
     // Note: in the reader the centered box is sized by the <img width> rules

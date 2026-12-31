@@ -11,8 +11,8 @@ import { validateBodyJson } from './tiptap-validation';
 /**
  * User Manual.
  *
- * Reads: a two-level tree (chapter → page) of PUBLISHED rows, open to every
- * signed-in user. Writes: `manual.manage` only, gated in the controller.
+ * Reads: a nested tree (chapter → page → sub-page → …) of PUBLISHED rows,
+ * open to every signed-in user. Writes: `manual.manage` only, gated in the controller.
  * Bodies are sanitized with the announcements allow-list (plus images, which
  * only the manual needs).
  */
@@ -116,17 +116,27 @@ export class ManualService {
     return roots;
   }
 
-  /** One published page plus the reading order, for prev/next links. */
+  /** One published page plus the depth-first reading order, for prev/next links. */
   async bySlug(slug: string) {
     const section = await this.prisma.manualSection.findFirst({ where: { slug, status: 'PUBLISHED' } });
     if (!section) throw new NotFoundException('Manual page not found');
-    const chapter = section.parentId
-      ? await this.prisma.manualSection.findUnique({
-          where: { id: section.parentId },
-          select: { slug: true, titleEn: true, titleMm: true },
-        })
-      : null;
-    const flat = (await this.tableOfContents()).flatMap((c) => [c, ...c.children]);
+    // Walk up to the root chapter so a sub-page still reports its chapter.
+    let chapter: { slug: string; titleEn: string; titleMm: string | null } | null = null;
+    if (section.parentId) {
+      const seen = new Set<string>();
+      let cur: string | null = section.parentId;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const row = await this.prisma.manualSection.findUnique({
+          where: { id: cur },
+          select: { slug: true, titleEn: true, titleMm: true, parentId: true },
+        });
+        if (!row) break;
+        chapter = { slug: row.slug, titleEn: row.titleEn, titleMm: row.titleMm };
+        cur = row.parentId ?? null;
+      }
+    }
+    const flat = this.flattenToc(await this.tableOfContents());
     const at = flat.findIndex((s) => s.slug === slug);
     const link = (i: number) => (i >= 0 && i < flat.length ? { slug: flat[i].slug, titleEn: flat[i].titleEn, titleMm: flat[i].titleMm } : null);
     return {
@@ -165,16 +175,28 @@ export class ManualService {
       take: 40,
     });
     if (rows.length === 0) return [];
-    const parents = await this.prisma.manualSection.findMany({
-      where: { id: { in: rows.map((r) => r.parentId).filter((x): x is string => !!x) } },
-      select: { id: true, titleEn: true },
-    });
-    const chapterName = new Map(parents.map((p) => [p.id, p.titleEn]));
+    const all = (await this.prisma.manualSection.findMany({
+      select: { id: true, parentId: true, titleEn: true },
+    })) as { id: string; parentId: string | null; titleEn: string }[];
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const pathOf = (parentId: string | null): string | null => {
+      const parts: string[] = [];
+      const seen = new Set<string>();
+      let cur = parentId;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const p = byId.get(cur);
+        if (!p) break;
+        parts.unshift(p.titleEn);
+        cur = p.parentId;
+      }
+      return parts.length ? parts.join(' / ') : null;
+    };
     return rows.map((r) => ({
       slug: r.slug,
       titleEn: r.titleEn,
       titleMm: r.titleMm,
-      chapter: r.parentId ? chapterName.get(r.parentId) ?? null : null,
+      chapter: pathOf(r.parentId),
       snippet: ManualService.snippet(r.bodyHtml, term),
       lastCheckedAt: r.lastCheckedAt ?? null,
     }));
@@ -302,9 +324,8 @@ export class ManualService {
     const titleEn = (dto.titleEn ?? '').trim();
     if (titleEn.length < 3) throw new BadRequestException('Title must be at least 3 characters');
     if (dto.parentId) {
-      const parent = await this.prisma.manualSection.findUnique({ where: { id: dto.parentId }, select: { id: true, parentId: true } });
-      if (!parent) throw new NotFoundException('Chapter not found');
-      if (parent.parentId) throw new BadRequestException('A page cannot contain pages — pick a chapter');
+      const parent = await this.prisma.manualSection.findUnique({ where: { id: dto.parentId }, select: { id: true } });
+      if (!parent) throw new NotFoundException('Parent page not found');
     }
     const slug = await this.uniqueSlug(titleEn);
     const order = (await this.siblingCount(dto.parentId ?? null)) + 1;
@@ -502,6 +523,60 @@ export class ManualService {
       newValue: { direction, order: ids.indexOf(row.id) + 1 },
     });
     return { ok: true, moved: true };
+  }
+
+  /** Move a page or sub-page under another chapter/page and place it in order. */
+  async moveParent(slug: string, dto: { parentId: string; order?: number }, actor: Actor) {
+    const row = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true, parentId: true, titleEn: true } });
+    if (!row) throw new NotFoundException('Manual page not found');
+    const target = await this.prisma.manualSection.findUnique({ where: { id: dto.parentId }, select: { id: true } });
+    if (!target) throw new NotFoundException('Target page not found');
+    if (target.id === row.id) throw new BadRequestException('A page cannot move under itself');
+    // Cycle guard: the target must not be this page or one of its descendants.
+    let cur: string | null = target.id;
+    const seen = new Set<string>();
+    while (cur) {
+      if (cur === row.id) throw new BadRequestException('A page cannot move under its own sub-page');
+      if (seen.has(cur)) break;
+      seen.add(cur);
+      const parent = await this.prisma.manualSection.findUnique({ where: { id: cur }, select: { parentId: true } });
+      cur = parent?.parentId ?? null;
+    }
+    const sameParent = row.parentId === target.id;
+    return this.runInTransaction(async (tx) => {
+      const oldSiblings = (await tx.manualSection.findMany({
+        where: { parentId: row.parentId },
+        select: { id: true },
+        orderBy: [{ order: 'asc' }, { titleEn: 'asc' }],
+      })) as { id: string }[];
+      const newSiblings = sameParent
+        ? oldSiblings
+        : ((await tx.manualSection.findMany({
+            where: { parentId: target.id },
+            select: { id: true },
+            orderBy: [{ order: 'asc' }, { titleEn: 'asc' }],
+          })) as { id: string }[]);
+      await tx.manualSection.update({ where: { id: row.id }, data: { parentId: target.id } });
+      if (!sameParent) {
+        const oldIds = oldSiblings.map((s) => s.id).filter((id) => id !== row.id);
+        for (let i = 0; i < oldIds.length; i += 1) {
+          await tx.manualSection.update({ where: { id: oldIds[i] }, data: { order: i + 1 } });
+        }
+      }
+      const ids = newSiblings.map((s) => s.id).filter((id) => id !== row.id);
+      const requested = dto.order && dto.order >= 1 ? Math.min(dto.order, ids.length + 1) : ids.length + 1;
+      ids.splice(requested - 1, 0, row.id);
+      for (let i = 0; i < ids.length; i += 1) {
+        await tx.manualSection.update({ where: { id: ids[i] }, data: { order: i + 1 } });
+      }
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'MANUAL_SECTION_REPARENTED', module: 'USER_MANUAL', recordId: row.id,
+        oldValue: { parentId: row.parentId, titleEn: row.titleEn },
+        newValue: { parentId: target.id, order: requested },
+      }, tx);
+      return { ok: true, moved: true, parentId: target.id, order: requested };
+    });
   }
 
   // ============================================================ feedback / versions / checked
@@ -743,6 +818,18 @@ export class ManualService {
   private siblingCount(parentId: string | null) {
     return this.prisma.manualSection.count({ where: { parentId } });
   }
+
+  /** Flatten a chapter tree depth-first (chapter, page, sub-page). */
+  private flattenToc(nodes: ManualTocItem[]): ManualTocItem[] {
+    const out: ManualTocItem[] = [];
+    for (const node of nodes) {
+      out.push(node);
+      if (node.children?.length) out.push(...this.flattenToc(node.children));
+    }
+    return out;
+  }
+
+
 
   /** "Car Request" → car-request, then car-request-2, -3 … on a clash. */
   private async uniqueSlug(title: string) {

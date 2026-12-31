@@ -75,6 +75,9 @@ export default function ManualManage() {
   const [adding, setAdding] = useState<{ parentId: string | null } | null>(null);
   const [newTitleEn, setNewTitleEn] = useState('');
   const [newTitleMm, setNewTitleMm] = useState('');
+  const [moving, setMoving] = useState<Row | null>(null);
+  const [moveParentId, setMoveParentId] = useState('');
+  const [moveOrder, setMoveOrder] = useState('1');
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const [feedbackFor, setFeedbackFor] = useState<Row | null>(null);
@@ -143,6 +146,19 @@ export default function ManualManage() {
   }, [menu]);
 
   const chapters = rows.filter((r) => !r.parentId).sort(byOrder);
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  const childrenOf = (parentId: string | null) => rows.filter((r) => r.parentId === parentId).sort(byOrder);
+  const rowPath = (row: Row): string => {
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    let cur: Row | undefined = row;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      parts.unshift(titleOf(cur));
+      cur = cur.parentId ? rowById.get(cur.parentId) : undefined;
+    }
+    return parts.join(' / ');
+  };
 
   const query = q.trim().toLowerCase();
   const matchesText = (r: Row) =>
@@ -154,15 +170,33 @@ export default function ManualManage() {
     statusFilter === 'all' ||
     (statusFilter === 'published' ? r.status === 'PUBLISHED' : isStale(r.lastCheckedAt));
   const filtersActive = query.length > 0 || statusFilter !== 'all';
+  type VisibleNode = { row: Row; children: VisibleNode[] };
+  const visibleTree = (row: Row, inheritedTextMatch: boolean): VisibleNode | null => {
+    const textMatch = inheritedTextMatch || matchesText(row);
+    const children = childrenOf(row.id)
+      .map((child) => visibleTree(child, textMatch))
+      .filter((child): child is VisibleNode => child !== null);
+    if ((textMatch && matchesStatus(row)) || children.length > 0) return { row, children };
+    return null;
+  };
   const visibleChapters = chapters
-    .map((chapter) => {
-      const allPages = rows.filter((r) => r.parentId === chapter.id).sort(byOrder);
-      const chapterTextMatch = matchesText(chapter);
-      const pages = allPages.filter((p) => (chapterTextMatch || matchesText(p)) && matchesStatus(p));
-      const include = (chapterTextMatch && matchesStatus(chapter)) || pages.length > 0;
-      return { chapter, allPages, pages, include };
-    })
-    .filter((x) => x.include);
+    .map((chapter) => ({ chapter, node: visibleTree(chapter, false) }))
+    .filter((entry): entry is { chapter: Row; node: VisibleNode } => entry.node !== null);
+  const addingParent = adding?.parentId ? rowById.get(adding.parentId) : undefined;
+  const moveTargets = moving
+    ? rows.filter((r) => {
+        if (r.id === moving.id) return false;
+        const seen = new Set<string>();
+        let cur: Row | undefined = r;
+        while (cur?.parentId && !seen.has(cur.id)) {
+          if (cur.parentId === moving.id) return false;
+          seen.add(cur.id);
+          cur = rowById.get(cur.parentId);
+        }
+        return true;
+      }).sort((a, b) => rowPath(a).localeCompare(rowPath(b)) || byOrder(a, b))
+    : [];
+  const moveOrderMax = moving ? rows.filter((r) => r.parentId === moveParentId && r.id !== moving.id).length + 1 : 1;
   const clearFilters = () => {
     setQ('');
     setStatusFilter('all');
@@ -196,6 +230,31 @@ export default function ManualManage() {
     setBusy(true);
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(row.slug)}/move`, { method: 'POST', body: { direction } });
+      load();
+    } catch (e) {
+      toast((e as Error).message || 'Could not move the page', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openMove = (row: Row) => {
+    setMoveParentId(row.parentId ?? '');
+    const remaining = rows.filter((r) => r.parentId === row.parentId && r.id !== row.id).length;
+    setMoveOrder(String(Math.min(Math.max(1, row.order), remaining + 1)));
+    setMoving(row);
+  };
+
+  const moveToParent = async () => {
+    if (!moving || !moveParentId) return;
+    setBusy(true);
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(moving.slug)}/move-parent`, {
+        method: 'POST',
+        body: { parentId: moveParentId, order: Number(moveOrder) || undefined },
+      });
+      toast('Page moved');
+      setMoving(null);
       load();
     } catch (e) {
       toast((e as Error).message || 'Could not move the page', 'error');
@@ -381,12 +440,67 @@ export default function ManualManage() {
         <button type="button" role="menuitem" disabled={busy || at < 0 || at >= siblings.length - 1} onClick={() => { closeMenu(); void move(row, 'down'); }} className={itemCls}>
           ↓ Move down
         </button>
+        {row.parentId && (
+          <button type="button" role="menuitem" disabled={busy} onClick={() => { closeMenu(); openMove(row); }} className={itemCls}>
+            ↪ Move to…
+          </button>
+        )}
         <div className="my-1 border-t border-gray-100" />
         <button type="button" role="menuitem" onClick={() => { closeMenu(); setDeleting(row); }} className={`${menuItemCls} font-medium text-red-600 hover:bg-red-50 focus:bg-red-50`}>
           🗑 Delete
         </button>
       </div>,
       document.body,
+    );
+  };
+
+  const renderPageNode = (node: VisibleNode, depth: number) => {
+    const page = node.row;
+    const siblings = childrenOf(page.parentId);
+    return (
+      <li key={page.id}>
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 pr-3"
+          style={{ paddingLeft: 24 + Math.max(0, depth - 1) * 20 }}
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-sm text-gray-700">{titleOf(page)}</span>
+            {page.titleMm && page.titleMm !== page.titleEn && (
+              <span className="truncate text-xs text-gray-400">{page.titleEn}</span>
+            )}
+            <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
+              {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
+            </Badge>
+            {isStale(page.lastCheckedAt) && (
+              <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+            )}
+            {feedbackTotal(page) > 0 && (
+              <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
+            )}
+            <button
+              type="button"
+              onClick={() => openFeedback(page)}
+              className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
+              title="Issue comments"
+              aria-label={`Feedback comments for ${titleOf(page)}`}
+            >
+              💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `Issues ${page.feedbackNotHelpful}` : 'Feedback +'}
+            </button>
+          </div>
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <Button onClick={() => setEditing(page.slug)}>Edit</Button>
+            <Button variant="ghost" onClick={() => openAdd(page.id)}>
+              + Sub-page
+            </Button>
+            {rowMenuButton(page, siblings)}
+          </div>
+        </div>
+        {node.children.length > 0 && (
+          <ul className="divide-y divide-gray-50 border-t border-gray-50">
+            {node.children.map((child) => renderPageNode(child, depth + 1))}
+          </ul>
+        )}
+      </li>
     );
   };
 
@@ -472,7 +586,7 @@ export default function ManualManage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {visibleChapters.map(({ chapter, allPages, pages }) => {
+          {visibleChapters.map(({ chapter, node }) => {
             return (
               <Card key={chapter.id} className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-100 px-3 py-2.5">
@@ -510,55 +624,22 @@ export default function ManualManage() {
                   </div>
                 </div>
 
-                {pages.length === 0 ? (
-                  allPages.length === 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5 px-3 py-3 text-xs text-gray-500">
-                      <span>No pages yet —</span>
-                      <button
-                        type="button"
-                        onClick={() => openAdd(chapter.id)}
-                        className="font-medium text-blue-600 hover:underline"
-                      >
-                        + Add first page
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
-                  )
+                {childrenOf(chapter.id).length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 px-3 py-3 text-xs text-gray-500">
+                    <span>No pages yet —</span>
+                    <button
+                      type="button"
+                      onClick={() => openAdd(chapter.id)}
+                      className="font-medium text-blue-600 hover:underline"
+                    >
+                      + Add first page
+                    </button>
+                  </div>
+                ) : node.children.length === 0 ? (
+                  <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
                 ) : (
                   <ul className="divide-y divide-gray-50">
-                    {pages.map((page) => (
-                      <li key={page.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 pl-6">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-sm text-gray-700">{titleOf(page)}</span>
-                          {page.titleMm && page.titleMm !== page.titleEn && (
-                            <span className="truncate text-xs text-gray-400">{page.titleEn}</span>
-                          )}
-                          <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
-                            {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
-                          </Badge>
-                          {isStale(page.lastCheckedAt) && (
-                            <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
-                          )}
-                          {feedbackTotal(page) > 0 && (
-                            <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openFeedback(page)}
-                            className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
-                            title="Issue comments"
-                            aria-label={`Feedback comments for ${titleOf(page)}`}
-                          >
-                            💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `Issues ${page.feedbackNotHelpful}` : 'Feedback +'}
-                          </button>
-                        </div>
-                        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
-                          <Button onClick={() => setEditing(page.slug)}>Edit</Button>
-                          {rowMenuButton(page, pages)}
-                        </div>
-                      </li>
-                    ))}
+                    {node.children.map((child) => renderPageNode(child, 1))}
                   </ul>
                 )}
               </Card>
@@ -567,9 +648,65 @@ export default function ManualManage() {
         </div>
       )}
 
+      {moving && (
+        <Modal
+          title={`Move “${titleOf(moving)}”`}
+          onClose={() => setMoving(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setMoving(null)}>
+                Cancel
+              </Button>
+              <Button disabled={busy || !moveParentId} onClick={moveToParent}>
+                {busy ? 'Moving…' : 'Move page'}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">New parent</span>
+              <select
+                value={moveParentId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setMoveParentId(next);
+                  const max = rows.filter((r) => r.parentId === next && r.id !== moving.id).length + 1;
+                  setMoveOrder((cur) => String(Math.min(Math.max(1, Number(cur) || max), max)));
+                }}
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              >
+                {moveTargets.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {rowPath(target)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Position under parent</span>
+              <select
+                value={moveOrder}
+                onChange={(e) => setMoveOrder(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              >
+                {Array.from({ length: moveOrderMax }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n === moveOrderMax ? 'At the end' : `Position ${n}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-xs text-gray-500">
+              Pages can sit under a chapter or any page, at any depth.
+            </p>
+          </div>
+        </Modal>
+      )}
+
       {adding && (
         <Modal
-          title={adding.parentId ? 'New page' : 'New chapter'}
+          title={adding.parentId ? (addingParent?.parentId ? 'New sub-page' : 'New page') : 'New chapter'}
           onClose={() => setAdding(null)}
           footer={
             <div className="flex justify-end gap-2">
@@ -724,7 +861,9 @@ export default function ManualManage() {
           title={`Delete “${titleOf(deleting)}”?`}
           description={
             deleting.parentId
-              ? 'Delete this page. This cannot be undone.'
+              ? rows.some((r) => r.parentId === deleting.id)
+                ? 'This page has sub-pages. Delete or move them first.'
+                : 'Delete this page. This cannot be undone.'
               : 'Delete this chapter. Not allowed if pages remain under it.'
           }
           confirmLabel="Delete"

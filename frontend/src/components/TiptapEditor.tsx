@@ -40,6 +40,20 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const [helpOpen, setHelpOpen] = useState(false);
   const [panelPos, setPanelPos] = useState({ left: 0, top: 0 });
   const [tableClosedAt, setTableClosedAt] = useState<number | null>(null);
+  const [imagePanelOpen, setImagePanelOpen] = useState(false);
+  const [imageWidthDraft, setImageWidthDraft] = useState<number | null>(null);
+  const imageWidthDraftRef = useRef<number | null>(null);
+  const imageWidthTimerRef = useRef<number | null>(null);
+  const imageWidthRafRef = useRef<number | null>(null);
+  const pendingPreviewWidthRef = useRef<number | null>(null);
+  const [imageHeightDraft, setImageHeightDraft] = useState<string | null>(null);
+  const imageHeightDraftRef = useRef<string | null>(null);
+  const imageHeightTimerRef = useRef<number | null>(null);
+  const imageHeightRafRef = useRef<number | null>(null);
+  const pendingPreviewHeightRef = useRef<string | null>(null);
+  const placePanelRef = useRef<(() => void) | null>(null);
+  const imagePanelRef = useRef<HTMLDivElement | null>(null);
+  const flushImageDraftRef = useRef<() => void>(() => {});
   const insertImageRef = useRef<((file: File) => Promise<void>) | null>(null);
   const openLinkRef = useRef<() => void>(() => {});
 
@@ -125,6 +139,28 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     return () => { cancelled = true; mo.disconnect(); editor.off("update", onUpdate); };
   }, [editor]);
 
+  // Open the Edit image panel only after the user clicks a picture; never
+  // auto-open it on the initial selection, where it would cover neighbours.
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('figure, img')) setImagePanelOpen(true);
+    };
+    dom.addEventListener('click', onClick);
+    return () => dom.removeEventListener('click', onClick);
+  }, [editor]);
+
+  // Clear pending image draft timers when the editor closes.
+  useEffect(() => () => {
+    if (imageWidthTimerRef.current != null) window.clearTimeout(imageWidthTimerRef.current);
+    if (imageWidthRafRef.current != null) cancelAnimationFrame(imageWidthRafRef.current);
+    if (imageHeightTimerRef.current != null) window.clearTimeout(imageHeightTimerRef.current);
+    if (imageHeightRafRef.current != null) cancelAnimationFrame(imageHeightRafRef.current);
+    placePanelRef.current = null;
+  }, []);
+
   // Close the color palettes / help card on an outside click.
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -146,8 +182,11 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         setLinkOpen(false);
         setLinkError('');
         if (editor) {
-          if (editor.isActive('image')) editor.chain().focus().setTextSelection(editor.state.selection.to).run();
-          else if (editor.isActive('table')) setTableClosedAt(editor.state.selection.from);
+          if (editor.isActive('image')) {
+            flushImageDraftRef.current();
+            setImagePanelOpen(false);
+            editor.chain().focus().setTextSelection(editor.state.selection.to).run();
+          } else if (editor.isActive('table')) setTableClosedAt(editor.state.selection.from);
         }
         return;
       }
@@ -220,16 +259,53 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const selFrom = editor ? editor.state.selection.from : 0;
   const inTable = !!editor?.isActive('table');
   const imgSelected = !!editor?.isActive('image');
+  const showImagePanel = imgSelected && imagePanelOpen;
   const tableOpen = inTable && tableClosedAt !== selFrom;
+
+  useEffect(() => {
+    if (!imgSelected) {
+      setImagePanelOpen(false);
+      imageWidthDraftRef.current = null;
+      setImageWidthDraft(null);
+      imageHeightDraftRef.current = null;
+      setImageHeightDraft(null);
+    }
+  }, [imgSelected]);
+
+  // A different selection cancels any uncommitted slider draft.
+  useEffect(() => {
+    if (imageWidthTimerRef.current != null) {
+      window.clearTimeout(imageWidthTimerRef.current);
+      imageWidthTimerRef.current = null;
+    }
+    if (imageWidthRafRef.current != null) {
+      cancelAnimationFrame(imageWidthRafRef.current);
+      imageWidthRafRef.current = null;
+    }
+    pendingPreviewWidthRef.current = null;
+    imageWidthDraftRef.current = null;
+    setImageWidthDraft(null);
+    if (imageHeightTimerRef.current != null) {
+      window.clearTimeout(imageHeightTimerRef.current);
+      imageHeightTimerRef.current = null;
+    }
+    if (imageHeightRafRef.current != null) {
+      cancelAnimationFrame(imageHeightRafRef.current);
+      imageHeightRafRef.current = null;
+    }
+    pendingPreviewHeightRef.current = null;
+    imageHeightDraftRef.current = null;
+    setImageHeightDraft(null);
+  }, [selFrom]);
 
   // Place the floating panel beside the selected picture / table cell.
   useLayoutEffect(() => {
-    if (!editor || (!imgSelected && !tableOpen)) return;
+    if (!editor || (!showImagePanel && !tableOpen)) return;
     const place = () => {
       const sel = editor.state.selection;
       let node: Node | null = null;
       try {
-        if (imgSelected) {
+        if (showImagePanel) {
           node = editor.view.nodeDOM(sel.from);
         } else {
           const cellDom = editor.view.nodeDOM(selectionCell(editor.state).pos);
@@ -241,25 +317,72 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       const el = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
       if (!el) return;
       const r = el.getBoundingClientRect();
-      const W = imgSelected ? 268 : 276;
-      const H = imgSelected ? 330 : 340;
+      const W = showImagePanel ? 268 : 276;
+      const H = showImagePanel ? (imagePanelRef.current?.offsetHeight || 366) : 340;
       const M = 10;
-      let left = r.right + M;
-      if (left + W > window.innerWidth - M) {
-        left = r.left - W - M;
-        if (left < M) left = Math.max(M, Math.min(window.innerWidth - W - M, r.left));
+      let left: number;
+      let top: number;
+      if (!showImagePanel) {
+        left = r.right + M;
+        if (left + W > window.innerWidth - M) {
+          left = r.left - W - M;
+          if (left < M) left = Math.max(M, Math.min(window.innerWidth - W - M, r.left));
+        }
+        top = Math.min(Math.max(M, r.top), Math.max(M, window.innerHeight - H - M));
+      } else {
+        // Keep the panel clear of the selected photo and its neighbours.
+        const obstacles = Array.from(editor.view.dom.querySelectorAll('figure, img'))
+          .map((o) => o.getBoundingClientRect())
+          .filter((q) => q.width > 0 && q.height > 0);
+        const clampX = (x: number) => Math.max(M, Math.min(window.innerWidth - W - M, x));
+        const clampY = (y: number) => Math.max(M, Math.min(window.innerHeight - H - M, y));
+        const candidates = [
+          { left: clampX(r.right + M), top: clampY(r.top) },
+          { left: clampX(r.left - W - M), top: clampY(r.top) },
+          { left: clampX(r.left), top: clampY(r.bottom + M) },
+          { left: clampX(r.left), top: clampY(r.top - H - M) },
+          { left: M, top: M },
+          { left: clampX(window.innerWidth - W - M), top: clampY(window.innerHeight - H - M) },
+        ];
+        const overlap = (c: { left: number; top: number }) => obstacles.reduce((sum, q) => {
+          const ox = Math.max(0, Math.min(c.left + W, q.right) - Math.max(c.left, q.left));
+          const oy = Math.max(0, Math.min(c.top + H, q.bottom) - Math.max(c.top, q.top));
+          return sum + ox * oy;
+        }, 0);
+        let best = candidates[0];
+        let bestOverlap = overlap(best);
+        for (const c of candidates.slice(1)) {
+          const o = overlap(c);
+          if (o < bestOverlap) { best = c; bestOverlap = o; }
+        }
+        left = best.left;
+        top = best.top;
       }
-      const top = Math.min(Math.max(M, r.top), Math.max(M, window.innerHeight - H - M));
       setPanelPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
     };
     place();
+    placePanelRef.current = place;
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
+    editor.on('update', place);
+    editor.on('selectionUpdate', place);
+    let ro: ResizeObserver | null = null;
+    try {
+      if (showImagePanel) {
+        const node = editor.view.nodeDOM(editor.state.selection.from);
+        const el = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
+        if (el) { ro = new ResizeObserver(place); ro.observe(el); }
+      }
+    } catch { ro = null; }
     return () => {
+      placePanelRef.current = null;
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
+      editor.off('update', place);
+      editor.off('selectionUpdate', place);
+      ro?.disconnect();
     };
-  }, [editor, imgSelected, tableOpen, selFrom]);
+  }, [editor, showImagePanel, tableOpen, selFrom]);
 
   if (!editor) return <div className="word-editor-loading">Loading editor…</div>;
 
@@ -338,6 +461,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
 
   const imgAttrs = imgSelected ? editor.getAttributes('image') : {};
   const imgWidth = typeof imgAttrs.width === 'number' ? imgAttrs.width : null;
+  const imgHeight = typeof imgAttrs.height === 'number' ? imgAttrs.height : null;
   const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'none' ? imgAttrs.wrap : 'center';
   const imgCaptionTop = typeof imgAttrs.captionTop === 'string' ? imgAttrs.captionTop : '';
   const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
@@ -348,6 +472,110 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const setImg = (patch: Record<string, any>) => {
     editor.chain().focus().updateAttributes('image', patch).run();
   };
+  const selectedImageEl = (): HTMLElement | null => {
+    try {
+      const node = editor.view.nodeDOM(editor.state.selection.from);
+      return node instanceof HTMLElement ? node : (node?.parentElement ?? null);
+    } catch { return null; }
+  };
+  // Preview a width tick directly in the DOM, without a Tiptap transaction.
+  const paintImageWidth = (pct: number) => {
+    const el = selectedImageEl();
+    if (!el) return;
+    const img = (el.tagName === 'IMG' ? el : el.querySelector('img')) as HTMLImageElement | null;
+    if (!img) return;
+    img.setAttribute('width', `${pct}%`);
+    const fig = el.tagName === 'FIGURE' ? el : img.closest('figure');
+    if (fig) fig.style.width = `${pct}%`;
+    else img.style.width = `${pct}%`;
+  };
+  const previewImageWidth = (pct: number) => {
+    pendingPreviewWidthRef.current = pct;
+    if (imageWidthRafRef.current != null) return;
+    imageWidthRafRef.current = requestAnimationFrame(() => {
+      imageWidthRafRef.current = null;
+      const next = pendingPreviewWidthRef.current;
+      if (next == null) return;
+      paintImageWidth(next);
+      placePanelRef.current?.();
+    });
+  };
+  const commitImageWidth = (pctParam?: number) => {
+    if (imageWidthTimerRef.current != null) {
+      window.clearTimeout(imageWidthTimerRef.current);
+      imageWidthTimerRef.current = null;
+    }
+    const pct = pctParam ?? imageWidthDraftRef.current;
+    if (pct == null) return;
+    imageWidthDraftRef.current = null;
+    pendingPreviewWidthRef.current = null;
+    if (imageWidthRafRef.current != null) {
+      cancelAnimationFrame(imageWidthRafRef.current);
+      imageWidthRafRef.current = null;
+    }
+    setImageWidthDraft(null);
+    if (editor.getAttributes('image').width === pct) return;
+    editor.chain().updateAttributes('image', { width: pct }).run();
+  };
+  // Preview / commit a fixed height (40-1200 px) the same way as width.
+  const paintImageHeight = (raw: string) => {
+    const el = selectedImageEl();
+    if (!el) return;
+    const img = (el.tagName === 'IMG' ? el : el.querySelector('img')) as HTMLImageElement | null;
+    if (!img) return;
+    const trimmed = raw.trim();
+    const px = Number(trimmed);
+    if (trimmed === '') {
+      img.style.removeProperty('height');
+      img.style.removeProperty('object-fit');
+    } else if (Number.isInteger(px) && px >= 40 && px <= 1200) {
+      img.style.height = `${px}px`;
+      img.style.objectFit = 'cover';
+    }
+  };
+  const previewImageHeight = (raw: string) => {
+    pendingPreviewHeightRef.current = raw;
+    if (imageHeightRafRef.current != null) return;
+    imageHeightRafRef.current = requestAnimationFrame(() => {
+      imageHeightRafRef.current = null;
+      const next = pendingPreviewHeightRef.current;
+      if (next == null) return;
+      paintImageHeight(next);
+      placePanelRef.current?.();
+    });
+  };
+  const commitImageHeight = (rawParam?: string, fromBlur = false) => {
+    if (imageHeightTimerRef.current != null) {
+      window.clearTimeout(imageHeightTimerRef.current);
+      imageHeightTimerRef.current = null;
+    }
+    const raw = rawParam !== undefined ? rawParam : imageHeightDraftRef.current;
+    if (raw == null) return;
+    const trimmed = raw.trim();
+    let nextHeight: number | null = null;
+    if (trimmed !== '') {
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n < 40 || n > 1200) {
+        if (fromBlur) {
+          imageHeightDraftRef.current = null;
+          setImageHeightDraft(null);
+        }
+        return;
+      }
+      nextHeight = n;
+    }
+    pendingPreviewHeightRef.current = null;
+    if (imageHeightRafRef.current != null) {
+      cancelAnimationFrame(imageHeightRafRef.current);
+      imageHeightRafRef.current = null;
+    }
+    imageHeightDraftRef.current = null;
+    setImageHeightDraft(null);
+    const current = typeof editor.getAttributes('image').height === 'number' ? editor.getAttributes('image').height : null;
+    if (current === nextHeight) return;
+    editor.chain().updateAttributes('image', { height: nextHeight }).run();
+  };
+  flushImageDraftRef.current = () => { commitImageWidth(); commitImageHeight(); };
   // Select every cell in the current row or column so TableKit's mergeCells
   // can merge it into one cell (rowspan/colspan is computed by the command).
   // Merge the current cell with the cell directly to its right / below it.
@@ -623,8 +851,9 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         </div>
       )}
 
-      {imgSelected && (
+      {showImagePanel && (
         <div
+          ref={imagePanelRef}
           className="word-float word-photo"
           role="dialog"
           aria-label="Image controls"
@@ -636,7 +865,12 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
               type="button"
               aria-label="Close panel"
               title="Close"
-              onClick={() => editor.chain().focus().setTextSelection(editor.state.selection.to).run()}
+              onClick={() => {
+                commitImageWidth();
+                commitImageHeight();
+                setImagePanelOpen(false);
+                editor.chain().focus().setTextSelection(editor.state.selection.to).run();
+              }}
             >
               ×
             </button>
@@ -648,13 +882,71 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 type="range"
                 min={10}
                 max={100}
-                step={5}
-                value={imgWidth ?? 100}
+                step={1}
+                value={imageWidthDraft ?? imgWidth ?? 100}
                 aria-label="Image width slider"
-                title="Image width (%): 10-100, step 5"
-                onChange={(e) => editor.commands.updateAttributes('image', { width: Number(e.target.value) })}
+                title="Image width (%): 10-100, step 1"
+                onChange={(e) => {
+                  const pct = Number(e.target.value);
+                  setImageWidthDraft(pct);
+                  imageWidthDraftRef.current = pct;
+                  previewImageWidth(pct);
+                  if (imageWidthTimerRef.current != null) window.clearTimeout(imageWidthTimerRef.current);
+                  imageWidthTimerRef.current = window.setTimeout(() => {
+                    imageWidthTimerRef.current = null;
+                    commitImageWidth(pct);
+                  }, 150);
+                }}
+                onPointerUp={(e) => commitImageWidth(Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commitImageWidth(Number((e.target as HTMLInputElement).value))}
+                onBlur={() => commitImageWidth()}
               />
-              <b>{imgWidth !== null ? `${imgWidth}%` : 'Auto'}</b>
+              <b>{(imageWidthDraft ?? imgWidth) !== null ? `${imageWidthDraft ?? imgWidth}%` : 'Auto'}</b>
+            </div>
+          </label>
+          <label className="word-float-field">
+            <span>Height (px)</span>
+            <div className="word-range-row">
+              <input
+                type="number"
+                min={40}
+                max={1200}
+                step={1}
+                value={imageHeightDraft ?? (imgHeight != null ? String(imgHeight) : '')}
+                placeholder="Auto"
+                aria-label="Image height (px)"
+                title="Image height in pixels: 40-1200 (empty = Auto)"
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setImageHeightDraft(raw);
+                  imageHeightDraftRef.current = raw;
+                  previewImageHeight(raw);
+                  if (imageHeightTimerRef.current != null) window.clearTimeout(imageHeightTimerRef.current);
+                  imageHeightTimerRef.current = window.setTimeout(() => {
+                    imageHeightTimerRef.current = null;
+                    commitImageHeight(raw);
+                  }, 150);
+                }}
+                onBlur={() => commitImageHeight(undefined, true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitImageHeight(undefined, true);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setImageHeightDraft('');
+                  imageHeightDraftRef.current = '';
+                  previewImageHeight('');
+                  commitImageHeight('');
+                }}
+                title="Original height (Auto)"
+              >
+                Auto
+              </button>
             </div>
           </label>
           <div className="word-float-field">
@@ -698,7 +990,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             />
           </label>
           <div className="word-float-actions">
-            <button type="button" onClick={() => setImg({ width: null, wrap: 'center' })} title="Reset to original size">Reset</button>
+            <button type="button" onClick={() => setImg({ width: null, height: null, wrap: 'center' })} title="Reset to original size">Reset</button>
             <button type="button" onClick={() => setImg({ wrap: 'center' })} title="Center image">Center</button>
             <button type="button" className="danger" onClick={() => editor.chain().focus().deleteSelection().run()} title="Delete image">Delete</button>
           </div>

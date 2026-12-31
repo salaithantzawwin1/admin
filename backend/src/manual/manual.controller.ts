@@ -34,6 +34,11 @@ class MoveSectionDto {
   @IsIn(['up', 'down']) direction!: 'up' | 'down';
 }
 
+class MoveParentSectionDto {
+  @IsUUID() parentId!: string;
+  @IsOptional() @IsInt() @Min(1) order?: number;
+}
+
 /**
  * Reading needs no permission: the JwtAuthGuard already limits these routes to
  * a signed-in session. Every write needs `manual.manage`.
@@ -139,6 +144,12 @@ export class ManualController {
   @Post('manage/sections/:slug/move')
   move(@Req() req, @Param('slug') slug: string, @Body() dto: MoveSectionDto) {
     return this.manual.move(slug, dto.direction, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections/:slug/move-parent')
+  moveParent(@Req() req, @Param('slug') slug: string, @Body() dto: MoveParentSectionDto) {
+    return this.manual.moveParent(slug, dto, this.actor(req));
   }
 
   /**

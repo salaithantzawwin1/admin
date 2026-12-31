@@ -257,13 +257,14 @@ async function main() {
   const child = await svc.create({ titleEn: 'Car Request Web', parentId: 'c2' }, actor);
   check(child.slug === 'car-request-web-2', 'a clashing slug gets a suffix');
   check(child.order === 3, 'a page is ordered inside its chapter');
-  let nested = false;
-  try {
-    await svc.create({ titleEn: 'Too deep', parentId: child.id }, actor);
-  } catch (e) {
-    nested = /chapter/i.test((e as Error).message);
-  }
-  check(nested, 'a page cannot contain pages');
+  const grandchild = await svc.create({ titleEn: 'Sub page Under Child', parentId: child.id }, actor);
+  check(grandchild.slug === 'sub-page-under-child', 'a page can contain a sub-page');
+  check(grandchild.parentId === child.id && grandchild.order === 1, 'the sub-page is ordered under its page');
+  await svc.update(child.slug, { status: 'PUBLISHED' }, actor);
+  await svc.update(grandchild.slug, { status: 'PUBLISHED' }, actor);
+  const deeper = await svc.create({ titleEn: 'Deeper page', parentId: grandchild.id }, actor);
+  check(deeper.parentId === grandchild.id, 'a sub-page can contain another page');
+  await svc.remove(deeper.slug, actor);
   let tooShort = false;
   try {
     await svc.create({ titleEn: 'ab' }, actor);
@@ -290,12 +291,12 @@ async function main() {
 
   const layout = await svc.update(
     'car-request',
-    { bodyJson: { type: 'doc', content: [{ type: 'image', attrs: { attachmentId: '3f7c2b1a-1111-4222-8333-444455556666', alt: 'Figure 1', width: 50, wrap: 'left', caption: 'Below text', captionTop: 'Above text' } }] } },
+    { bodyJson: { type: 'doc', content: [{ type: 'image', attrs: { attachmentId: '3f7c2b1a-1111-4222-8333-444455556666', alt: 'Figure 1', width: 50, height: 160, wrap: 'left', caption: 'Below text', captionTop: 'Above text' } }] } },
     actor,
   );
   check(layout.ok === true && edited.bodyHtml.includes('Above text'), 'image text above survives sanitizing');
   check(edited.bodyHtml.includes('<figcaption>Below text</figcaption>'), 'image caption below survives sanitizing');
-  check(edited.bodyHtml.includes('float: left') && edited.bodyHtml.includes('width: 50%'), 'image wrap and width survive sanitizing');
+  check(edited.bodyHtml.includes('float: left') && edited.bodyHtml.includes('width: 50%') && edited.bodyHtml.includes('height: 160px'), 'image wrap, width and height survive sanitizing');
 
   let otherPageRejected = false;
   try {
@@ -333,6 +334,32 @@ async function main() {
   check(noop.moved === true, 'moving back up works');
   const atTop = await svc.move('introduction', 'up', actor);
   check(atTop.moved === false, 'moving the first chapter up is a no-op');
+
+  // ---------- reparent (Option B sub-pages) ----------
+  const moved = await svc.moveParent('car-request-telegram', { parentId: child.id, order: 2 }, actor);
+  const movedRow = ROWS.find((r) => r.slug === 'car-request-telegram')!;
+  check(moved.ok === true && movedRow.parentId === child.id, 'moveParent changes the parent to a page');
+  check(movedRow.order === 2, 'the moved page lands at the requested order');
+  const oldSiblings = ROWS.filter((r) => r.parentId === 'c2').sort((a, b) => a.order - b.order);
+  check(oldSiblings.every((r, i) => r.order === i + 1), 'old siblings keep contiguous 1..n order');
+  const newSiblings = ROWS.filter((r) => r.parentId === child.id).sort((a, b) => a.order - b.order);
+  check(newSiblings.length === 2 && newSiblings[1].slug === 'car-request-telegram', 'new siblings are reordered 1..n');
+  check(logged.some((l) => l.action === 'MANUAL_SECTION_REPARENTED'), 'reparent is audited');
+
+  const nestedPage = await svc.bySlug('car-request-telegram');
+  check(nestedPage.chapter?.slug === 'car-request', 'a sub-page still reports the root chapter');
+  check(nestedPage.prev?.slug === 'sub-page-under-child', 'prev/next follows depth-first reading order');
+  const subHits = await svc.search('Sub page Under Child');
+  check(subHits[0]?.chapter === 'Car Request / Car Request Web', 'search labels the full ancestor path');
+
+  let selfMove = false;
+  try { await svc.moveParent('car-request-telegram', { parentId: movedRow.id }, actor); } catch (e) { selfMove = /under itself/i.test((e as Error).message); }
+  check(selfMove, 'a page cannot move under itself');
+  let cycleMove = false;
+  try { await svc.moveParent(child.slug, { parentId: movedRow.id }, actor); } catch (e) { cycleMove = /sub-page/i.test((e as Error).message); }
+  check(cycleMove, 'a page cannot move under its own descendant');
+  const deeperMove = await svc.moveParent('introduction', { parentId: grandchild.id, order: 1 }, actor);
+  check(deeperMove.ok === true && ROWS.find((r) => r.slug === 'introduction')?.parentId === grandchild.id, 'a page can move under a sub-page');
 
   // ---------- screenshot upload (manual.manage only) ----------
   const shot = await svc.uploadScreenshot('car-request', { originalname: 'figure-1.png', mimetype: 'image/png' }, actor);

@@ -89,9 +89,15 @@ const prisma: any = {
   const imgDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a' } }] }, SECTION_ID, prisma);
   check(imgDoc.content[0].attrs.attachmentId === ATT_ID, 'owned image passes');
 
-  const layoutDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a', width: 50, wrap: 'left', caption: 'below', captionTop: 'above' } }] }, SECTION_ID, prisma);
+  const layoutDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a', width: 50, height: 160, wrap: 'left', caption: 'below', captionTop: 'above' } }] }, SECTION_ID, prisma);
   check(layoutDoc.content[0].attrs.captionTop === 'above' && layoutDoc.content[0].attrs.caption === 'below', 'image text above/below passes validation');
-  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, width: 33 } }] }, SECTION_ID, prisma), 'bad image width rejected');
+  const fracDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, width: 33, height: 160 } }] }, SECTION_ID, prisma);
+  check(fracDoc.content[0].attrs.width === 33 && fracDoc.content[0].attrs.height === 160, '1% step width and height pass validation');
+  const fracHtml = generateHTML(fracDoc, createExtensions());
+  check(fracHtml.includes('width: 33%') && fracHtml.includes('height: 160px') && fracHtml.includes('object-fit: cover'), '33% width and height render');
+  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, width: 33.5 } }] }, SECTION_ID, prisma), 'fractional image width rejected');
+  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, width: 9 } }] }, SECTION_ID, prisma), 'out-of-range image width rejected');
+  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, height: 20 } }] }, SECTION_ID, prisma), 'out-of-range image height rejected');
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, wrap: 'sideways' } }] }, SECTION_ID, prisma), 'bad image wrap rejected');
 
   await throwsAsync(() => validateBodyJson({ type: 'paragraph', content: [{ type: 'text', text: 'x' }] }, SECTION_ID, prisma), 'non-doc root rejected');
@@ -100,7 +106,7 @@ const prisma: any = {
   const html = generateHTML(valid, createExtensions());
   check(typeof html === 'string' && html.includes('hi'), 'generateHTML produces html');
   const layoutHtml = generateHTML(layoutDoc, createExtensions());
-  check(layoutHtml.includes('float: left') && layoutHtml.includes('width: 50%'), 'image wrap and width render');
+  check(layoutHtml.includes('float: left') && layoutHtml.includes('width: 50%') && layoutHtml.includes('height: 160px'), 'image wrap, width and height render');
   check(layoutHtml.includes('<div>above</div>'), 'image text above renders');
   check(layoutHtml.includes('<figcaption>below</figcaption>'), 'image caption below renders');
 

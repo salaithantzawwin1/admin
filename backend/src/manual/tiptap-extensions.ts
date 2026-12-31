@@ -137,8 +137,17 @@ const UUID_RE = /\/api\/attachments\/([0-9a-fA-F-]{36})\/download/;
 
 function parsePct(v: unknown): number | null {
   const raw = String(v ?? '').trim().replace(/%$/, '');
+  if (!/^\d+$/.test(raw)) return null;
   const n = parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 10 && n <= 100 && n % 5 === 0 ? n : null;
+  return n >= 10 && n <= 100 ? n : null;
+}
+
+/** Saved picture height in pixels (40…1200), or null for automatic height. */
+function parseHeight(v: unknown): number | null {
+  const raw = String(v ?? '').trim().replace(/px$/i, '');
+  if (!/^\d+$/.test(raw)) return null;
+  const n = parseInt(raw, 10);
+  return n >= 40 && n <= 1200 ? n : null;
 }
 
 function parseWrap(v: unknown): 'left' | 'center' | 'right' | 'none' | null {
@@ -159,6 +168,7 @@ export const AttachmentImage = Image.extend({
       attachmentId: { default: null },
       alt: { default: null },
       width: { default: null },
+      height: { default: null },
       wrap: { default: null },
       caption: { default: null },
       captionTop: { default: null },
@@ -167,6 +177,7 @@ export const AttachmentImage = Image.extend({
   renderHTML({ HTMLAttributes }) {
     const id = HTMLAttributes.attachmentId;
     const width = parsePct(HTMLAttributes.width);
+    const height = parseHeight(HTMLAttributes.height);
     const wrap = parseWrap(HTMLAttributes.wrap);
     const caption = typeof HTMLAttributes.caption === 'string' ? HTMLAttributes.caption.trim() : '';
     const captionTop = typeof HTMLAttributes.captionTop === 'string' ? HTMLAttributes.captionTop.trim() : '';
@@ -175,7 +186,8 @@ export const AttachmentImage = Image.extend({
       alt: HTMLAttributes.alt || '',
     };
     if (width) imgAttrs.width = `${width}%`;
-    if (!width && !wrap && !caption && !captionTop) return ['img', imgAttrs];
+    if (height) imgAttrs.style = `height: ${height}px; object-fit: cover`;
+    if (!width && !height && !wrap && !caption && !captionTop) return ['img', imgAttrs];
     const style: string[] = [];
     if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
     // "none" = its own row, left aligned (the reader CSS honours text-align: left on figure).
@@ -207,12 +219,16 @@ export const AttachmentImage = Image.extend({
                 : 'center';
           const figWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1];
           const width = parsePct(img.getAttribute('width')) ?? parsePct(figWidth);
+          const imgStyle = (img.getAttribute('style') || '').toLowerCase();
+          const height = parseHeight(img.getAttribute('height'))
+            ?? parseHeight(/height\s*:\s*(\d{1,4})\s*px\b/.exec(imgStyle)?.[1]);
           const caption = (el.querySelector?.('figcaption')?.textContent || '').trim() || null;
           const captionTop = (el.querySelector?.('div')?.textContent || '').trim() || null;
           return {
             attachmentId: m[1],
             alt: img.getAttribute('alt'),
             width,
+            height,
             wrap,
             caption,
             captionTop,
@@ -223,10 +239,13 @@ export const AttachmentImage = Image.extend({
         tag: 'img[src]',
         getAttrs: (el: any) => {
           const m = UUID_RE.exec(el.getAttribute('src') || '');
+          const style = (el.getAttribute('style') || '').toLowerCase();
           return {
             attachmentId: m ? m[1] : null,
             alt: el.getAttribute('alt'),
             width: parsePct(el.getAttribute('width')),
+            height: parseHeight(el.getAttribute('height'))
+              ?? parseHeight(/height\s*:\s*(\d{1,4})\s*px\b/.exec(style)?.[1]),
             wrap: null,
             caption: null,
             captionTop: null,

@@ -30,7 +30,7 @@ export const NODE_ATTRS: Record<string, Set<string>> = {
   orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
   link: new Set(['href', 'target', 'rel', 'class', 'title']),
-  image: new Set(['attachmentId', 'alt', 'width', 'wrap', 'caption', 'captionTop']),
+  image: new Set(['attachmentId', 'alt', 'width', 'height', 'wrap', 'caption', 'captionTop']),
   tableCell: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
   tableHeader: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
 };
@@ -142,8 +142,14 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
       if (attrs.alt !== undefined && typeof attrs.alt !== 'string') attrs.alt = String(attrs.alt ?? '').slice(0, 200);
       if (attrs.width !== undefined && attrs.width !== null) {
         const w = attrs.width;
-        if (typeof w !== 'number' || !Number.isFinite(w) || w < 10 || w > 100 || w % 5 !== 0) {
-          throw new BadRequestException('image width must be 10-100 in steps of 5');
+        if (typeof w !== 'number' || !Number.isInteger(w) || w < 10 || w > 100) {
+          throw new BadRequestException('image width must be an integer 10-100');
+        }
+      }
+      if (attrs.height !== undefined && attrs.height !== null) {
+        const h = attrs.height;
+        if (typeof h !== 'number' || !Number.isInteger(h) || h < 40 || h > 1200) {
+          throw new BadRequestException('image height must be an integer 40-1200');
         }
       }
       if (attrs.wrap !== undefined && attrs.wrap !== null) {

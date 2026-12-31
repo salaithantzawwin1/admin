@@ -232,66 +232,22 @@ html::-webkit-scrollbar-thumb:hover {
    floated pictures). Centred box, so a narrow QR sits in the middle instead
    of hugging the left edge. */
 
-/* Saved <img width> percents must beat the generic figure rules above. */
-.rich-content figure > img[width="10%"] { width: 10% !important; }
-.rich-content figure > img[width="15%"] { width: 15% !important; }
-.rich-content figure > img[width="20%"] { width: 20% !important; }
-.rich-content figure > img[width="25%"] { width: 25% !important; }
-.rich-content figure > img[width="30%"] { width: 30% !important; }
-.rich-content figure > img[width="35%"] { width: 35% !important; }
-.rich-content figure > img[width="40%"] { width: 40% !important; }
-.rich-content figure > img[width="45%"] { width: 45% !important; }
-.rich-content figure > img[width="50%"] { width: 50% !important; }
-.rich-content figure > img[width="55%"] { width: 55% !important; }
-.rich-content figure > img[width="60%"] { width: 60% !important; }
-.rich-content figure > img[width="65%"] { width: 65% !important; }
-.rich-content figure > img[width="70%"] { width: 70% !important; }
-.rich-content figure > img[width="75%"] { width: 75% !important; }
-.rich-content figure > img[width="80%"] { width: 80% !important; }
-.rich-content figure > img[width="85%"] { width: 85% !important; }
-.rich-content figure > img[width="90%"] { width: 90% !important; }
-.rich-content figure > img[width="95%"] { width: 95% !important; }
-.rich-content figure > img[width="100%"] { width: 100% !important; }
-
-.rich-content figure:has(> img[width]) { width: fit-content !important; max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }
-/* Floated figures: text wraps beside them. The shrink-wrap rule above would
-   centre any figure carrying a width attribute, so floated ones opt out —
-   otherwise the following paragraph starts under the picture, not beside it. */
+/* Saved widths use any integer 10-100% step. The editor writes the width on
+   the figure's saved inline style (and on the <img> as a fallback), so the
+   picture fills its figure without one CSS rule per percentage. */
+.rich-content figure:has(> img[width]) { max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }
+/* Floated figures: text wraps beside them. */
 .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 0 !important; margin-right: 0 !important; }
 .rich-content figure[style*="float: left"]:has(> img[width]) { margin-right: 1.75em !important; }
 .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 1.75em !important; }
-/* A floated figure must shrink to its picture: the width-fit rule above makes
-   it as wide as the caption text, which pushes following text below it. */
 .rich-content figure[style*="float: left"] > img[width], .rich-content figure[style*="float: right"] > img[width] { margin-left: 0 !important; margin-right: 0 !important; }
-.rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: fit-content !important; max-width: 100% !important; }
-
-/* Floated figure width: the saved % is the FIGURE's share of the text
-   column (a % on the <img> inside a shrink-to-fit float resolves
-   against the picture's intrinsic width, making the float huge). */
-.rich-content figure[style*="float"]:has(> img[width="10%"]) { width: 10% !important; }
-.rich-content figure[style*="float"]:has(> img[width="15%"]) { width: 15% !important; }
-.rich-content figure[style*="float"]:has(> img[width="20%"]) { width: 20% !important; }
-.rich-content figure[style*="float"]:has(> img[width="25%"]) { width: 25% !important; }
-.rich-content figure[style*="float"]:has(> img[width="30%"]) { width: 30% !important; }
-.rich-content figure[style*="float"]:has(> img[width="35%"]) { width: 35% !important; }
-.rich-content figure[style*="float"]:has(> img[width="40%"]) { width: 40% !important; }
-.rich-content figure[style*="float"]:has(> img[width="45%"]) { width: 45% !important; }
-.rich-content figure[style*="float"]:has(> img[width="50%"]) { width: 50% !important; }
-.rich-content figure[style*="float"]:has(> img[width="55%"]) { width: 55% !important; }
-.rich-content figure[style*="float"]:has(> img[width="60%"]) { width: 60% !important; }
-.rich-content figure[style*="float"]:has(> img[width="65%"]) { width: 65% !important; }
-.rich-content figure[style*="float"]:has(> img[width="70%"]) { width: 70% !important; }
-.rich-content figure[style*="float"]:has(> img[width="75%"]) { width: 75% !important; }
-.rich-content figure[style*="float"]:has(> img[width="80%"]) { width: 80% !important; }
-.rich-content figure[style*="float"]:has(> img[width="85%"]) { width: 85% !important; }
-.rich-content figure[style*="float"]:has(> img[width="90%"]) { width: 90% !important; }
-.rich-content figure[style*="float"]:has(> img[width="95%"]) { width: 95% !important; }
+.rich-content figure[style*="width"]:has(> img[width]) > img,
+.rich-content figure[style*="float"]:has(> img[width]) > img { width: 100% !important; }
 /* A floated 100% figure must not take the whole column (the old upload
    default made every "align left" picture huge). Cap it at the float cap
    used above; an explicit slider choice replaces the attribute, so this
    only touches pictures saved before that fix. */
 .rich-content figure[style*="float"]:has(> img[width="100%"]) { width: 45% !important; }
-.rich-content figure[style*="float"]:has(> img[width]) > img { width: 100% !important; }
 
 @media (max-width: 767px) {
   .rich-content figure[style*="float: left"], .rich-content figure[style*="float: right"] {
