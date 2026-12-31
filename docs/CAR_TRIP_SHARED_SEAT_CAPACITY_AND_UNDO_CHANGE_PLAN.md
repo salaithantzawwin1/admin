@@ -341,10 +341,15 @@ No Prisma schema/migration files are planned. No environment/config change is pl
   - restore Testing baseline fixtures/messages.
 - Run full gate (including new suites); record evidence in docs.
 
-### Stage 6 — Production rollout (only after explicit approval; not now)
+### Stage 6 — Production rollout — A DEPLOYED (`8ed4abb`, 2026-12-31); B not implemented / not deployed
 
-- Backup DB + uploads with the documented Production deploy script; migration dry-run (expect 0 migrations); deploy; verify build/provenance, health/UI, parity/SSE, gate; rollback target = current Production build at that time (`7cdef32` at plan date) if needed.
-- After rollout, record the implementation/deploy evidence in `CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §21.4/§22.4 (or a follow-up status section).
+- **A — Shared-trip seat capacity warning: DEPLOYED on Production `:80` as build `8ed4abb` (2026-12-31).** Commits `3408e8b` (warning-only feature) and `8ed4abb` (review cleanup: JSDoc placement, unused `seat-preview` `driverId` removed, `shareCandidates` trimmed to the warning only; details come from preview). Testing `:8030` build `3408e8b` browser checks passed for preview, live share, and reassign dialog warnings; actions stayed unblocked and fixtures were removed. Testing remains `3408e8b`.
+- **Backup:** `/opt/admin/backups/ams-prod_2026-12-31_073719.sql.gz` (127 tables, 1.4M; SHA-256 `4a24a2511d74a1ecce6c12f98a2b9d4083552107989a11cd84377361467acb88`) and `/opt/admin/backups/ams-uploads_2026-12-31_073719.tgz` (423 files, 58M; SHA-256 `5816a6424a36d620de23ef2a186e39824e8b7a3aaa95811066dce37d45f6e8ed`).
+- **Migration dry-run:** `0` changed migration/Prisma files in `7cdef32..8ed4abb`; `prisma migrate status` 176 migrations up to date before and after.
+- **Deploy command/log:** `ROLLBACK_COMMIT=7cdef32 bash scripts/server/deploy-prod.sh` exit `0`; log `/opt/admin/backups/deploy-prod_20261231_shared-seat_8ed4abb.log`; rollback target `7cdef32`, Rollback A not used.
+- **Verification:** night gate `170/170` suites; backend/frontend provenance and `/api/build` = `8ed4abb`; uploads mount guard OK; health `status: ok`, `db: up`, uploads ok (423 files / 170 dbRefs); odoStatus parity PASS; SSE auth PASS; Production UI header `Production · build 8ed4abb`; `/build.txt` `8ed4abb`; unauthenticated `seat-preview` returned 401.
+- **Evidence recorded:** `CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §21.4 and end-of-file status entry (commit `6368c58`).
+- **B — Admin-only undo driver/vehicle change:** not implemented and not deployed; Stages 3–4 remain future work.
 
 ---
 
