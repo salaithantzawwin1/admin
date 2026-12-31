@@ -242,7 +242,12 @@ export class FerryService {
       }
       where.status = filter.status as FerryStatus;
     }
-    if (filter.autoReleased === '1' || filter.autoReleased === 'true') where.autoReleasedAt = { not: null };
+    if (filter.autoReleased === '1' || filter.autoReleased === 'true') {
+      // Only trips still waiting for the missing end: a completed auto-released
+      // trip keeps autoReleasedAt for history but is CLOSED, not missing end.
+      where.status = 'CANCELLED';
+      where.autoReleasedAt = { not: null };
+    }
     if (filter.driverId) where.driverId = filter.driverId;
     if (filter.vehicleId) where.vehicleId = filter.vehicleId;
     if (filter.from || filter.to) {
