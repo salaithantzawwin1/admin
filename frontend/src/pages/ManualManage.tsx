@@ -72,6 +72,10 @@ const titleOf = (r: Row) => r.titleMm || r.titleEn;
 const feedbackTotal = (r: Row) => (r.feedbackHelpful ?? 0) + (r.feedbackNotHelpful ?? 0);
 
 type ManageTab = 'pages' | 'reminders' | 'insights';
+type StatusFilter = 'all' | 'published' | 'stale' | 'never' | 'old';
+type SortMode = 'order' | 'oldest' | 'newest';
+const STATUS_FILTERS: readonly StatusFilter[] = ['all', 'published', 'stale', 'never', 'old'];
+const SORT_MODES: readonly SortMode[] = ['order', 'oldest', 'newest'];
 const MANAGE_TABS: { key: ManageTab; label: string }[] = [
   { key: 'pages', label: 'Pages' },
   { key: 'reminders', label: 'Review reminders' },
@@ -89,14 +93,29 @@ export default function ManualManage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const activeTab: ManageTab = tabParam === 'reminders' || tabParam === 'insights' ? tabParam : 'pages';
+  const rawStatus = searchParams.get('status');
+  const statusFilter: StatusFilter = STATUS_FILTERS.includes(rawStatus as StatusFilter) ? (rawStatus as StatusFilter) : 'all';
+  const rawSort = searchParams.get('sort');
+  const sortMode: SortMode = SORT_MODES.includes(rawSort as SortMode) ? (rawSort as SortMode) : 'order';
+  const q = searchParams.get('q') ?? '';
+  const updatePageParams = useCallback((updates: Record<string, string | null>) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+      }
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const setQ = (value: string) => updatePageParams({ q: value });
+  const setStatusFilter = (value: StatusFilter) => updatePageParams({ status: value === 'all' ? null : value });
+  const setSortMode = (value: SortMode) => updatePageParams({ sort: value === 'order' ? null : value });
   const tabRefs = useRef<Record<ManageTab, HTMLButtonElement | null>>({ pages: null, reminders: null, insights: null });
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [q, setQ] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale' | 'never' | 'old'>('all');
-  const [sortMode, setSortMode] = useState<'order' | 'oldest' | 'newest'>('order');
   const [insights, setInsights] = useState<Insights | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(true);
   const [menu, setMenu] = useState<{ row: Row; siblings: Row[]; x: number; y: number } | null>(null);
@@ -257,8 +276,7 @@ export default function ManualManage() {
     : [];
   const moveOrderMax = moving ? rows.filter((r) => r.parentId === moveParentId && r.id !== moving.id).length + 1 : 1;
   const clearFilters = () => {
-    setQ('');
-    setStatusFilter('all');
+    updatePageParams({ q: null, status: null });
   };
 
   const setActiveTab = (tab: ManageTab) => {
@@ -286,8 +304,12 @@ export default function ManualManage() {
   };
 
   const showStalePages = () => {
-    setStatusFilter('stale');
-    setActiveTab('pages');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.set('status', 'stale');
+      return next;
+    }, { replace: true });
     requestAnimationFrame(() => tabRefs.current.pages?.focus());
   };
 
