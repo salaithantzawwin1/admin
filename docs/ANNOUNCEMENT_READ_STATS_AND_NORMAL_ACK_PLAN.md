@@ -2,8 +2,8 @@
 
 Date: 2027-01-01 (UTC)
 Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`), then **Production `:80`** (`http://192.168.100.117/`) on 2027-01-01.
-Production `:80`: deployed from commit `823829b` (see Section 5.2); latest Production deploy is recorded in Section 5.4.
-Status: All code committed and pushed to `origin main` (`e3f014d` → `823829b` → `41fe0f2`); Testing `:8030` deployed `41fe0f2` (see Section 5.3). Remaining open recommendations are listed in Section 4.
+Production `:80`: **deployed from commit `1eb341b`** (build includes `41fe0f2`; see Section 5.4); no schema, DB or config change.
+Status: All code committed and pushed to `origin main` (`e3f014d` → `823829b` → `41fe0f2`, docs through `1eb341b`); Testing `:8030` deployed `41fe0f2` (Section 5.3), Production `:80` deployed `1eb341b` (Section 5.4), verified with temporary fixtures and fixtures cleaned. Remaining open recommendations are listed in Section 4.
 
 ## 1. Request / Scope
 
@@ -202,7 +202,7 @@ These were identified while reviewing the Announcements module after the request
 | Low | **FIXED in `41fe0f2`** — **Read stats is a snapshot while open.** A small refresh button in the Read stats header reloads counts while keeping old numbers and filters; disabled and spinning while fetching. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
 | Low | **FIXED in `41fe0f2`** — **Label / comment consistency.** Form label, help text and comments now use "Acknowledge button" and `requiresAck notices — Normal opted in, or IMPORTANT/URGENT/EMERGENCY`; employee labels unchanged. | `Announcements.tsx` interface comment and form checkbox label. |
 | Low | **Focus on modal open.** The focus trap focuses the close `×` first, showing the blue focus-visible ring immediately on open. Acceptable for a11y and tested; alternatively focus the dialog heading or active tab and keep the ring for keyboard navigation. | `ReadStatsModal` uses `useFocusTrap`. |
-| Release | **FIXED — committed, pushed and deployed.** Working tree committed in `e3f014d` (read stats redesign + optional Normal ack), `44f98c8` / `06c8ae4`, `0b05b68`, `823829b`, and `41fe0f2` (dept acked suffix, Read stats refresh, wording/comment alignment, one-row people filters), with docs records updated alongside. Testing `:8030` runs `41fe0f2`; Production `:80` deploy state is recorded in Section 5.4. | `git status` clean; `/api/build` Testing `41fe0f2`. |
+| Release | **FIXED — committed, pushed and deployed.** Working tree committed in `e3f014d` (read stats redesign + optional Normal ack), `44f98c8` / `06c8ae4`, `0b05b68`, `823829b`, and `41fe0f2` (dept acked suffix, Read stats refresh, wording/comment alignment, one-row people filters), with docs records updated alongside. Testing `:8030` runs `41fe0f2`; Production `:80` runs `1eb341b` (includes `41fe0f2`; deployed 2027-01-01 16:08 UTC, rollback target `823829b`, see Section 5.4). | `git status` clean; `/api/build` Testing `41fe0f2`, Production `1eb341b`. |
 
 ## 5. Deploy Record
 
@@ -264,6 +264,23 @@ These were identified while reviewing the Announcements module after the request
 | Logs | `/tmp/ann-onerow-deploy.log` on server |
 | Production `:80` | Untouched by this step; still `823829b` until Section 5.4 |
 
+### 5.4 Production Deploy Record — 2027-01-01 16:04–16:09 UTC
+
+| Field | Value |
+|---|---|
+| Changes deployed | `41fe0f2` department `acked` suffix for `requiresAck` notices, Read stats refresh button, wording/comment alignment with employee Acknowledge buttons, one-row people filters (`All`, `Unread`, `Read`, `Not acked`, search, `Copy list`) |
+| Commits pushed | `fcbf30e..1eb341b` pushed to `origin main` |
+| Pre-deploy backup | `bash scripts/server/backup-db.sh` → `/opt/admin/backups/ams-prod_2027-01-01_160410.sql.gz` (127 tables, 1.5M) |
+| Command | `cd /opt/admin && ROLLBACK_COMMIT=823829b bash scripts/server/deploy-prod.sh > /tmp/ann-prod-deploy3.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `1eb341b`, frontend `1eb341b` (`/api/build` env `production`, startedAt `2027-01-01T16:08:11.417Z`; checkout `1eb341b`, which contains `41fe0f2`) |
+| Gates | Night-clock 03:00 Yangon: `run-all` 172 / 172 suites passed; uploads mount, odoStatus SQL parity and SSE auth gates PASS |
+| Health | `status ok`, `db up`, uploads `ok` (mounted, writable) |
+| Rollback | `ROLLBACK_COMMIT=823829b` (previous Production build) |
+| Data | No schema/migration/config change. Production announcements remains 5 rows (1 with `requiresAck`), unchanged after deploy. |
+| Logs | `/tmp/ann-prod-deploy3.log` on server; backup log `/tmp/ann-prod-backup3.log` |
+| Testing `:8030` | Unchanged; remains `41fe0f2` (`startedAt 2027-01-01T15:57:07.417Z`) |
+
 ## 6. Change Summary
 
 Commits on `main` (pushed to `origin main`):
@@ -278,9 +295,10 @@ Commits on `main` (pushed to `origin main`):
 | `823829b` | Fix: live notice ack-enabled re-notify to unacked audience + 6 regression tests in `backend/test/announcement-escalation.test.ts` (`announcements.service.ts`). |
 | `9c13152` | Docs: Production deploy record for `823829b`; recommendation statuses. |
 | `41fe0f2` | Feat/fix: department `acked` suffix for `requiresAck` notices, Read stats refresh button, wording/comment alignment with employee Acknowledge buttons, one-row people filter pills + search + Copy list (`Announcements.tsx`, backend comments, test comment). |
-| latest docs commit | Docs: Testing deploy `41fe0f2` record, follow-up verification and recommendation statuses (this change). |
+| `1eb341b` | Docs: Testing deploy `41fe0f2` record, follow-up verification and recommendation statuses. |
+| latest docs commit | Docs: Production deploy `1eb341b` record (this change). |
 
 Deployed state:
-- Production `:80`: build `823829b` (deployed 2027-01-01 14:58 UTC); Production deploy record for `41fe0f2` is in Section 5.4.
+- Production `:80`: build `1eb341b` (contains `41fe0f2`; deployed 2027-01-01 16:08 UTC; previous build `823829b` is the rollback target).
 - Testing `:8030`: build `41fe0f2` (deployed 2027-01-01 15:57 UTC; gates `run-all 172 / 172`).
 - No schema/migration change. No DB data or config change. Temporary verification fixtures were deleted; Testing has 2 announcements, Production has 5 announcements.
