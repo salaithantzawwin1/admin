@@ -919,4 +919,36 @@ Implemented URL query persistence for the Pages tab search, status filter and so
 - **Tabs and shortcut:** with `q=Bot` and `sort=oldest`, clicking `Review reminders` gave `?cb=s33&sort=oldest&q=Bot&tab=reminders`; clicking `စစ်ဆေးရန်လိုသောစာမျက်နှာများ` returned to Pages selected + focused with URL `?cb=s33&sort=oldest&q=Bot&status=stale` (`tab` removed; `q`/`sort` kept), chip `Needs review` pressed and summary `Showing 1 of 12 chapters · 0 of 7 pages`.
 - **Invalid params:** `/manual/manage?cb=s33e&status=bogus&sort=bogus&q=` loaded safely with `All`, `Tree order`, empty search, 12 cards and `12 chapters · 7 pages` (defaults; no crash).
 - **Cleanup/state:** no DB writes; baseline unchanged: `manual_sections` 19, `manual_versions` 156, `zz-sticky-footer-check` `lastCheckedAt/BY` null, fixture slug 0, page attachments 7, `zz-%` attachment rows 0, uploads 89; viewport 1366×700; page left on the invalid-param URL after the fallback check.
-- **Changed files:** `frontend/src/pages/ManualManage.tsx` remains uncommitted; `frontend/src/components/ManualEditor.tsx` (Section 30) and this plan doc were committed/pushed with the Version history + Delete audit change.
+- **Final release state:** commit `316bb3f` (`fix(manual): persist Pages tab search, filter and sort in URL`) was pushed to `origin/main` and deployed to Testing `:8030`; Production remained `513aac2`.
+
+### 31.3 Final Testing verification at commit 316bb3f (Testing :8030, 1366×700)
+
+- **Deploy:** Testing deployed at `316bb3f`; deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `316bb3f`; Production `/api/build` remains `513aac2` (untouched).
+- **URL state:** `/manual/manage?cb=s37` loaded clean (`All`, `Tree order`, empty search, `12 chapters · 7 pages`, first card `နိဒါန်း`); sort `Oldest check first` → `?cb=s37&sort=oldest` (first card `Telegram Bot ချိတ်ဆက်ခြင်း`); `Needs review` → `?cb=s37&sort=oldest&status=stale` (10 cards, `Showing 10 of 12 chapters · 6 of 7 pages`); search `Bot` → `?cb=s37&sort=oldest&status=stale&q=Bot` (1 card, `Showing 1 of 12 chapters · 0 of 7 pages`).
+- **Reload/back:** reloading `?cb=s37&sort=oldest&status=stale&q=Bot` restored search `Bot`, chip `Needs review`, sort `oldest`, 1 card and the same summary. `Open manual` → `/manual/introduction`; `history.back()` restored the full URL and state.
+- **Tabs/shortcut/Clear:** reminders tab kept page params (`tab=reminders` added); shortcut removed `tab`, kept `q`/`sort`, set `status=stale`, selected + focused Pages tab; `Clear` removed `q`/`status` and kept `sort=oldest`; changing sort back to `Tree order` returned clean `?cb=s37` and first card `နိဒါန်း`. No horizontal overflow; no fixture DB writes (`manual_sections` 19, `manual_versions` 156).
+- **Git:** `ManualManage.tsx` committed as `316bb3f`; working tree clean before this Plan update.
+
+## 32. Production deploy readiness (prepared, not executed)
+
+Prepared the production release package after the Manual Manage Pages URL state (Section 31), Version history hardening (Section 30) and Delete audit work. **Production was not deployed in this step**; it still serves `513aac2`.
+
+### 32.1 Release contents and preflight
+
+- **Commits on `origin/main`:** `f9c9058` (Version history hardening + `MANUAL_VERSION_DELETED` audit) and `316bb3f` (Pages tab `q`/`status`/`sort` URL persistence). Server checkout `HEAD` and `origin/main` match `316bb3f`; working tree clean after this Plan doc update.
+- **Testing evidence:** Testing `:8030` is deployed at `316bb3f`; deploy gate passed (ferry 36 passed); Pages URL state, reload/back, shortcut/tab behavior and Version history Delete audit were verified (Sections 30.3 and 31.3).
+- **Production current build:** `/api/build` backend `513aac2`; `/api/build` container stamp `513aac2`; known-good rollback reference is `513aac2` (full SHA `513aac253bc13ae15fd7079bfae222f26b7020f7`, verified in repo).
+- **Prerequisites checked read-only:** `.env.prod` exists; `scripts/server/deploy-prod.sh` present; no DB schema/migration change in this release (only existing `audit_logs` writes for version deletes and frontend/backend logic).
+- **Files in this release:** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/ManualEditor.tsx`, `backend/src/manual/manual.controller.ts`, `backend/src/manual/manual.service.ts`, this Plan doc; earlier committed sections also include related Manual CSS/SVG/tab changes already on `origin/main`.
+
+### 32.2 Production deploy command (when approved)
+
+Run on the server repo `/opt/admin` (this pulls `origin/main` with `--ff-only`, builds production images, runs the night gate, starts the production stack on `:80`, checks health/provenance, and runs the odoStatus parity and SSE gates):
+
+```bash
+cd /opt/admin && ROLLBACK_COMMIT=513aac2 bash scripts/server/deploy-prod.sh
+```
+
+- `ROLLBACK_COMMIT=513aac2` is required by the script; it records the previous known-good production commit before any change.
+- After the deploy finishes, verify `curl -s http://192.168.100.117/api/build` shows backend `316bb3f` and check the Manual Manage Pages URL state plus Version history Delete audit on Production (read/write as appropriate).
+- If a gate fails after the stack is up, follow `docs/DEPLOYMENT.md` Section 6 / Rollback A; use the previous known-good commit `513aac2` as the rollback baseline. No production deploy was executed during this preparation.
