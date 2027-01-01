@@ -772,4 +772,22 @@ Implemented section 24 on Testing `:8030`: Review reminders and Manual insights 
 - **Deep link + Refresh:** fresh load `/manual/manage?cb=tab2&tab=insights` → insights selected and visible; clicking Refresh completed and returned to `↻ Refresh` with 3 columns and 7 top-viewed rows.
 - **375×700:** no page horizontal overflow; tablist wraps into 2 rows (height 81px) with all tabs inside viewport (Pages `12–73`, Review reminders `77–241`, Manual insights `12–159` on row 2); each panel 341px wide with no horizontal overflow; insights grid is a single 315px column; reminders panel no overflow and `Edit` / `✓ Mark reviewed` buttons inside viewport.
 - **Not done / cleanup:** did not click `✓ Mark reviewed` in this pass to keep Testing DB unchanged (buttons present and enabled; 16); baseline page attachments 7, `zz-%` 0, uploads 89; viewport restored to 1366×700; left on default Pages tab with clean URL (`/manual/manage?cb=tab2`).
-- **Changed files (uncommitted; commit/push not requested):** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc. `781da97` remains HEAD.
+- **Changed files (committed in `40047a1`):** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc.
+
+## 27. Fresh-eyes review — panel headings and wrap buttons SVG (Testing :8030)
+
+Reviewed the Section 25 SVG change fresh eyes and removed the one unused CSS rule pair found; deployed to Testing `:8030` and re-verified. Production `:80` untouched (`513aac2`).
+
+### 27.1 Review
+
+- **Kept (needed):** `WRAP_OPTIONS` icon names + `EditorIcon` rendering; all four new icons (`wrapLeft`, `wrapRight`, `wrapCenter`, `wrapBlock`) are used by those options; wrap buttons keep `type="button"`, `title`, `aria-label` (accessible name because the SVG is `aria-hidden`) and `aria-pressed`; `.word-float-title` inline-flex + gap 6 keeps one SVG per heading; no old wrap/heading glyphs (`◀ ▶ ● ■ ▦ 🖼`) remain in `TiptapEditor.tsx`.
+- **Removed:** `.word-wrap-grid button` had `font-size: 11px` (dead now that buttons contain only an SVG, no text) and `padding: 0 2px`; removed the font-size and changed padding to `0`. No other redundant code found in the heading/wrap SVG change in `TiptapEditor.tsx` or `EditorIcons.tsx`.
+- **Not changed:** close button `×` in panel headers is outside this change.
+
+### 27.2 Verification after deploy (Testing :8030)
+
+- **Deploy:** Testing deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `40047a1`; Production `/api/build` remains `513aac2`.
+- **1366×700, `/manual/back-to-head-office?cb=s27` → Edit → select an image:** `.word-photo` panel rect `1056–1344 × 115–688` (288px wide); heading `.word-float-title` text `Edit image`, rect `1069–1156 × 130–150` (87×20), 1 SVG icon; 4 wrap buttons each `63×30` at `y=274–304`, `display:flex`, `padding:0`, no text inside, each 16×16 SVG centered (`e.g.` first button `1069–1132`, SVG `1092–1108`, button center y289 vs SVG center y288.5); buttons have `title`/`aria-label` and `aria-pressed` (`[true,false,false,false]` initially); clicking the second wrap button switched pressed state to `[false,true,false,false]` and `is-active`; screenshot looked correct (SVG icons centered in buttons).
+- **Table panel:** clicked toolbar `Table` → 1 `.ProseMirror table` inserted and `.word-table-panel` appeared; heading `.word-float-title` text `Table`, rect `895–950 × 279–299` (54×20), 1 SVG icon, no glyph. Table panel checked by DOM only; the image panel was the one visually screenshot-checked.
+- **Cleanup/state:** `Discard and close` closed the editor without saving (no alertdialog, no `.ProseMirror`, draft keys `[]`); server baseline unchanged: page attachments 7, `zz-%` 0, uploads 89; viewport stayed 1366×700; URL `/manual/back-to-head-office?cb=s27`.
+- **Git:** The SVG change itself was already included in `40047a1`. This review + the remaining uncommitted repository files were committed and pushed to `origin/main` after this update; no deploy was run after the commit.

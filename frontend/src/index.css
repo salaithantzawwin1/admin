@@ -957,9 +957,8 @@ textarea:focus-visible {
   border-radius: 7px;
   background: var(--w-surface);
   color: var(--w-ink);
-  font-size: 11px;
   cursor: pointer;
-  padding: 0 2px;
+  padding: 0;
 }
 .word-wrap-grid button:hover { background: var(--w-hover); }
 .word-wrap-grid button.is-active { background: var(--w-accent); border-color: var(--w-accent); color: #fff; }
