@@ -161,9 +161,9 @@ These were identified while reviewing the Announcements module after the request
 
 | Priority | Finding / recommendation | Evidence / notes |
 |---|---|---|
-| High | **Duplicate/template loses Normal acknowledgement choice.** `AnnouncementsService.duplicate()` calls `create()` without forwarding `requiresAck`, so duplicating a Normal notice that requires acknowledgement produces a draft with `requiresAck = false`. Pass `requiresAck: a.requiresAck` in `duplicate()` and add a regression test. | `backend/src/announcements/announcements.service.ts`, `duplicate()` around the `this.create({...})` call. |
-| Medium | **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. | `announcements.service.ts` `update()` compares priority only for re-notify. |
-| Medium | **No `Not acked` filter in Read stats.** The mock specifies only All/Unread/Read and the old `Not acked` pill was removed. For `requiresAck` notices with many readers, admins can see the Acked total but cannot filter the chase list to "read but not acked"; backend sorts unacked first, which helps only partially. Suggest adding a conditional `Not acked (N)` pill (only when `stats.requiresAck`) without changing the mock's default look, and/or honoring it in Copy list. | `ReadStatsModal` filter arrays in `Announcements.tsx`. |
+| High | **FIXED in `44f98c8` (regression test `announcement-duplicate-ack.test.ts`, suite registered in `06c8ae4`)** — **Duplicate/template loses Normal acknowledgement choice.** `AnnouncementsService.duplicate()` calls `create()` without forwarding `requiresAck`, so duplicating a Normal notice that requires acknowledgement produces a draft with `requiresAck = false`. Pass `requiresAck: a.requiresAck` in `duplicate()` and add a regression test. | `backend/src/announcements/announcements.service.ts`, `duplicate()` around the `this.create({...})` call. |
+| Medium | **FIXED in `823829b` (Option A chosen: re-notify unacked audience; tests in `announcement-escalation.test.ts`)** — **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. | `announcements.service.ts` `update()` compares priority only for re-notify. |
+| Medium | **FIXED in `0b05b68` (conditional `Not acked (N)` pill, shown only when `requiresAck`)** — **No `Not acked` filter in Read stats.** The mock specifies only All/Unread/Read and the old `Not acked` pill was removed. For `requiresAck` notices with many readers, admins can see the Acked total but cannot filter the chase list to "read but not acked"; backend sorts unacked first, which helps only partially. Suggest adding a conditional `Not acked (N)` pill (only when `stats.requiresAck`) without changing the mock's default look, and/or honoring it in Copy list. | `ReadStatsModal` filter arrays in `Announcements.tsx`. |
 | Medium | **Department rows hide acked counts for acknowledgement notices.** The old department breakdown showed `acked` per department; the mock-faithful redesign shows only `x/y read`. Consider an optional muted `· n acked` suffix or secondary mini-count when `stats.requiresAck`, keeping the flat 3-column layout. | `ReadStatsModal` department row markup. |
 | Low | **Small nonzero department reads can round to 0%.** `Math.round(read/target*100)` for e.g. 1/300 displays `0%` and a 0-width bar even though the row is orange because `read > 0`. Clamp displayed percentage/bar width for nonzero reads (e.g. `Math.max(1, Math.round(...))`) or show one decimal for small values. | `ReadStatsModal` `pct` calculation. |
 | Low | **Read stats is a snapshot while open.** If employees read/ack while the modal is open, counts do not refresh until it is reopened. Add a small refresh button (or wire existing live-reload/SSE) in the modal header. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
@@ -201,6 +201,23 @@ These were identified while reviewing the Announcements module after the request
 | Rollback | `ROLLBACK_COMMIT=ff58c25` (previous Production build `ff58c25`; git commit `ff58c25` unchanged) |
 | Logs | `/tmp/ann-prod-deploy.log` on server |
 | Notes | No schema/migration, DB data or config change. Production announcements before deploy: 5 rows (`requiresAck` false,false,true,false,false), unchanged after deploy. Testing `:8030` was not redeployed by this step and stays on stamp `ff58c25`. |
+
+### 5.2 Production Deploy Record — 2027-01-01 14:54–14:58 UTC
+
+| Field | Value |
+|---|---|
+| Changes deployed | `0b05b68` Not acked filter pill (Read stats, requiresAck notices only); `823829b` ack-enabled re-notify for live notices (unacked audience, Telegram ack card without album, acked skipped, audit `reason: ack-enabled`) + regression tests |
+| Commits pushed | `06c8ae4..823829b` pushed to `origin main` |
+| Pre-deploy backup | `bash scripts/server/backup-db.sh` → `/opt/admin/backups/ams-prod_2027-01-01_145404.sql.gz` (127 tables, 1.5M) |
+| Command | `cd /opt/admin && ROLLBACK_COMMIT=e3f014d bash scripts/server/deploy-prod.sh > /tmp/ann-prod-deploy2.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `823829b`, frontend `823829b` (`/api/build` env `production`, startedAt `2027-01-01T14:58:09.489Z`; both images match checkout) |
+| Gates | Night-clock `run-all` 172 / 172 suites passed; `announcement-mine-db` 5 passed; `phase1-leg-sync-consolidation` 8 passed; uploads mount, Odo parity and SSE gates PASS |
+| Health | `status ok`, `db up`, uploads `ok` (mounted, writable) |
+| Rollback | `ROLLBACK_COMMIT=e3f014d` (previous Production build) |
+| Data | No schema/migration/config change. Production announcements remains 5 rows. |
+| Logs | `/tmp/ann-prod-deploy2.log` on server |
+| Testing `:8030` | Not redeployed by this step; still `06c8ae4` with the working-tree changes that were later committed as `0b05b68` and `823829b`. |
 
 ## 6. Change Summary
 
