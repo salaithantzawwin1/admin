@@ -122,13 +122,19 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         const src = img.getAttribute("src") || "";
         const stored = img.dataset.srcPath || "";
         if (src.includes("?ticket=") || stored.includes("?ticket=")) return;
+        // One in-flight ticket per picture: the mutation observer and the
+        // update event can both fire before the first ticket lands.
+        if (img.dataset.ticketPending === "1") return;
         const path = src.startsWith("/api/attachments/") ? src : stored;
         if (!(path.indexOf("/api/attachments/") === 0 && path.endsWith("/download"))) return;
         if (src.startsWith("/api/attachments/")) { img.dataset.srcPath = src; img.removeAttribute("src"); }
+        img.dataset.ticketPending = "1";
         try {
           const t = await mintPreviewUrl(path);
           if (!cancelled) img.setAttribute("src", t);
-        } catch { /* ignore */ }
+        } catch { /* ignore */ } finally {
+          delete img.dataset.ticketPending;
+        }
       }));
     };
     void swap();

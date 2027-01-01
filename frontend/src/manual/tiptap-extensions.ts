@@ -254,6 +254,73 @@ export const AttachmentImage = Image.extend({
       },
     ];
   },
+  addNodeView() {
+    // Keep one DOM tree per picture while its attributes change (width,
+    // height, wrap, caption). The default leaf view replaces the <img> on
+    // every attribute change, so each width/height commit re-fetches the
+    // picture and asks for a new media ticket (the "refresh" flash).
+    const dom = (globalThis as any).document;
+    if (!dom) return null;
+    return (({ node }: any) => {
+      const figure = dom.createElement('figure');
+      const img = dom.createElement('img');
+      const topEl = dom.createElement('div');
+      const capEl = dom.createElement('figcaption');
+      figure.appendChild(img);
+      let currentId: string | null = null;
+      const apply = (n: any) => {
+        const attrs = n.attrs || {};
+        const id = attrs.attachmentId ?? null;
+        // src stays on the ticketed URL; only a different picture clears it.
+        if (id !== currentId) {
+          currentId = id;
+          img.removeAttribute('src');
+          if (id) img.dataset.srcPath = `/api/attachments/${id}/download`;
+          else delete img.dataset.srcPath;
+        }
+        img.setAttribute('alt', attrs.alt || '');
+        const width = parsePct(attrs.width);
+        const height = parseHeight(attrs.height);
+        const wrap = parseWrap(attrs.wrap);
+        const caption = typeof attrs.caption === 'string' ? attrs.caption.trim() : '';
+        const captionTop = typeof attrs.captionTop === 'string' ? attrs.captionTop.trim() : '';
+        if (width) img.setAttribute('width', `${width}%`);
+        else img.removeAttribute('width');
+        if (height) {
+          img.style.height = `${height}px`;
+          img.style.objectFit = 'cover';
+        } else {
+          img.style.removeProperty('height');
+          img.style.removeProperty('object-fit');
+        }
+        const style: string[] = [];
+        if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
+        if (wrap === 'none') style.push('text-align: left');
+        if (width) style.push(`width: ${width}%`);
+        const plain = !width && !height && !wrap && !caption && !captionTop;
+        if (style.length) figure.setAttribute('style', style.join('; '));
+        else if (plain) figure.setAttribute('style', 'margin: 0');
+        else figure.removeAttribute('style');
+        if (captionTop) {
+          topEl.textContent = captionTop;
+          if (topEl.parentNode !== figure || topEl.nextSibling !== img) figure.insertBefore(topEl, img);
+        } else if (topEl.parentNode === figure) figure.removeChild(topEl);
+        if (caption) {
+          capEl.textContent = caption;
+          if (capEl.parentNode !== figure) figure.appendChild(capEl);
+        } else if (capEl.parentNode === figure) figure.removeChild(capEl);
+      };
+      apply(node);
+      return {
+        dom: figure,
+        update: (next: any) => {
+          apply(next);
+          return true;
+        },
+        ignoreMutation: () => true,
+      };
+    }) as any;
+  },
 });
 
 /**

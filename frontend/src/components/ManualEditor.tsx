@@ -250,8 +250,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     return () => clearTimeout(timer);
   }, [section, titleEn, titleMm, body, bodyJson, status, draftKey]);
 
-  // Mint preview tickets for images in the live preview.
+  // Mint preview tickets for images in the live preview. Only while the
+  // Preview tab is shown: minting on every editor update (each keystroke and
+  // each width/height change) asked for a fresh media ticket per picture.
   useEffect(() => {
+    if (layoutMode !== 'preview') return;
     if (!body) { setPreviewHtml(''); return; }
     let cancelled = false;
     (async () => {
@@ -265,7 +268,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       if (!cancelled) setPreviewHtml(doc.body.innerHTML);
     })();
     return () => { cancelled = true; };
-  }, [body]);
+  }, [body, layoutMode]);
 
   function clearRetryTimer() {
     if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
@@ -909,7 +912,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   <h2 className="text-xl font-bold tracking-tight text-gray-900">{titleMm || titleEn || 'Untitled'}</h2>
                   {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500 word-doc-sub">{titleEn}</div> : null}
                   {body.trim() ? (
-                    <ManualBody html={previewHtml || body} />
+                    previewHtml
+                      ? <ManualBody html={previewHtml} />
+                      : <p className="text-sm text-gray-400">Loading preview…</p>
                   ) : (
                     <p className="text-sm text-gray-400">Nothing to preview yet</p>
                   )}
