@@ -2,8 +2,8 @@
 
 Date: 2027-01-01 (UTC)
 Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`), then **Production `:80`** (`http://192.168.100.117/`) on 2027-01-01.
-Production `:80`: **deployed from commit `823829b`** (see Section 5.2); no schema, DB or config change.
-Status: All code committed and pushed to `origin main` (`e3f014d` → `823829b`, docs `51301f6` / `9c13152` / latest plan update); Testing and Production verified with temporary fixtures, and fixtures cleaned. Remaining open recommendations are listed in Section 4.
+Production `:80`: deployed from commit `823829b` (see Section 5.2); latest Production deploy is recorded in Section 5.4.
+Status: All code committed and pushed to `origin main` (`e3f014d` → `823829b` → `41fe0f2`); Testing `:8030` deployed `41fe0f2` (see Section 5.3). Remaining open recommendations are listed in Section 4.
 
 ## 1. Request / Scope
 
@@ -172,6 +172,22 @@ Fixture: `TEMP UI Read stats verification`, id `e9932022-7834-43d1-8632-396c1b90
   - Testing `:8030`: `06c8ae4` image rebuilt with the later source (`startedAt 2027-01-01T14:50:41.566Z`), gates `run-all 172 / 172`, `EXIT=0`. It was not rebuilt after `0b05b68` / `823829b` were committed.
   - Production `:80`: `823829b` (see Section 5.2), health ok, gates `run-all 172 / 172`, Production announcements still 5 rows.
 
+### 3.7 Follow-up verification — wording alignment and Read stats polish (`41fe0f2`, 2027-01-01)
+
+- **Wording and comment alignment:**
+  - Form checkbox label `Require acknowledgement (show Acknowledge button)`; help text names employee actions `Acknowledge…` and confirm `I acknowledge this notice`; Important/Urgent/Emergency note uses `Acknowledge button`.
+  - Backend comments (`announcements.service.ts`, `announcements.module.ts`) and test comment (`announcement-duplicate-ack.test.ts`) now say `Acknowledge button` and `requiresAck notices — Normal opted in, or IMPORTANT/URGENT/EMERGENCY` instead of `Acknowledged button` / `IMPORTANT+`.
+  - `grep` confirmed no remaining `Acknowledged button` in `backend/src`, `backend/test`, `frontend/src`.
+- **Read stats polish (included in `41fe0f2`):**
+  - Department rows show muted `· n acked` suffix when `stats.requiresAck`.
+  - Refresh button in Read stats header reloads counts while keeping old numbers/filters; disabled and spinning while fetching.
+  - People filter pills (`All (N)`, `Unread (N)`, `Read (N)`, conditional `Not acked (N)`), search box and `Copy list` button stay on one row at modal width: measured modal `580 × 640`, row height `36`, pills group / search / copy all top `261` bottom `293` center `277`, pills single row, row `flex-wrap: nowrap`, `scrollWidth − clientWidth = 0`, search width `153`. At `≤ 519.98px` viewport the existing responsive wrap remains.
+- **Checks:** backend build `EXIT=0`; `announcement-duplicate-ack.test.ts` `3 passed, 0 failed`; `announcement-escalation.test.ts` `23 passed, 0 failed`; frontend build and `npx tsc --noEmit` `EXIT=0`.
+- **Browser verification on Testing `:8030` (`41fe0f2`):**
+  - New announcement form showed new checkbox label/help; selecting priority Important hid the checkbox and showed `Important, Urgent and Emergency announcements always show the Acknowledge button.`; old wording absent.
+  - Employee view (fin2, `ANN-202701-0001`) showed `acknowledgement needed`, `Acknowledge…` and modal `I acknowledge this notice`; the read row created by opening the detail modal was deleted and the sysadmin session restored.
+  - Read stats one-row fixture (`ANN-202701-9993`, requiresAck true, 3 reads) showed `All (9)`, `Unread (6)`, `Read (3)`, `Not acked (2)` on one row with search and `Copy list`; fixture rows and audit entry deleted; Testing DB back to 2 announcements.
+
 ## 4. Announcements Review — Additional Recommendations
 
 These were identified while reviewing the Announcements module after the requested changes. Follow-ups marked **FIXED** were implemented, pushed and deployed later; the rest stay open for decision.
@@ -181,12 +197,12 @@ These were identified while reviewing the Announcements module after the request
 | High | **FIXED in `44f98c8` (regression test `announcement-duplicate-ack.test.ts`, suite registered in `06c8ae4`)** — **Duplicate/template loses Normal acknowledgement choice.** `AnnouncementsService.duplicate()` calls `create()` without forwarding `requiresAck`, so duplicating a Normal notice that requires acknowledgement produces a draft with `requiresAck = false`. Pass `requiresAck: a.requiresAck` in `duplicate()` and add a regression test. | `backend/src/announcements/announcements.service.ts`, `duplicate()` around the `this.create({...})` call. |
 | Medium | **FIXED in `823829b` (Option A chosen: re-notify unacked audience; tests in `announcement-escalation.test.ts`)** — **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. | `announcements.service.ts` `update()` compares priority only for re-notify. |
 | Medium | **FIXED in `0b05b68` (conditional `Not acked (N)` pill, shown only when `requiresAck`)** — **No `Not acked` filter in Read stats.** The mock specifies only All/Unread/Read and the old `Not acked` pill was removed. For `requiresAck` notices with many readers, admins can see the Acked total but cannot filter the chase list to "read but not acked"; backend sorts unacked first, which helps only partially. Suggest adding a conditional `Not acked (N)` pill (only when `stats.requiresAck`) without changing the mock's default look, and/or honoring it in Copy list. | `ReadStatsModal` filter arrays in `Announcements.tsx`. |
-| Medium | **Department rows hide acked counts for acknowledgement notices.** The old department breakdown showed `acked` per department; the mock-faithful redesign shows only `x/y read`. Consider an optional muted `· n acked` suffix or secondary mini-count when `stats.requiresAck`, keeping the flat 3-column layout. | `ReadStatsModal` department row markup. |
+| Medium | **FIXED in `41fe0f2`** — **Department rows hide acked counts for acknowledgement notices.** Department rows now show an optional muted `· n acked` suffix when `stats.requiresAck`, keeping the flat 3-column layout. | `ReadStatsModal` department row markup. |
 | Low | **Small nonzero department reads can round to 0%.** `Math.round(read/target*100)` for e.g. 1/300 displays `0%` and a 0-width bar even though the row is orange because `read > 0`. Clamp displayed percentage/bar width for nonzero reads (e.g. `Math.max(1, Math.round(...))`) or show one decimal for small values. | `ReadStatsModal` `pct` calculation. |
-| Low | **Read stats is a snapshot while open.** If employees read/ack while the modal is open, counts do not refresh until it is reopened. Add a small refresh button (or wire existing live-reload/SSE) in the modal header. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
-| Low | **Label / comment consistency.** Form label says "Acknowledged button" while employee buttons say "Acknowledge…" / "I acknowledge this notice"; `Announcement.ackCount` is commented as "IMPORTANT+" but now includes Normal notices with `requiresAck`. Align wording and comments during cleanup. | `Announcements.tsx` interface comment and form checkbox label. |
+| Low | **FIXED in `41fe0f2`** — **Read stats is a snapshot while open.** A small refresh button in the Read stats header reloads counts while keeping old numbers and filters; disabled and spinning while fetching. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
+| Low | **FIXED in `41fe0f2`** — **Label / comment consistency.** Form label, help text and comments now use "Acknowledge button" and `requiresAck notices — Normal opted in, or IMPORTANT/URGENT/EMERGENCY`; employee labels unchanged. | `Announcements.tsx` interface comment and form checkbox label. |
 | Low | **Focus on modal open.** The focus trap focuses the close `×` first, showing the blue focus-visible ring immediately on open. Acceptable for a11y and tested; alternatively focus the dialog heading or active tab and keep the ring for keyboard navigation. | `ReadStatsModal` uses `useFocusTrap`. |
-| Release | **FIXED — committed, pushed and deployed.** Working tree committed in `e3f014d` (read stats redesign + optional Normal ack), `44f98c8` / `06c8ae4` (duplicate ack fix + test suite registration), `0b05b68` (Not acked pill), `823829b` (ack-enabled re-notify + tests), with docs records `51301f6` / `9c13152`. Production runs `823829b`; Testing still runs the `06c8ae4` image, which was built from the same source before `0b05b68` / `823829b` were committed (redeploy Testing if its stamp must match). | `git status` clean; `/api/build` Production `823829b`; Testing `06c8ae4`. |
+| Release | **FIXED — committed, pushed and deployed.** Working tree committed in `e3f014d` (read stats redesign + optional Normal ack), `44f98c8` / `06c8ae4`, `0b05b68`, `823829b`, and `41fe0f2` (dept acked suffix, Read stats refresh, wording/comment alignment, one-row people filters), with docs records updated alongside. Testing `:8030` runs `41fe0f2`; Production `:80` deploy state is recorded in Section 5.4. | `git status` clean; `/api/build` Testing `41fe0f2`. |
 
 ## 5. Deploy Record
 
@@ -236,6 +252,18 @@ These were identified while reviewing the Announcements module after the request
 | Logs | `/tmp/ann-prod-deploy2.log` on server |
 | Testing `:8030` | Not redeployed by this step; still `06c8ae4` with the working-tree changes that were later committed as `0b05b68` and `823829b`. |
 
+### 5.3 Testing Deploy Record — 2027-01-01 15:56–15:58 UTC
+
+| Field | Value |
+|---|---|
+| Commit | `41fe0f2 feat(announcements): polish read stats filters and department ack counts` (pushed to `origin main`; includes dept acked suffix, Read stats refresh, wording/comment alignment, one-row people filters) |
+| Command | `cd /opt/admin && bash scripts/server/deploy-testing.sh > /tmp/ann-onerow-deploy.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `41fe0f2`, frontend `41fe0f2` (`/api/build` env `testing`, startedAt `2027-01-01T15:57:07.417Z`) |
+| Gates | Night-clock 03:00 Yangon: `run-all` 172 / 172 suites passed; uploads mount, Odo parity, SSE auth and Ferry live E2E `36 passed, 0 failed` PASS |
+| Logs | `/tmp/ann-onerow-deploy.log` on server |
+| Production `:80` | Untouched by this step; still `823829b` until Section 5.4 |
+
 ## 6. Change Summary
 
 Commits on `main` (pushed to `origin main`):
@@ -249,9 +277,10 @@ Commits on `main` (pushed to `origin main`):
 | `0b05b68` | Feat: conditional `Not acked (N)` filter pill in Read stats for `requiresAck` notices (`Announcements.tsx`). |
 | `823829b` | Fix: live notice ack-enabled re-notify to unacked audience + 6 regression tests in `backend/test/announcement-escalation.test.ts` (`announcements.service.ts`). |
 | `9c13152` | Docs: Production deploy record for `823829b`; recommendation statuses. |
-| latest docs commit | Docs: plan updated to final status (this change). |
+| `41fe0f2` | Feat/fix: department `acked` suffix for `requiresAck` notices, Read stats refresh button, wording/comment alignment with employee Acknowledge buttons, one-row people filter pills + search + Copy list (`Announcements.tsx`, backend comments, test comment). |
+| latest docs commit | Docs: Testing deploy `41fe0f2` record, follow-up verification and recommendation statuses (this change). |
 
 Deployed state:
-- Production `:80`: build `823829b` (deployed 2027-01-01 14:58 UTC; previous build `e3f014d` is the rollback target).
-- Testing `:8030`: build `06c8ae4` (image built 14:50 UTC from the same working tree that became `0b05b68` + `823829b`).
+- Production `:80`: build `823829b` (deployed 2027-01-01 14:58 UTC); Production deploy record for `41fe0f2` is in Section 5.4.
+- Testing `:8030`: build `41fe0f2` (deployed 2027-01-01 15:57 UTC; gates `run-all 172 / 172`).
 - No schema/migration change. No DB data or config change. Temporary verification fixtures were deleted; Testing has 2 announcements, Production has 5 announcements.
