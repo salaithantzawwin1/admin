@@ -142,8 +142,8 @@ export class ManualController {
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Delete('manage/sections/:slug/versions/:versionId')
-  deleteVersion(@Param('slug') slug: string, @Param('versionId') versionId: string) {
-    return this.manual.deleteVersion(slug, versionId);
+  deleteVersion(@Req() req, @Param('slug') slug: string, @Param('versionId') versionId: string) {
+    return this.manual.deleteVersion(slug, versionId, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)

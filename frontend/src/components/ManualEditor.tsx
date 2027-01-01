@@ -115,7 +115,21 @@ function htmlToDiffLines(html: string): string[] {
         const e = node as Element;
         const tag = e.tagName.toUpperCase();
         if (tag === 'BR') continue;
-        if (/^(P|H[1-6]|LI|TR|DIV|FIGCAPTION|BLOCKQUOTE)$/.test(tag)) {
+        if (tag === 'IMG') {
+          const alt = (e.getAttribute('alt') ?? '').replace(/\s+/g, ' ').trim();
+          const id = /\/api\/attachments\/([^/?#]+)/.exec(e.getAttribute('src') ?? '')?.[1] ?? '';
+          out.push(`[Image${id ? ` ${id}` : ''}${alt ? ` — ${alt}` : ''}]`);
+          continue;
+        }
+        if (tag === 'TR') {
+          const cells = Array.from(e.querySelectorAll('th,td'))
+            .map((c) => (c.textContent ?? '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean);
+          if (cells.length > 0) out.push(cells.join(' | '));
+          else walk(e);
+          continue;
+        }
+        if (/^(P|H[1-6]|LI|DIV|FIGCAPTION|BLOCKQUOTE)$/.test(tag)) {
           const t = (e.textContent ?? '').replace(/\s+/g, ' ').trim();
           if (t) out.push(tag === 'H2' ? `## ${t}` : tag === 'H3' ? `### ${t}` : tag === 'LI' ? `• ${t}` : t);
         } else {
@@ -300,6 +314,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const moreFocusLastRef = useRef(false);
   const [showVersions, setShowVersions] = useState(false);
   const versionsPanelRef = useRef<HTMLDivElement | null>(null);
+  const diffSeqRef = useRef(0);
   const [shotCount, setShotCount] = useState(0);
   const shotCountRef = useRef(0);
   const [screenshotsOpen, setScreenshotsOpen] = useState(false);
@@ -309,13 +324,17 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [removingShotId, setRemovingShotId] = useState<string | null>(null);
   const [confirmRemoveShot, setConfirmRemoveShot] = useState<ScreenshotRow | null>(null);
   const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState('');
   const [diffVersion, setDiffVersion] = useState<{ id: string; titleEn: string; createdAt: string } | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState('');
   const [diffData, setDiffData] = useState<{ titleOld: string; titleNew: string; statusOld: string; statusNew: string; lines: DiffLine[] } | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const versionsBusy = restoring !== null || deleting !== null;
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const latestRef = useRef<{ titleEn: string; titleMm: string; body: string; bodyJson: any; status: string; dirty: boolean; legacy: boolean; legacyConfirmed: boolean }>({
     titleEn: '', titleMm: '', body: '', bodyJson: null, status: 'DRAFT', dirty: false, legacy: false, legacyConfirmed: false,
@@ -843,17 +862,34 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
   };
 
-  const loadVersions = async () => {
-    const opening = !showVersions;
-    setShowVersions(opening);
+  const closeDiff = () => {
+    diffSeqRef.current += 1;
+    setDiffVersion(null);
+    setDiffLoading(false);
+    setDiffError('');
+    setDiffData(null);
+  };
+
+  const loadVersions = async (forceOpen = false) => {
+    const opening = forceOpen || !showVersions;
+    if (!opening) {
+      setShowVersions(false);
+      closeDiff();
+      return;
+    }
+    setShowVersions(true);
+    setVersionsLoading(true);
+    setVersionsError('');
     try {
       const rows = await api<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>(
         `/manual/manage/sections/${encodeURIComponent(slug)}/versions`,
       );
       setVersions(rows);
-      if (opening) window.setTimeout(() => versionsPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
+      if (!forceOpen) window.setTimeout(() => versionsPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
     } catch (e) {
-      setError((e as Error).message || 'Could not load versions');
+      setVersionsError((e as Error).message || 'Could not load versions');
+    } finally {
+      setVersionsLoading(false);
     }
   };
 
@@ -900,6 +936,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   const openDiff = async (v: { id: string; titleEn: string; createdAt: string }) => {
+    const seq = diffSeqRef.current + 1;
+    diffSeqRef.current = seq;
     setDiffVersion(v);
     setDiffLoading(true);
     setDiffError('');
@@ -908,6 +946,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       const old = await api<{ titleEn: string; titleMm?: string | null; status: string; bodyHtml: string }>(
         `/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(v.id)}`,
       );
+      if (seq !== diffSeqRef.current) return;
       const oldLines = htmlToDiffLines(old.bodyHtml || '');
       const newLines = htmlToDiffLines(body || '');
       setDiffData({
@@ -918,9 +957,10 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         lines: diffLines(oldLines, newLines),
       });
     } catch (e) {
+      if (seq !== diffSeqRef.current) return;
       setDiffError((e as Error).message || 'Could not load version');
     } finally {
-      setDiffLoading(false);
+      if (seq === diffSeqRef.current) setDiffLoading(false);
     }
   };
 
@@ -929,28 +969,29 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     setError('');
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
-      toast('Version restored — reload the page');
+      toast('Version restored');
       try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
       setDirty(false);
       latestRef.current.dirty = false;
+      setConfirmRestore(null);
       onSaved();
       onClose();
-    } catch (e) {
-      setError((e as Error).message || 'Restore failed');
-      throw e instanceof Error ? e : new Error('Restore failed');
     } finally {
       setRestoring(null);
-      setConfirmRestore(null);
     }
   };
 
   const deleteVersion = async (versionId: string) => {
+    setDeleting(versionId);
+    setError('');
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`, { method: 'DELETE' });
       setVersions((vs) => vs.filter((v) => v.id !== versionId));
+      if (diffVersion?.id === versionId) closeDiff();
+      setConfirmDelete(null);
       toast('Version deleted');
-    } catch (e) {
-      setError((e as Error).message || 'Delete failed');
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -1394,26 +1435,40 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 </div>
               )}
               {showVersions && (
-                <div ref={versionsPanelRef} className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs" role="region" aria-label="Version history">
+                <div ref={versionsPanelRef} className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs" role="region" aria-label="Version history" aria-busy={versionsLoading}>
                   <div className="mb-1 font-medium text-gray-700">Version history</div>
-                  {versions.length === 0 ? (
+                  {versionsLoading ? (
+                    <div className="text-gray-400">Loading versions…</div>
+                  ) : versionsError ? (
+                    <div className="flex flex-wrap items-center gap-2 text-red-600">
+                      <span>{versionsError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadVersions(true)}
+                        className="rounded bg-gray-100 px-2 py-0.5 font-medium text-gray-700 hover:bg-gray-200"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : versions.length === 0 ? (
                     <div className="text-gray-400">No earlier versions yet.</div>
                   ) : (
                     <ul className="divide-y divide-gray-100">
                       {versions.map((v) => (
                         <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                          <span>{v.hasPhotos ? '📷 ' : ''}{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
+                          <span>{v.hasPhotos ? '📷 ' : ''}{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {fmtDateTime(v.createdAt)}</span>
                           <div className="flex gap-1">
                             <button
                               type="button"
+                              disabled={versionsBusy}
                               onClick={() => void openDiff(v)}
-                              className="rounded bg-gray-100 px-2 py-1 font-medium text-gray-700 hover:bg-gray-200"
+                              className="rounded bg-gray-100 px-2 py-1 font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
                             >
                               Diff
                             </button>
                             <button
                               type="button"
-                              disabled={restoring !== null}
+                              disabled={versionsBusy}
                               onClick={() => setConfirmRestore(v.id)}
                               className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
                             >
@@ -1421,10 +1476,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                             </button>
                             <button
                               type="button"
+                              disabled={versionsBusy}
                               onClick={() => setConfirmDelete(v.id)}
-                              className="rounded bg-red-600 px-2 py-1 font-medium text-white"
+                              className="rounded bg-red-600 px-2 py-1 font-medium text-white disabled:opacity-50"
                             >
-                              Delete
+                              {deleting === v.id ? 'Deleting…' : 'Delete'}
                             </button>
                           </div>
                         </li>
@@ -1437,7 +1493,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                         <span className="font-medium text-gray-700">Diff — {fmtDateTime(diffVersion.createdAt)} → Current</span>
                         <button
                           type="button"
-                          onClick={() => setDiffVersion(null)}
+                          onClick={closeDiff}
                           className="rounded bg-gray-100 px-2 py-0.5 text-gray-600 hover:bg-gray-200"
                         >
                           Close diff
@@ -1466,7 +1522,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                             </div>
                           )}
                           {diffData.lines.every((l) => l.type === 'same') ? (
-                            <div className="text-gray-500">No text changes between this version and the current editor content.</div>
+                            <div className="text-gray-500">No changes in body text or images between this version and the current editor content.</div>
                           ) : (
                             <div className="max-h-60 overflow-y-auto rounded border border-gray-100 bg-gray-50 font-mono text-[11px] leading-5">
                               {diffData.lines.map((l, i) => (
@@ -1617,7 +1673,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         variant="danger"
         confirmDisabled={restoring !== null}
         onConfirm={() => restoreVersion(confirmRestore)}
-        onClose={() => setConfirmRestore(null)}
+        onClose={() => { if (restoring === null) setConfirmRestore(null); }}
       />
     ) : null}
     {confirmDelete ? (
@@ -1626,8 +1682,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         description={<>This saved version will be removed permanently. This cannot be undone.</>}
         confirmLabel="Delete version"
         variant="danger"
-        onConfirm={() => { const id = confirmDelete; setConfirmDelete(null); void deleteVersion(id); }}
-        onClose={() => setConfirmDelete(null)}
+        confirmDisabled={deleting !== null}
+        onConfirm={() => deleteVersion(confirmDelete)}
+        onClose={() => { if (deleting === null) setConfirmDelete(null); }}
       />
     ) : null}
     {confirmRemoveShot ? (

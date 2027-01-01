@@ -854,9 +854,9 @@ Reviewed the Pages tab of Manual Manage on Testing `:8030` at 1366×700 and 375�
 - **Re-verification on current Testing `:8030` at 1366×700, `/manual/back-to-head-office?cb=s29` → Edit → select image:** `.word-photo` panel rect `1056–1344 × 115–688`; heading `Edit image` rect `1069–1156 × 130–150`, 1 SVG, no glyph; 4 wrap buttons each `63×30`, no text, `padding: 0`, `display: flex`, with 16×16 SVGs centered (screenshot reviewed); clicking the second wrap button switched `aria-pressed` to `[false,true,false,false]` and `is-active` followed; `title`/`aria-label` present on all 4. Table: toolbar `Table` → 1 `.ProseMirror table` and `.word-table-panel`; heading `Table` rect `895–950 × 279–299`, 1 SVG, no glyph. `Discard and close` closed the editor without saving (alertdialogs 0, `.ProseMirror` absent, draft keys `[]`); DB baseline unchanged: page attachments 7, `zz-%` 0, uploads 89.
 - **Git/build at this update (no deploy):** `40047a1`, `2d99553` and `39ee306` are pushed on `origin/main`; the remaining uncommitted Section 28 `ManualManage.tsx` + plan updates were committed and pushed in the follow-up commit on `origin/main`. Testing `/api/build` backend remains `39ee306` (frontend runs the working tree deployed for section 28; CSS cleanup was deployed and verified in section 27); Production `/api/build` remains `513aac2`. No deploy was run for this commit.
 
-## 30. Version history review — Restore / Delete / Diff (Testing :8030)
+## 30. Version history review — Restore / Delete / Diff + Delete audit (Testing :8030)
 
-Reviewed Version history in Manual Editor on Testing `:8030` and fixed the issues found. Frontend only (`frontend/src/components/ManualEditor.tsx`); no backend/DB/schema change. Production `:80` untouched (`513aac2`).
+Reviewed Version history in Manual Editor on Testing `:8030` and fixed the issues found, then re-reviewed with fresh eyes and added delete audit logging. Frontend `frontend/src/components/ManualEditor.tsx`; backend `backend/src/manual/manual.controller.ts`, `backend/src/manual/manual.service.ts`; no schema change. Production `:80` untouched (`513aac2`).
 
 ### 30.1 Findings and fixes
 
@@ -866,6 +866,8 @@ Reviewed Version history in Manual Editor on Testing `:8030` and fixed the issue
 - **Diff race:** clicking Diff on two versions quickly could let the older request overwrite the newer result. Added `diffSeqRef`; stale responses/errors/loading updates are ignored.
 - **Diff missed image-only and table-cell changes:** `htmlToDiffLines` ignored `<img>`, so swapping an image with the same text showed “No changes”. It now adds a line `[Image <attachment-id> — <alt>]` for each image and joins table row cells with ` | `; empty-diff message now says `No changes in body text or images between this version and the current editor content.` (Limit: image width/wrap/height/style changes are not shown in line diff.)
 - **Version list had no loading/error state:** a failed load left `No earlier versions yet.` showing. Added `versionsLoading` / `versionsError` with `Loading versions…`, inline error and `Retry` button, plus `aria-busy`; version dates now use `fmtDateTime`; closing History clears the open diff.
+- **Fresh-eyes review:** reviewed the full `ManualEditor.tsx` diff; removed the duplicated `restoring !== null || deleting !== null` row-button condition (three copies) into one `versionsBusy` value. Kept the dialogs' busy-close guards, diff request token, diff close cleanup, loading/error/retry states and image/table diff lines — each covers a real failure path; no other redundancy found.
+- **Delete version audit log:** `DELETE /manual/manage/sections/:slug/versions/:versionId` now passes the signed-in actor (`this.actor(req)`) to `deleteVersion`. After the version is deleted, the service writes `action: 'MANUAL_VERSION_DELETED'`, `module: 'USER_MANUAL'`, `recordId: section.id`, `severity: 'WARNING'`, with `userId`/`username` of the deleter and `oldValue` snapshot `{ slug, versionId, titleEn, status, savedByName, createdAt }`; `newValue` is empty. `AuditService.log` keeps audit failures from breaking the delete, like Restore.
 
 ### 30.2 Verification (Testing :8030, 1366×700)
 
@@ -880,5 +882,41 @@ Reviewed Version history in Manual Editor on Testing `:8030` and fixed the issue
   - **Delete failure (simulated):** confirm dialog stayed open with inline `Simulated delete error`; rows stayed 3; `Cancel` closed dialog; alertdialogs 0.
   - **Screenshot:** Version history panel with 3 rows (`Diff`/`Restore`/`Delete`) and restored legacy content looked correct (legacy content banner is fixture-specific because its restored version had `bodyJson=null`).
 - **Cleanup:** fixture sections/versions/audit deleted; DB back to pre-fixture counts: `manual_sections` 19, `manual_versions` 156, fixture rows 0, fixture audit rows 0; page attachments 7, `zz-%` 0, uploads 89; local/server temp SQL removed; editor closed; viewport 1366×700; URL `/manual/zz-s30-version-test?cb=s30` (fixture gone from DB).
-- **Remaining recommendations (not changed):** `Delete version` does not write an audit log (restore does); History is capped at 50 versions with no pagination/load-more; image width/wrap/height/style changes are not shown in diff lines; old legacy versions without `bodyJson` trigger the `Legacy content` banner when restored (existing behavior).
-- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/ManualEditor.tsx`, this plan doc. HEAD remains `4ab43e3`.
+
+### 30.3 Fresh-eyes review and Delete audit verification (Testing :8030, 1366×700)
+
+- **Deploy:** Testing deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `35c2e0b`; Production `/api/build` remains `513aac2` (untouched). Deployed before the commit; no deploy after the commit.
+- **Temporary fixture `zz-s34-version-test`** (3 versions: newest, image-only, old draft; deleted with its audit rows after the test):
+  - **History + image diff:** History showed 3 rows (`Diff`/`Restore`/`Delete` enabled, `aria-busy=false`); image-only Diff rendered `-[Image 11111111-1111-4111-8111-111111111111 — Old shot]`, `-Old caption`, `+Current S34 paragraph` and title change `- S34 Image Snapshot / + S34 Audit Test`.
+  - **Delete busy state (real DELETE delayed 1.2s via fetch wrapper):** opened Diff for `S34 Newest Snapshot`, clicked Delete → confirm dialog `Delete this version?`; while the request was pending, all 9 version-row buttons were disabled (`Diff`/`Restore`/`Deleting…` etc.), the confirm dialog buttons were disabled (`Cancel`/`Working…`); after success rows went 3→2, the open diff panel closed, the dialog closed, and all row buttons became enabled again.
+  - **Delete audit:** DB version `44444444-4444-4444-8444-444444444441` removed; audit row recorded `action=MANUAL_VERSION_DELETED`, `module=USER_MANUAL`, `recordId=33333333-3333-4333-8333-333333333333` (section id), `username=sysadmin`, `userId=07922632-b298-43b8-bddb-9ecde1a0a6d0`, `severity=WARNING`, `newValue=null`, `oldValue={slug:'zz-s34-version-test', versionId:'44444444-...441', titleEn:'S34 Newest Snapshot', status:'PUBLISHED', savedByName:'S34 Author One', createdAt:'2027-01-01T11:11:45.467Z'}`.
+- **Cleanup/state:** fixture section (cascade versions) and its 2 audit rows deleted; DB back to baseline: `manual_sections` 19, `manual_versions` 156, `audit_logs` 3200, fixture section/version/audit rows 0; local fixture SQL removed; viewport 1366×700; URL `/manual/manage?cb=s34`. Draft keys empty.
+- **Remaining recommendations (not changed):** History is capped at 50 versions with no pagination/load-more; image width/wrap/height/style changes are not shown in diff lines; old legacy versions without `bodyJson` trigger the `Legacy content` banner when restored (existing behavior).
+- **Changed files / Git (this review round):** `frontend/src/components/ManualEditor.tsx`, `backend/src/manual/manual.controller.ts`, `backend/src/manual/manual.service.ts`, this plan doc — committed and pushed to `origin/main` as requested; no deploy after the commit. `frontend/src/pages/ManualManage.tsx` (Section 31 URL state) remains uncommitted.
+
+## 31. Pages tab search, status filter and sort persisted in URL (Testing :8030)
+
+Implemented URL query persistence for the Pages tab search, status filter and sort state. Frontend only (`frontend/src/pages/ManualManage.tsx`); no backend/DB/schema change. Production `:80` untouched (`513aac2`).
+
+### 31.1 Implementation
+
+- Removed the local `useState` values for `q`, `statusFilter` and `sortMode`; they are now derived from `useSearchParams`:
+  - `q`: search text (`q` param; default empty).
+  - `status`: `all | published | stale | never | old` (default `all`). `stale` is the internal key for the visible `Needs review` chip; unknown values fall back to `all`.
+  - `sort`: `order | oldest | newest` (default `order`); unknown values fall back to `order`.
+- `updatePageParams()` updates the URL with `{ replace: true }` and preserves other params (`tab`, `cb`). Default values are omitted (`q` empty deletes `q`, `status=all` deletes `status`, `sort=order` deletes `sort`). Search updates `q` on each change; filter/sort changes update their param.
+- `clearFilters()` deletes `q` and `status` in one update and keeps `sort` (same behavior as before). `showStalePages()` deletes `tab` and sets `status=stale` in one update while keeping `q`/`sort`; it still focuses the Pages tab from the Review reminders shortcut.
+- Tab switching (`setActiveTab`) preserves the page params; the active tab stays in `tab`. No per-keystroke history entries are added (replace), while reload and back from another page restore the URL state.
+
+### 31.2 Verification (Testing :8030, 1366×700)
+
+- **Deploy:** Testing deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `35c2e0b`; Production `/api/build` remains `513aac2`.
+- **Initial `/manual/manage?cb=s33`:** URL clean; `All`, sort `Tree order`, search empty; summary `12 chapters · 7 pages`; first card `နိဒါန်း`.
+- **State to URL:** sort `Oldest check first` → `?cb=s33&sort=oldest` and first card moved to `Telegram Bot ချိတ်ဆက်ခြင်း`; filter `Needs review` → `?cb=s33&sort=oldest&status=stale`, 10 cards, `Showing 10 of 12 chapters · 6 of 7 pages`; search `Bot` → `?cb=s33&sort=oldest&status=stale&q=Bot`, 1 card, `Showing 1 of 12 chapters · 0 of 7 pages`, pressed `Needs review`, sort `oldest`.
+- **Reload:** fresh load of `/manual/manage?cb=s33&sort=oldest&status=stale&q=Bot` restored search input `Bot`, pressed chip `Needs review`, sort `oldest`, 1 card and the same summary.
+- **Back:** clicked `Open manual` → `/manual/introduction`; `history.back()` restored `/manual/manage?cb=s33&sort=oldest&status=stale&q=Bot` with the same search, filter, sort, card and summary.
+- **Clear and reset:** `Clear` from the filtered state → `?cb=s33&sort=oldest` (search/filter cleared, sort kept, 12 cards, `All` pressed); changing sort back to `Tree order` → clean `?cb=s33`, first card `နိဒါန်း`.
+- **Tabs and shortcut:** with `q=Bot` and `sort=oldest`, clicking `Review reminders` gave `?cb=s33&sort=oldest&q=Bot&tab=reminders`; clicking `စစ်ဆေးရန်လိုသောစာမျက်နှာများ` returned to Pages selected + focused with URL `?cb=s33&sort=oldest&q=Bot&status=stale` (`tab` removed; `q`/`sort` kept), chip `Needs review` pressed and summary `Showing 1 of 12 chapters · 0 of 7 pages`.
+- **Invalid params:** `/manual/manage?cb=s33e&status=bogus&sort=bogus&q=` loaded safely with `All`, `Tree order`, empty search, 12 cards and `12 chapters · 7 pages` (defaults; no crash).
+- **Cleanup/state:** no DB writes; baseline unchanged: `manual_sections` 19, `manual_versions` 156, `zz-sticky-footer-check` `lastCheckedAt/BY` null, fixture slug 0, page attachments 7, `zz-%` attachment rows 0, uploads 89; viewport 1366×700; page left on the invalid-param URL after the fallback check.
+- **Changed files:** `frontend/src/pages/ManualManage.tsx` remains uncommitted; `frontend/src/components/ManualEditor.tsx` (Section 30) and this plan doc were committed/pushed with the Version history + Delete audit change.

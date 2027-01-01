@@ -930,13 +930,22 @@ export class ManualService {
     return rows.map((r: any) => ({ ...r, hasPhotos: /<img/i.test(r.bodyHtml || '') })) as ManualVersionRow[];
   }
 
-  async deleteVersion(slug: string, versionId: string) {
+  async deleteVersion(slug: string, versionId: string, actor: Actor) {
     const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
     if (!section) throw new NotFoundException('Manual page not found');
     if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
     const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
     if (!ver) throw new NotFoundException('Version not found');
     await this.prisma.manualVersion.delete({ where: { id: versionId } });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_VERSION_DELETED', module: 'USER_MANUAL', recordId: section.id,
+      oldValue: {
+        slug, versionId, titleEn: ver.titleEn, status: ver.status,
+        savedByName: ver.savedByName ?? null, createdAt: ver.createdAt,
+      },
+      severity: 'WARNING',
+    });
     return { ok: true };
   }
 
