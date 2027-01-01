@@ -395,6 +395,7 @@ export class AnnouncementsService {
         content: a.content,
         category: a.category,
         priority: a.priority,
+        requiresAck: a.requiresAck,
         targets: a.targets.map((t) => ({ targetType: t.targetType, targetId: t.targetId ?? undefined })),
       },
       actor,
