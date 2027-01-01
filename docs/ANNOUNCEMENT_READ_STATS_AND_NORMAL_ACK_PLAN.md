@@ -2,8 +2,8 @@
 
 Date: 2027-01-01 (UTC)
 Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`), then **Production `:80`** (`http://192.168.100.117/`) on 2027-01-01.
-Production `:80`: **deployed from commit `e3f014d`** (see Section 5.1); no schema, DB or config change.
-Status: Committed locally as `e3f014d` (not pushed), deployed to Testing and Production, verified with temporary Testing fixtures, and fixtures cleaned.
+Production `:80`: **deployed from commit `823829b`** (see Section 5.2); no schema, DB or config change.
+Status: All code committed and pushed to `origin main` (`e3f014d` → `823829b`, docs `51301f6` / `9c13152` / latest plan update); Testing and Production verified with temporary fixtures, and fixtures cleaned. Remaining open recommendations are listed in Section 4.
 
 ## 1. Request / Scope
 
@@ -75,7 +75,7 @@ File: `frontend/src/index.css`
 
 - Data is real API data (`stats.people`, `stats.departments`, summary counts), not the mock's sample numbers.
 - The mock's `Acked` summary card is always shown; per-person `Acked`/`Not acked` text appears only when `stats.requiresAck` is true.
-- Filter pills only offer `All` / `Unread` / `Read` as in the mock (the old `Not acked` filter was removed; see recommendations).
+- **Follow-up (`0b05b68`):** By People filters add a conditional `Not acked (N)` pill after `Read` when `stats.requiresAck` is true; it shows people with a read row and no `ackAt`. Non-ack notices keep the mock's 3 pills (`All` / `Unread` / `Read`), and `Copy list` follows the active filter. Modal size stays `580 × 640`.
 - Department counts are computed from the returned department rows, so `Unread`/`Read` pill counts are exact for the actual data (e.g. Testing fixture showed `All (5) / Unread (2) / Read (3)`).
 - Timestamps use `Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Yangon', ...seconds })`, matching the mock format `30 Dec 2026, 17:35:28`.
 
@@ -155,9 +155,26 @@ Fixture: `TEMP UI Read stats verification`, id `e9932022-7834-43d1-8632-396c1b90
 - Browser tab returned to `/announcements` on Testing with the sysadmin session restored.
 - Production `:80` was not deployed, modified, or queried for writes.
 
+### 3.6 Follow-up verification (2027-01-01, later)
+
+- **Duplicate ack fix (`44f98c8`, test suite registered in `06c8ae4`):**
+  - `backend/test/announcement-duplicate-ack.test.ts`: Normal ON → `true`, Normal OFF → `false`, Important → forced `true`; `3 passed, 0 failed`.
+  - Testing API (`06c8ae4`): duplicated Normal ON/OFF and Important matched the source flag; 6 temporary announcements removed, DB count restored.
+- **Not acked filter pill (`0b05b68`):**
+  - `requiresAck = true` fixture (`ANN-202701-9998`): pills `All (9)`, `Unread (6)`, `Read (3)`, `Not acked (2)`; modal `580 × 640`; clicking `Not acked` showed only the 2 read-not-acked people.
+  - `requiresAck = false` fixture (`ANN-202701-9997`): only `All (9)`, `Unread (9)`, `Read (0)` — no `Not acked` pill.
+  - Both temp fixtures and their reads/targets/audit rows deleted; Testing DB back to 2 announcements.
+- **Ack-enabled re-notify (`823829b`):**
+  - `backend/test/announcement-escalation.test.ts`: 6 new tests (unacked-only, all-acked no-op, DRAFT no-op, ack OFF no-op, title edit no-op, priority raise + ack ON sends one card); suite `23 passed, 0 failed`.
+  - Testing live API check (`06c8ae4` + working tree): published Normal notice `requiresAck false → true` → notification created for unacked sysadmin only (acked admin1 skipped); Telegram card audience 1, recipients 0 (unbound test users, no real sends), `ackButton: true`; audit `ANNOUNCEMENT_RENOTIFIED` with `oldValue.requiresAck=false`, `newValue={requiresAck:true, reason:'ack-enabled', renotified:1, alreadyAcked:1}`. Repeat PATCH with title edit did not notify again.
+  - Temp announcement, notifications, deliveries, reads, targets and audit rows deleted; Testing DB back to 2 announcements.
+- **Deployments:**
+  - Testing `:8030`: `06c8ae4` image rebuilt with the later source (`startedAt 2027-01-01T14:50:41.566Z`), gates `run-all 172 / 172`, `EXIT=0`. It was not rebuilt after `0b05b68` / `823829b` were committed.
+  - Production `:80`: `823829b` (see Section 5.2), health ok, gates `run-all 172 / 172`, Production announcements still 5 rows.
+
 ## 4. Announcements Review — Additional Recommendations
 
-These were identified while reviewing the Announcements module after the requested changes. **Not implemented in this task**; recorded for decision.
+These were identified while reviewing the Announcements module after the requested changes. Follow-ups marked **FIXED** were implemented, pushed and deployed later; the rest stay open for decision.
 
 | Priority | Finding / recommendation | Evidence / notes |
 |---|---|---|
@@ -169,7 +186,7 @@ These were identified while reviewing the Announcements module after the request
 | Low | **Read stats is a snapshot while open.** If employees read/ack while the modal is open, counts do not refresh until it is reopened. Add a small refresh button (or wire existing live-reload/SSE) in the modal header. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
 | Low | **Label / comment consistency.** Form label says "Acknowledged button" while employee buttons say "Acknowledge…" / "I acknowledge this notice"; `Announcement.ackCount` is commented as "IMPORTANT+" but now includes Normal notices with `requiresAck`. Align wording and comments during cleanup. | `Announcements.tsx` interface comment and form checkbox label. |
 | Low | **Focus on modal open.** The focus trap focuses the close `×` first, showing the blue focus-visible ring immediately on open. Acceptable for a11y and tested; alternatively focus the dialog heading or active tab and keep the ring for keyboard navigation. | `ReadStatsModal` uses `useFocusTrap`. |
-| Release | **Commit the working tree so the Testing stamp matches code.** Current Testing images are built from the dirty working tree while stamped `ff58c25`. After review, commit the four source files plus this plan and redeploy Testing so `/api/build` and audit/deploy records match the actual change set. | `git status` shows 4 modified files plus this new plan file. |
+| Release | **FIXED — committed, pushed and deployed.** Working tree committed in `e3f014d` (read stats redesign + optional Normal ack), `44f98c8` / `06c8ae4` (duplicate ack fix + test suite registration), `0b05b68` (Not acked pill), `823829b` (ack-enabled re-notify + tests), with docs records `51301f6` / `9c13152`. Production runs `823829b`; Testing still runs the `06c8ae4` image, which was built from the same source before `0b05b68` / `823829b` were committed (redeploy Testing if its stamp must match). | `git status` clean; `/api/build` Production `823829b`; Testing `06c8ae4`. |
 
 ## 5. Deploy Record
 
@@ -221,13 +238,20 @@ These were identified while reviewing the Announcements module after the request
 
 ## 6. Change Summary
 
-Committed as `e3f014d` (5 files changed, 611 insertions(+), 150 deletions(-); local commit, not pushed):
-- `backend/src/announcements/announcements.controller.ts` — `requiresAck` DTO support (`6 +-`)
-- `backend/src/announcements/announcements.service.ts` — Normal optional ack create/update + audit (`31 +-`)
-- `frontend/src/pages/Announcements.tsx` — form option, ReadStatsModal redesign, publish text (`492 +++++++++++++++------`)
-- `frontend/src/index.css` — modal styling/responsive/CSS variables (`33 +`)
+Commits on `main` (pushed to `origin main`):
 
-New:
-- `docs/ANNOUNCEMENT_READ_STATS_AND_NORMAL_ACK_PLAN.md` (this file, 199 lines)
+| Commit | Change |
+|---|---|
+| `e3f014d` | Read stats modal redesign + optional `requiresAck` for Normal notices (`announcements.controller.ts`, `announcements.service.ts`, `Announcements.tsx`, `index.css`) + this plan file. |
+| `51301f6` | Docs: Production deploy record for `e3f014d`. |
+| `44f98c8` | Fix: `duplicate()` forwards `requiresAck`; new regression test `backend/test/announcement-duplicate-ack.test.ts`. |
+| `06c8ae4` | Test: register `announcement-duplicate-ack` in `backend/test/run-all.js` suite list. |
+| `0b05b68` | Feat: conditional `Not acked (N)` filter pill in Read stats for `requiresAck` notices (`Announcements.tsx`). |
+| `823829b` | Fix: live notice ack-enabled re-notify to unacked audience + 6 regression tests in `backend/test/announcement-escalation.test.ts` (`announcements.service.ts`). |
+| `9c13152` | Docs: Production deploy record for `823829b`; recommendation statuses. |
+| latest docs commit | Docs: plan updated to final status (this change). |
 
-No schema/migration change. No DB data or config change. No permanent Testing data change (1 baseline DRAFT notice remains). Production deployed from `e3f014d`; Testing stamp still `ff58c25` (built from the same source before the commit).
+Deployed state:
+- Production `:80`: build `823829b` (deployed 2027-01-01 14:58 UTC; previous build `e3f014d` is the rollback target).
+- Testing `:8030`: build `06c8ae4` (image built 14:50 UTC from the same working tree that became `0b05b68` + `823829b`).
+- No schema/migration change. No DB data or config change. Temporary verification fixtures were deleted; Testing has 2 announcements, Production has 5 announcements.
