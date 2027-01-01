@@ -341,7 +341,7 @@ export class AnnouncementsService {
         console.warn(`[announcements] priority re-notify failed for ${id}: ${(e as Error).message}`));
     }
     // A live Normal notice that just turned acknowledgement ON needs the same
-    // prompt: everyone who has not acked gets the card with the Ack button once
+    // prompt: everyone who has not acked gets the card with the Acknowledge button once
     // (without the album they already saw). A priority raise already re-sent it
     // above, so skip that case to avoid a second card.
     const ackTurnedOn = a.status === 'PUBLISHED' && !a.requiresAck && updated.requiresAck && !raised;
@@ -530,7 +530,8 @@ export class AnnouncementsService {
   /**
    * Deliver a published announcement to its audience — in-app notification,
    * Telegram mirror, photo album and the announcement card (with the ✓
-   * Acknowledge button on IMPORTANT+).
+   * Acknowledge button on requiresAck notices — Normal opted in, or
+   * IMPORTANT/URGENT/EMERGENCY).
    *
    * Shared by the manual Publish action and the scheduled lifecycle cron: a
    * scheduled notice must reach people exactly like a hand-published one. The
@@ -556,7 +557,7 @@ export class AnnouncementsService {
       // publish, so each subscriber got two notifications for one notice.
       skipTelegram: true,
     });
-    // photos + card (ack button on IMPORTANT+) ride along for anyone bound to the bot
+    // photos + card (Acknowledge button on requiresAck notices) ride along for anyone bound to the bot
     await this.sendPhotosToAudience(a.id, userIds, {
       id: a.id, code: a.code, title: a.title, priority: a.priority, requiresAck: a.requiresAck,
     }, notifBody);
@@ -569,7 +570,7 @@ export class AnnouncementsService {
 
   /**
    * After publish, push the announcement to every audience member's Telegram
-   * chat — photos as a real album, then a text card; IMPORTANT+ notices carry
+   * chat — photos as a real album, then a text card; requiresAck notices carry
    * a ✓ Acknowledge button (callback anack:<id>) that records the ack without
    * opening AMS. Best-effort, never blocks the publish.
    */
@@ -858,7 +859,7 @@ export class AnnouncementsService {
     return { items: enriched, total, page: pageNo, pageSize: take, statusCounts };
   }
 
-  /** Target/read/unread for the tracking view (IMPORTANT+ only, Plan §18). */
+  /** Target/read/unread/acked for the tracking view (all notices; ack counts matter when requiresAck, Plan §18). */
   async readStats(id: string) {
     const a = await this.prisma.announcement.findUnique({ where: { id } });
     if (!a) throw new NotFoundException('Announcement not found');
@@ -1075,7 +1076,7 @@ export class AnnouncementsService {
   // ---------- crons ----------
 
   /**
-   * The priority of a published notice went up (F5). Send the ack prompt once
+   * The priority of a published notice went up (F5). Send the acknowledgement prompt once
    * more — only to the people who still owe an acknowledgement, and without the
    * photo album they have already seen.
    */

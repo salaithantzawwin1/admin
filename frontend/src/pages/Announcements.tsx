@@ -92,7 +92,7 @@ interface Announcement {
   readCount?: number;
   /** admin list enrichment */
   audienceCount?: number;
-  /** how many of the audience explicitly acknowledged (IMPORTANT+) */
+  /** how many of the audience explicitly acknowledged (requiresAck notices — Normal opted in, or IMPORTANT/URGENT/EMERGENCY) */
   ackCount?: number;
   targetsWithCounts?: Target[];
   /** photo thumbnails included in /mine responses (first 4) */
@@ -710,12 +710,14 @@ function audienceSummary(
 
 /** Read stats modal — layout per mock: fixed height, 4 summary cards, tabs,
  *  live people/department filters, copy-list and keyboard-friendly controls. */
-function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
+function ReadStatsModal({ announcement, stats, error, refreshing, onClose, onRetry, onRefresh }: {
   announcement: Announcement;
   stats: ReadStats | null;
   error: string;
+  refreshing: boolean;
   onClose: () => void;
   onRetry: () => void;
+  onRefresh: () => void;
 }) {
   useScrollLock(true);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
@@ -826,13 +828,28 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
       >
         <div className="flex flex-none items-center justify-between gap-3 px-5 pb-3 pt-5">
           <h2 id="rs-title" className="truncate text-[17px] font-semibold tracking-[-0.01em] text-slate-900">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close read stats"
-            title="Close (Esc)"
-            className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-xl leading-none text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-          >×</button>
+          <div className="flex flex-none items-center gap-1">
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing || !stats}
+              aria-label="Refresh read stats"
+              title={refreshing ? 'Refreshing…' : 'Refresh counts'}
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true">
+                <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6" />
+                <path d="M16.5 3.5v3.2h-3.2" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close read stats"
+              title="Close (Esc)"
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-xl leading-none text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >×</button>
+          </div>
         </div>
 
         {stats ? (
@@ -877,8 +894,8 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
             <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5">
               {tab === 'people' ? (
                 <div key="people" role="tabpanel" id="rs-panel-people" aria-labelledby="rs-tab-people" className="read-stats-pane min-h-full">
-                  <div className="mb-3 flex min-h-[36px] flex-wrap items-center gap-2">
-                    <div className="flex flex-wrap gap-1 rounded-full bg-slate-100 p-1" role="group" aria-label="Filter people by read status">
+                  <div className="mb-3 flex min-h-[36px] flex-nowrap items-center gap-2 max-[520px]:flex-wrap">
+                    <div className="flex flex-none flex-nowrap gap-1 rounded-full bg-slate-100 p-1" role="group" aria-label="Filter people by read status">
                       {peopleFilters.map((f) => (
                         <button
                           key={f}
@@ -891,14 +908,14 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
                         </button>
                       ))}
                     </div>
-                    <div className="ml-auto flex min-w-0 items-center gap-2 max-[520px]:w-full">
+                    <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 max-[520px]:w-full">
                       <input
                         type="search"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search name/dept..."
                         aria-label="Search people by name or department"
-                        className="read-stats-search h-8 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-700 outline-none transition focus:border-blue-400 focus:bg-white"
+                        className="read-stats-search h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-700 outline-none transition focus:border-blue-400 focus:bg-white"
                       />
                       <button
                         type="button"
@@ -976,7 +993,12 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
                           className="read-stats-dept-row grid grid-cols-[minmax(0,1fr)_auto_150px] items-center gap-x-3 gap-y-1 border-b border-slate-100 px-1 py-2.5 transition-colors hover:bg-slate-50/70"
                         >
                           <div className="truncate text-[13px] font-semibold text-slate-800">{d.name}</div>
-                          <div className="whitespace-nowrap text-right text-[11px] text-slate-400">{d.read}/{d.target} read</div>
+                          <div className="whitespace-nowrap text-right text-[11px] text-slate-400">
+                            {d.read}/{d.target} read
+                            {stats.requiresAck && (
+                              <span className="ml-1 text-emerald-600/80">· {d.acked} acked</span>
+                            )}
+                          </div>
                           <div className="read-stats-dept-progress flex items-center gap-2">
                             <div className="h-1.5 min-w-0 flex-1 overflow-hidden bg-slate-100">
                               <div className={`h-full ${barColor} transition-[width] duration-300`} style={{ width: `${pct}%` }} />
@@ -1049,6 +1071,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const [statsFor, setStatsFor] = useState<Announcement | null>(null);
   const [stats, setStats] = useState<ReadStats | null>(null);
   const [statsError, setStatsError] = useState('');
+  const [statsRefreshing, setStatsRefreshing] = useState(false);
   /** code from the last rejected save — see endAtFieldError */
   const [errorCode, setErrorCode] = useState('');
   const [error, setError] = useState('');
@@ -1331,7 +1354,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     try {
       const body: Record<string, unknown> = {
         title: form.title, content: form.content, category: form.category, priority: form.priority,
-        // NORMAL may opt into the Acknowledged button; higher priorities always require ack.
+        // NORMAL may opt into the Acknowledge button; higher priorities always require ack.
         requiresAck: form.priority === 'NORMAL' ? form.requiresAck : true,
         // publishAt is fixed once the notice exists: the PATCH does not accept it
         ...(!editing && form.publishAt ? { publishAt: new Date(form.publishAt).toISOString() } : {}),
@@ -1407,16 +1430,29 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     }
   };
 
-  const showStats = async (a: Announcement) => {
+  const showStats = async (a: Announcement, keep = false) => {
     setStatsFor(a);
-    setStats(null);
-    setStatsError('');
+    if (!keep) {
+      setStats(null);
+      setStatsError('');
+    }
+    setStatsRefreshing(true);
     const still = statsLatest.begin();
     try {
       const s = await api<ReadStats>(`/announcements/${a.id}/read-stats`);
-      if (still()) setStats(s);
+      if (still()) {
+        setStats(s);
+        setStatsError('');
+      }
     } catch (e) {
-      if (still()) setStatsError(e instanceof Error ? e.message : 'Could not load the read stats');
+      if (still()) {
+        const msg = e instanceof Error ? e.message : 'Could not load the read stats';
+        // a manual refresh keeps the numbers already on screen and reports the failure
+        if (keep) toast(msg, 'error');
+        else setStatsError(msg);
+      }
+    } finally {
+      if (still()) setStatsRefreshing(false);
     }
   };
 
@@ -1616,7 +1652,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                     </span>
                   </button>
                 )}
-                {/* F2 — acknowledgement is the number that matters for IMPORTANT+ */}
+                {/* F2 — acknowledgement is the number that matters for requiresAck notices */}
                 {a.requiresAck && audience > 0 && (
                   <button
                     className="flex items-center gap-2 mt-1 group/ack"
@@ -1802,12 +1838,12 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                     className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                   />
                   <span>
-                    <span className="block text-xs font-medium text-gray-700">Require acknowledgement (show Acknowledged button)</span>
-                    <span className="block text-[11px] text-gray-500">Employees must press “Acknowledge” on this notice; acknowledgements are counted in Read stats. Leave unchecked for a normal read-only notice.</span>
+                    <span className="block text-xs font-medium text-gray-700">Require acknowledgement (show Acknowledge button)</span>
+                    <span className="block text-[11px] text-gray-500">Employees press “Acknowledge…” and confirm “I acknowledge this notice”; acknowledgements are counted in Read stats. Leave unchecked for a normal read-only notice.</span>
                   </span>
                 </label>
               ) : (
-                <p className="text-[11px] text-gray-500">Important, Urgent and Emergency announcements always show the Acknowledged button.</p>
+                <p className="text-[11px] text-gray-500">Important, Urgent and Emergency announcements always show the Acknowledge button.</p>
               )}
             </div>
           )}
@@ -2091,8 +2127,10 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           announcement={statsFor}
           stats={stats}
           error={statsError}
-          onClose={() => setStatsFor(null)}
+          refreshing={statsRefreshing}
+          onClose={() => { setStatsFor(null); setStatsRefreshing(false); }}
           onRetry={() => { void showStats(statsFor); }}
+          onRefresh={() => { void showStats(statsFor, true); }}
         />
       )}
 

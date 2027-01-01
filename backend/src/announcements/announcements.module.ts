@@ -5,7 +5,7 @@ import { AnnouncementsController } from './announcements.controller';
 import { AnnouncementsService } from './announcements.service';
 
 /**
- * Announcements + Telegram integration: the ack button on IMPORTANT+ notice
+ * Announcements + Telegram integration: the Acknowledge button on requiresAck notice
  * cards needs the audience check from AnnouncementsService, so the service is
  * handed to TelegramService at bootstrap (announcementsRef).
  */

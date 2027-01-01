@@ -1,7 +1,7 @@
 /**
  * Duplicating an announcement must keep the acknowledgement choice.
  *
- * A Normal notice can opt in to the Acknowledged button (`requiresAck`). It used
+ * A Normal notice can opt in to the Acknowledge button (`requiresAck`). It used
  * to be dropped by `duplicate()` because the copy called `create()` without it,
  * so a duplicate of an ack-required Normal notice silently lost the button.
  * Non-Normal priorities stay forced on by `create()`.
