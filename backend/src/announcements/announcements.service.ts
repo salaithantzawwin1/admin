@@ -221,7 +221,7 @@ export class AnnouncementsService {
   // ---------- admin CRUD ----------
 
   async create(data: {
-    title: string; content: string; category?: string; priority?: string;
+    title: string; content: string; category?: string; priority?: string; requiresAck?: boolean;
     publishAt?: string; endAt?: string; targets: TargetInput[];
   }, actor: Actor) {
     if (!data.title?.trim()) throw new BadRequestException('Title is required');
@@ -255,7 +255,8 @@ export class AnnouncementsService {
         status,
         publishAt,
         endAt,
-        requiresAck: priority === 'IMPORTANT' || priority === 'URGENT' || priority === 'EMERGENCY',
+        // IMPORTANT/URGENT/EMERGENCY always require ack; NORMAL can opt in
+        requiresAck: priority === 'NORMAL' ? data.requiresAck === true : true,
         createdById: actor.userId,
         targets: { create: resolved },
       },
@@ -264,13 +265,13 @@ export class AnnouncementsService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ANNOUNCEMENT_CREATED', module: 'ANNOUNCEMENT', recordId: a.id,
-      newValue: { code: a.code, title: a.title, priority: a.priority, status: a.status },
+      newValue: { code: a.code, title: a.title, priority: a.priority, requiresAck: a.requiresAck, status: a.status },
     });
     return a;
   }
 
   async update(id: string, data: {
-    title?: string; content?: string; category?: string; priority?: string; endAt?: string | null;
+    title?: string; content?: string; category?: string; priority?: string; requiresAck?: boolean; endAt?: string | null;
   }, actor: Actor) {
     const a = await this.prisma.announcement.findUnique({ where: { id }, include: { targets: true } });
     if (!a) throw new NotFoundException('Announcement not found');
@@ -298,6 +299,18 @@ export class AnnouncementsService {
             : [],
         })
       : undefined;
+    const validPriority = !!data.priority && (PRIORITIES as readonly string[]).includes(data.priority);
+    const nextPriority = validPriority ? data.priority! : a.priority;
+    const priorityChanged = nextPriority !== a.priority;
+    // IMPORTANT/URGENT/EMERGENCY always require ack; NORMAL stores the explicit choice
+    // (an edit that switches a higher priority down to NORMAL defaults to no ack unless asked).
+    const nextRequiresAck = nextPriority !== 'NORMAL'
+      ? true
+      : data.requiresAck !== undefined
+        ? data.requiresAck === true
+        : priorityChanged
+          ? false
+          : a.requiresAck;
     const updated = await this.prisma.announcement.update({
       where: { id },
       data: {
@@ -305,19 +318,17 @@ export class AnnouncementsService {
         content: cleanContent,
         searchText: cleanContent !== undefined ? searchTextOf(cleanContent) : undefined,
         category: (CATEGORIES as readonly string[]).includes(data.category || '') ? data.category as never : undefined,
-        priority: data.priority && (PRIORITIES as readonly string[]).includes(data.priority) ? data.priority as never : undefined,
+        priority: validPriority ? data.priority as never : undefined,
         endAt: data.endAt === null ? null : data.endAt ? new Date(data.endAt) : undefined,
-        requiresAck: data.priority
-          ? ['IMPORTANT', 'URGENT', 'EMERGENCY'].includes(data.priority)
-          : undefined,
+        requiresAck: nextRequiresAck,
       },
       include: { targets: true },
     });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ANNOUNCEMENT_UPDATED', module: 'ANNOUNCEMENT', recordId: id,
-      oldValue: { title: a.title, priority: a.priority, endAt: a.endAt, status: a.status },
-      newValue: data,
+      oldValue: { title: a.title, priority: a.priority, requiresAck: a.requiresAck, endAt: a.endAt, status: a.status },
+      newValue: { ...data, requiresAck: nextRequiresAck },
     });
     // F5: raising the priority of a live notice is the admin saying "this got
     // serious". People who already scrolled past it never look again, so the

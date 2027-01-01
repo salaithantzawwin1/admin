@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, api, fetchAll, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
@@ -130,6 +131,16 @@ const FRIENDLY: Record<string, string> = {
   ALL: 'Everyone', DEPARTMENT: 'Department', BRANCH: 'Branch', ROLE: 'Role', EMPLOYEE: 'Employee',
 };
 const nice = (s: string) => FRIENDLY[s] ?? s;
+
+/** Read-stats timestamp — matches the mock format (30 Dec 2026, 17:35:28 Yangon). */
+const fmtStatsTime = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Yangon', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).format(d);
+};
 
 /** "2h ago" relative time (full date on hover via title). */
 const relTime = (s: string | null) => {
@@ -697,6 +708,306 @@ function audienceSummary(
   return `${n} selection${n === 1 ? '' : 's'}: ${parts.join(' · ')}`;
 }
 
+/** Read stats modal — layout per mock: fixed height, 4 summary cards, tabs,
+ *  live people/department filters, copy-list and keyboard-friendly controls. */
+function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
+  announcement: Announcement;
+  stats: ReadStats | null;
+  error: string;
+  onClose: () => void;
+  onRetry: () => void;
+}) {
+  useScrollLock(true);
+  const trapRef = useFocusTrap<HTMLDivElement>(true);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const copyTimer = useRef<number | null>(null);
+  const [tab, setTab] = useState<'people' | 'departments'>('people');
+  const [peopleFilter, setPeopleFilter] = useState<'ALL' | 'UNREAD' | 'READ'>('ALL');
+  const [deptFilter, setDeptFilter] = useState<'ALL' | 'UNREAD' | 'READ'>('ALL');
+  const [query, setQuery] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  useEffect(() => () => { if (copyTimer.current) window.clearTimeout(copyTimer.current); }, []);
+  // switching tabs resets only the inner scroll, never the modal itself
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [tab]);
+
+  const title = announcement.code ? `Read stats — ${announcement.code}` : 'Read stats';
+  const people = stats?.people ?? [];
+  const departments = stats?.departments ?? [];
+  const q = query.trim().toLowerCase();
+  const visiblePeople = people.filter((p) => {
+    const byStatus = peopleFilter === 'ALL' || (peopleFilter === 'UNREAD' ? !p.readAt : !!p.readAt);
+    const byQuery = !q
+      || p.name.toLowerCase().includes(q)
+      || (p.department ?? 'No department').toLowerCase().includes(q);
+    return byStatus && byQuery;
+  });
+  const visibleDepartments = departments.filter((d) =>
+    deptFilter === 'ALL' || (deptFilter === 'UNREAD' ? d.read === 0 : d.read > 0),
+  );
+  const peopleCount = {
+    ALL: people.length,
+    UNREAD: people.filter((p) => !p.readAt).length,
+    READ: people.filter((p) => !!p.readAt).length,
+  };
+  const deptCount = {
+    ALL: departments.length,
+    UNREAD: departments.filter((d) => d.read === 0).length,
+    READ: departments.filter((d) => d.read > 0).length,
+  };
+
+  const switchTab = (next: 'people' | 'departments') => {
+    setTab(next);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  };
+
+  const copyList = () => {
+    const lines = visiblePeople
+      .map((p) => `${p.name} — ${p.department ?? 'No department'}`)
+      .join('\n');
+    const done = () => {
+      setCopied(true);
+      if (copyTimer.current) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    };
+    const fallback = () => {
+      // the app is served over plain HTTP on the LAN, where navigator.clipboard is undefined
+      const ta = document.createElement('textarea');
+      ta.value = lines;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) done();
+      else toast('Could not copy — the list is selectable', 'error');
+    };
+    if (!navigator.clipboard?.writeText) return fallback();
+    navigator.clipboard.writeText(lines).then(done, fallback);
+  };
+
+  const tabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const next = e.key === 'ArrowRight' || e.key === 'End' ? 'departments' : 'people';
+    switchTab(next);
+    requestAnimationFrame(() => {
+      document.getElementById(next === 'people' ? 'rs-tab-people' : 'rs-tab-departments')?.focus();
+    });
+  };
+
+  const filterPill = (active: boolean) =>
+    `rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+      active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+    }`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        ref={(el) => { trapRef.current = el; }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rs-title"
+        className="read-stats-modal bg-white text-slate-900"
+      >
+        <div className="flex flex-none items-center justify-between gap-3 px-5 pb-3 pt-5">
+          <h2 id="rs-title" className="truncate text-[17px] font-semibold tracking-[-0.01em] text-slate-900">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close read stats"
+            title="Close (Esc)"
+            className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-xl leading-none text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+          >×</button>
+        </div>
+
+        {stats ? (
+          <>
+            <div className="read-stats-stats grid flex-none gap-2.5 px-5 pb-4">
+              {[
+                { label: 'Target', value: stats.target, color: 'text-slate-900' },
+                { label: 'Read', value: stats.read, color: 'text-blue-600' },
+                { label: 'Unread', value: stats.unread, color: 'text-slate-500' },
+                { label: 'Acked', value: stats.acked, color: 'text-emerald-600' },
+              ].map((c) => (
+                <div key={c.label} className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 text-center">
+                  <div className={`text-[22px] font-bold leading-tight tabular-nums ${c.color}`}>{c.value}</div>
+                  <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">{c.label}</div>
+                </div>
+              ))}
+            </div>
+
+            <div role="tablist" aria-label="Read stats views" className="flex flex-none gap-1 border-b border-slate-200 px-5">
+              <button
+                type="button" role="tab" id="rs-tab-people" aria-selected={tab === 'people'} aria-controls="rs-panel-people"
+                tabIndex={tab === 'people' ? 0 : -1}
+                onClick={() => switchTab('people')}
+                onKeyDown={tabKeyDown}
+                className={`relative px-2 pb-2.5 pt-1 text-[13px] font-semibold transition-colors ${tab === 'people' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'}`}
+              >
+                By People ({people.length})
+                {tab === 'people' && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-blue-600" aria-hidden="true" />}
+              </button>
+              <button
+                type="button" role="tab" id="rs-tab-departments" aria-selected={tab === 'departments'} aria-controls="rs-panel-departments"
+                tabIndex={tab === 'departments' ? 0 : -1}
+                onClick={() => switchTab('departments')}
+                onKeyDown={tabKeyDown}
+                className={`relative px-2 pb-2.5 pt-1 text-[13px] font-semibold transition-colors ${tab === 'departments' ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'}`}
+              >
+                By Department ({departments.length})
+                {tab === 'departments' && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-blue-600" aria-hidden="true" />}
+              </button>
+            </div>
+
+            <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5">
+              {tab === 'people' ? (
+                <div key="people" role="tabpanel" id="rs-panel-people" aria-labelledby="rs-tab-people" className="read-stats-pane min-h-full">
+                  <div className="mb-3 flex min-h-[36px] flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap gap-1 rounded-full bg-slate-100 p-1" role="group" aria-label="Filter people by read status">
+                      {(['ALL', 'UNREAD', 'READ'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setPeopleFilter(f)}
+                          aria-pressed={peopleFilter === f}
+                          className={filterPill(peopleFilter === f)}
+                        >
+                          {f === 'ALL' ? `All (${peopleCount.ALL})` : f === 'UNREAD' ? `Unread (${peopleCount.UNREAD})` : `Read (${peopleCount.READ})`}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="ml-auto flex min-w-0 items-center gap-2 max-[520px]:w-full">
+                      <input
+                        type="search"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Search name/dept..."
+                        aria-label="Search people by name or department"
+                        className="read-stats-search h-8 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-700 outline-none transition focus:border-blue-400 focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={copyList}
+                        disabled={visiblePeople.length === 0}
+                        className="h-8 flex-none rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {copied ? 'Copied!' : 'Copy list'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-slate-200">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.06em] text-slate-400">
+                        <tr>
+                          <th scope="col" className="px-3 py-2 font-semibold">Name</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Department</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Read Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visiblePeople.map((p) => (
+                          <tr key={p.userId} className="border-t border-slate-100 align-top hover:bg-slate-50/70">
+                            <td className="px-3 py-2 font-medium text-slate-800">{p.name}</td>
+                            <td className="px-3 py-2 text-slate-500">{p.department ?? 'No department'}</td>
+                            <td className="px-3 py-2">
+                              {p.readAt ? (
+                                <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{fmtStatsTime(p.readAt)}</span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">Not read</span>
+                              )}
+                              {stats.requiresAck && (
+                                <div className={`mt-1 text-[10px] font-medium ${p.ackAt ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                  {p.ackAt ? `Acked ${fmtStatsTime(p.ackAt)}` : 'Not acked'}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {visiblePeople.length === 0 && (
+                          <tr>
+                            <td colSpan={3} className="px-3 py-8 text-center text-xs text-slate-400">
+                              {q ? 'No people match your search.' : 'No people in this filter.'}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div key="departments" role="tabpanel" id="rs-panel-departments" aria-labelledby="rs-tab-departments" className="read-stats-pane min-h-full">
+                  <div className="mb-2 flex min-h-[36px] flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap gap-1 rounded-full bg-slate-100 p-1" role="group" aria-label="Filter departments by read status">
+                      {(['ALL', 'UNREAD', 'READ'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setDeptFilter(f)}
+                          aria-pressed={deptFilter === f}
+                          className={filterPill(deptFilter === f)}
+                        >
+                          {f === 'ALL' ? `All (${deptCount.ALL})` : f === 'UNREAD' ? `Unread (${deptCount.UNREAD})` : `Read (${deptCount.READ})`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="border-t border-slate-100">
+                    {visibleDepartments.map((d) => {
+                      const pct = d.target > 0 ? Math.round((d.read / d.target) * 100) : 0;
+                      const barColor = d.read === 0 ? 'bg-blue-600' : pct >= 50 ? 'bg-emerald-600' : 'bg-amber-500';
+                      return (
+                        <div
+                          key={d.departmentId ?? 'none'}
+                          className="read-stats-dept-row grid grid-cols-[minmax(0,1fr)_auto_150px] items-center gap-x-3 gap-y-1 border-b border-slate-100 px-1 py-2.5 transition-colors hover:bg-slate-50/70"
+                        >
+                          <div className="truncate text-[13px] font-semibold text-slate-800">{d.name}</div>
+                          <div className="whitespace-nowrap text-right text-[11px] text-slate-400">{d.read}/{d.target} read</div>
+                          <div className="read-stats-dept-progress flex items-center gap-2">
+                            <div className="h-1.5 min-w-0 flex-1 overflow-hidden bg-slate-100">
+                              <div className={`h-full ${barColor} transition-[width] duration-300`} style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="w-9 flex-none text-right text-[11px] font-medium tabular-nums text-slate-500">{pct}%</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {visibleDepartments.length === 0 && (
+                      <div className="px-3 py-8 text-center text-xs text-slate-400">No departments in this filter.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            {error ? (
+              <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+                {error}{' '}
+                <button type="button" className="underline" onClick={onRetry}>Retry</button>
+              </div>
+            ) : (
+              <div className="text-sm text-slate-400">Loading…</div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** ============ Administration manage view ============ */
 function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagination, statusCounts, onFiltersChange, calendarItems, calendarLoading, onViewChange }: {
   items: Announcement[];
@@ -737,7 +1048,6 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const [statsError, setStatsError] = useState('');
   /** code from the last rejected save — see endAtFieldError */
   const [errorCode, setErrorCode] = useState('');
-  const [peopleFilter, setPeopleFilter] = useState<'ALL' | 'NOT_ACKED' | 'UNREAD'>('ALL');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // list controls — status chips, priority filter, search
@@ -759,7 +1069,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   useEffect(() => { onViewChange(view === 'calendar'); }, [view, onViewChange]);
 
   const [form, setForm] = useState({
-    title: '', content: '', category: 'GENERAL', priority: 'NORMAL',
+    title: '', content: '', category: 'GENERAL', priority: 'NORMAL', requiresAck: false,
     publishAt: '', endAt: '',
     picks: emptyPicks(),
   });
@@ -842,7 +1152,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setEditing(null);
     setPreview(null);
     setForm({
-      title: '', content: '', category: 'GENERAL', priority: 'NORMAL',
+      title: '', content: '', category: 'GENERAL', priority: 'NORMAL', requiresAck: false,
       publishAt: publishDay ? `${publishDay}T09:00` : '', endAt: '', picks: emptyPicks(),
     });
     setPendingFiles([]);
@@ -944,7 +1254,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setEditing(a);
     setPreview(null);
     setForm({
-      title: a.title, content: a.content, category: a.category, priority: a.priority,
+      title: a.title, content: a.content, category: a.category, priority: a.priority, requiresAck: a.requiresAck,
       // keep both in Yangon wall clock — the expiry is compared against publishAt
       publishAt: fmtDateTimeInput(a.publishAt), endAt: fmtDateTimeInput(a.endAt),
       picks: emptyPicks(),
@@ -1018,6 +1328,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     try {
       const body: Record<string, unknown> = {
         title: form.title, content: form.content, category: form.category, priority: form.priority,
+        // NORMAL may opt into the Acknowledged button; higher priorities always require ack.
+        requiresAck: form.priority === 'NORMAL' ? form.requiresAck : true,
         // publishAt is fixed once the notice exists: the PATCH does not accept it
         ...(!editing && form.publishAt ? { publishAt: new Date(form.publishAt).toISOString() } : {}),
         ...(form.endAt ? { endAt: new Date(form.endAt).toISOString() } : {}),
@@ -1096,7 +1408,6 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setStatsFor(a);
     setStats(null);
     setStatsError('');
-    setPeopleFilter('ALL');
     const still = statsLatest.begin();
     try {
       const s = await api<ReadStats>(`/announcements/${a.id}/read-stats`);
@@ -1131,11 +1442,6 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   // status/priority/search run on the server over every announcement;
   // `items` is already the filtered page, so the list renders it as-is.
   const filtered = items;
-
-  // the chase list in the stats modal: everyone / never opened / never acked
-  const visiblePeople = (stats?.people ?? []).filter((p) =>
-    peopleFilter === 'ALL' ? true : peopleFilter === 'UNREAD' ? !p.readAt : !p.ackAt,
-  );
 
   const chipCount = (key: string) =>
     statusCounts ? (statusCounts[key] ?? 0) : key === 'ALL' ? total : items.filter((a) => a.status === key).length;
@@ -1469,10 +1775,37 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                 <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                   {CATEGORIES.map((c) => <option key={c} value={c}>{nice(c)}</option>)}
                 </Select>
-                <Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+                <Select
+                  value={form.priority}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setForm((f) => ({
+                      ...f,
+                      priority: p,
+                      requiresAck: p === 'NORMAL' ? (f.priority === 'NORMAL' ? f.requiresAck : false) : true,
+                    }));
+                  }}
+                >
                   {PRIORITIES.map((p) => <option key={p} value={p}>{nice(p)}{p !== 'NORMAL' ? ' — requires ack' : ''}</option>)}
                 </Select>
               </div>
+              {form.priority === 'NORMAL' ? (
+                <label htmlFor="announcement-requires-ack" className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2.5">
+                  <input
+                    id="announcement-requires-ack"
+                    type="checkbox"
+                    checked={form.requiresAck}
+                    onChange={(e) => setForm((f) => ({ ...f, requiresAck: e.target.checked }))}
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <span className="block text-xs font-medium text-gray-700">Require acknowledgement (show Acknowledged button)</span>
+                    <span className="block text-[11px] text-gray-500">Employees must press “Acknowledge” on this notice; acknowledgements are counted in Read stats. Leave unchecked for a normal read-only notice.</span>
+                  </span>
+                </label>
+              ) : (
+                <p className="text-[11px] text-gray-500">Important, Urgent and Emergency announcements always show the Acknowledged button.</p>
+              )}
             </div>
           )}
 
@@ -1749,134 +2082,15 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         </Modal>
       )}
 
-      {/* read stats modal — totals + per-department breakdown */}
+      {/* read stats modal — mock layout: fixed height, tabs, live filters, copy list */}
       {statsFor && (
-        <Modal title={statsFor.code ? `Read stats — ${statsFor.code}` : 'Read stats'} onClose={() => setStatsFor(null)}>
-          {stats ? (
-            <div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                <div><div className="text-2xl font-bold text-gray-800">{stats.target}</div><div className="text-xs text-gray-400">Target</div></div>
-                <div><div className="text-2xl font-bold text-blue-600">{stats.read}</div><div className="text-xs text-gray-400">Read</div></div>
-                <div><div className="text-2xl font-bold text-gray-500">{stats.unread}</div><div className="text-xs text-gray-400">Unread</div></div>
-                <div><div className="text-2xl font-bold text-green-600">{stats.acked}</div><div className="text-xs text-gray-400">Acked</div></div>
-              </div>
-              {(stats.people?.length ?? 0) > 0 && (
-                <div className="mt-4 border-t border-gray-100 pt-3">
-                  <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">People</div>
-                    <div className="ml-auto flex gap-1">
-                      {(['ALL', 'UNREAD', 'NOT_ACKED'] as const)
-                        .filter((f) => f !== 'NOT_ACKED' || stats.requiresAck)
-                        .map((f) => (
-                          <button
-                            key={f}
-                            onClick={() => setPeopleFilter(f)}
-                            aria-pressed={peopleFilter === f}
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
-                              peopleFilter === f ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                            }`}
-                          >
-                            {f === 'ALL' ? `All (${stats.people!.length})` : f === 'UNREAD' ? `Unread (${stats.unread})` : `Not acked (${Math.max(0, stats.target - stats.acked)})`}
-                          </button>
-                        ))}
-                      <button
-                        className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-white border border-gray-200 text-gray-600 hover:bg-gray-50"
-                        onClick={() => {
-                          const names = visiblePeople.map((p) => `${p.name}${p.department ? ` (${p.department})` : ''}`).join('\n');
-                          const done = () => toast(`${visiblePeople.length} name${visiblePeople.length === 1 ? '' : 's'} copied`);
-                          // the app is served over plain HTTP on the LAN, where
-                          // navigator.clipboard is undefined (secure context only)
-                          const fallback = () => {
-                            const ta = document.createElement('textarea');
-                            ta.value = names;
-                            ta.setAttribute('readonly', '');
-                            ta.style.position = 'fixed';
-                            ta.style.opacity = '0';
-                            document.body.appendChild(ta);
-                            ta.select();
-                            let ok = false;
-                            try { ok = document.execCommand('copy'); } catch { ok = false; }
-                            document.body.removeChild(ta);
-                            if (ok) done();
-                            else toast('Could not copy — the list is selectable');
-                          };
-                          if (!navigator.clipboard?.writeText) return fallback();
-                          navigator.clipboard.writeText(names).then(done, fallback);
-                        }}
-                        title="Copy the visible names, one per line"
-                      >
-                        Copy list
-                      </button>
-                    </div>
-                  </div>
-                  <div className="max-h-64 overflow-y-auto -mx-1">
-                    <table className="w-full text-xs">
-                      <thead className="text-gray-400 sticky top-0 bg-white">
-                        <tr>
-                          <th className="text-left font-medium px-1 py-1">Name</th>
-                          <th className="text-left font-medium px-1 py-1">Department</th>
-                          <th className="text-left font-medium px-1 py-1">Read</th>
-                          {stats.requiresAck && <th className="text-left font-medium px-1 py-1">Acked</th>}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visiblePeople.map((p) => (
-                          <tr key={p.userId} className="border-t border-gray-50">
-                            <td className="px-1 py-1 text-gray-800">{p.name}</td>
-                            <td className="px-1 py-1 text-gray-500">{p.department ?? '—'}</td>
-                            <td className="px-1 py-1 text-gray-500">{p.readAt ? fmtDate(p.readAt) : <span className="text-gray-300">not read</span>}</td>
-                            {stats.requiresAck && (
-                              <td className={`px-1 py-1 ${p.ackAt ? 'text-green-600' : 'text-amber-600'}`}>
-                                {p.ackAt ? fmtDate(p.ackAt) : 'not acked'}
-                              </td>
-                            )}
-                          </tr>
-                        ))}
-                        {visiblePeople.length === 0 && (
-                          <tr><td colSpan={stats.requiresAck ? 4 : 3} className="px-1 py-3 text-center text-gray-400">Nobody in this filter</td></tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {(stats.departments?.length ?? 0) > 0 && (
-                <div className="mt-4 border-t border-gray-100 pt-3">
-                  <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">By department</div>
-                  <div className="space-y-2">
-                    {stats.departments!.map((d) => {
-                      const pct = d.target > 0 ? Math.round((d.read / d.target) * 100) : 0;
-                      return (
-                        <div key={d.departmentId ?? 'none'}>
-                          <div className="flex items-center justify-between text-sm mb-0.5">
-                            <span className="font-medium text-gray-700">{d.name}</span>
-                            <span className="text-xs text-gray-400">{d.read}/{d.target} read · {pct}%{stats.requiresAck ? ` · ${d.acked} acked` : ''}</span>
-                          </div>
-                          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${pct >= 80 ? 'bg-green-500' : pct >= 40 ? 'bg-blue-500' : 'bg-orange-400'}`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : statsError ? (
-            <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
-              {statsError}{' '}
-              <button className="underline" onClick={() => statsFor && showStats(statsFor)}>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <div className="text-sm text-gray-400">Loading…</div>
-          )}
-        </Modal>
+        <ReadStatsModal
+          announcement={statsFor}
+          stats={stats}
+          error={statsError}
+          onClose={() => setStatsFor(null)}
+          onRetry={() => { void showStats(statsFor); }}
+        />
       )}
 
       {/* publish is one click away from reaching everyone — show what it will do (F4) */}
@@ -1895,7 +2109,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
               </div>
               {publishFor.requiresAck ? (
                 <div className="text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
-                  Subscribers must <strong>acknowledge</strong> this notice ({nice(publishFor.priority)}).
+                  Subscribers must <strong>acknowledge</strong> this notice{publishFor.priority === 'NORMAL' ? '.' : ` (${nice(publishFor.priority)}).`}
                 </div>
               ) : (
                 <div className="text-gray-500">Everyone can read it; no acknowledgement is asked for.</div>

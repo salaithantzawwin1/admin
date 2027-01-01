@@ -1155,3 +1155,36 @@ textarea:focus-visible {
 .word-shot-error { color: #c0392b; }
 .word-shot-limit { border-top: 1px solid var(--w-line); color: #b45309; }
 .word-theme-dark .word-shot-del:hover:not(:disabled) { background: var(--w-hover); }
+
+/* ---- Announcement read stats modal (mock layout) ---- */
+.read-stats-modal {
+  --rs-radius: 16px;
+  --rs-blue: #2563eb;
+  --rs-orange: #f59e0b;
+  --rs-green: #059669;
+  --rs-line: #e2e8f0;
+  --rs-muted: #94a3b8;
+  width: min(580px, calc(100vw - 24px));
+  height: 640px;
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--rs-radius);
+  background: #fff;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24), 0 4px 16px rgba(15, 23, 42, 0.08);
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans Myanmar', 'Padauk', sans-serif;
+}
+.read-stats-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.read-stats-search { width: 11rem; }
+.read-stats-pane { animation: read-stats-fade 0.16s ease; }
+@keyframes read-stats-fade { from { opacity: 0.35; } to { opacity: 1; } }
+.read-stats-modal button:focus-visible,
+.read-stats-modal input:focus-visible { outline: 2px solid var(--rs-blue); outline-offset: 2px; }
+@media (max-width: 519.98px) {
+  .read-stats-modal { height: 90vh; max-height: 90vh; }
+  .read-stats-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .read-stats-search { width: 100%; }
+  .read-stats-dept-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .read-stats-dept-progress { grid-column: 1 / -1; }
+}

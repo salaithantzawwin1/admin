@@ -1,0 +1,199 @@
+# Announcements — Read Stats Redesign and Optional Acknowledgement for Normal Notices
+
+Date: 2027-01-01 (UTC)
+Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`)
+Production `:80`: **not touched** (no build, deploy, DB change, or config change).
+Status: Implemented in the `/opt/admin` working tree, deployed to Testing, verified with temporary fixtures, and fixtures cleaned. **Changes are not committed/pushed yet.**
+
+## 1. Request / Scope
+
+1. Redesign the Announcement **Read stats** modal to match the supplied mock (`deepseek_html_20270101_a8e764.html.txt`).
+2. Allow **Normal** announcements to optionally require acknowledgement (the employee-facing Acknowledged button):
+   - Normal can be created/edited with acknowledgement **ON** or **OFF**.
+   - Important / Urgent / Emergency continue to always require acknowledgement (server-enforced).
+3. Implement and verify on Testing `:8030`.
+4. Record changes, verification, Announcement review recommendations, deploy record, and change record in this Plan file under `/opt/admin/docs`.
+
+## 2. Implementation Record (Change Record)
+
+### 2.1 Backend — optional `requiresAck` for Normal
+
+| File | Change |
+|---|---|
+| `backend/src/announcements/announcements.controller.ts` | Added `IsBoolean` import. Added optional `@IsOptional() @IsBoolean() requiresAck?: boolean` to `CreateAnnouncementDto` and `UpdateAnnouncementDto`, so the validation whitelist accepts it. |
+| `backend/src/announcements/announcements.service.ts` | `create()`: accepts `requiresAck?: boolean`; stores `requiresAck: priority === 'NORMAL' ? data.requiresAck === true : true`. `ANNOUNCEMENT_CREATED` audit `newValue` now records `requiresAck`. `update()`: accepts `requiresAck?: boolean`; computes `nextPriority` and `nextRequiresAck` (non-Normal forced `true`; Normal uses explicit boolean, otherwise keeps stored value unless priority changed from a higher priority, in which case it defaults to `false`). `ANNOUNCEMENT_UPDATED` audit records `requiresAck` in both `oldValue` and `newValue`. |
+
+Rules preserved:
+- `IMPORTANT`, `URGENT`, `EMERGENCY` always ignore a client-supplied `false` and store `requiresAck = true`.
+- Backend ack endpoint (`POST /announcements/:id/ack`) still rejects notices with `requiresAck = false`.
+- Existing employee-read/ack logic and Telegram ack-button wiring already keyed off `requiresAck`, so no change was needed there.
+
+### 2.2 Frontend — admin form for Normal acknowledgement
+
+File: `frontend/src/pages/Announcements.tsx`
+
+- Added `requiresAck` to the admin form state (`false` by default on create; copied from the notice on edit).
+- Added a checkbox in the Content tab, shown only when priority is **Normal**:
+  - Label: `Require acknowledgement (show Acknowledged button)`
+  - Checked → create/edit sends `requiresAck: true`; unchecked → sends `false`.
+- For `IMPORTANT`/`URGENT`/`EMERGENCY`, the checkbox is replaced by the note: `Important, Urgent and Emergency announcements always show the Acknowledged button.`
+- Priority change handler keeps the invariant: selecting a non-Normal priority forces `requiresAck` on; switching back to Normal defaults it off (the admin can tick it again).
+- Submit payload now includes `requiresAck: form.priority === 'NORMAL' ? form.requiresAck : true` for both create and edit.
+- Publish confirmation text now shows `Subscribers must acknowledge this notice.` for a Normal notice with acknowledgement enabled, instead of `(Normal)`.
+
+### 2.3 Frontend — Read stats modal redesign
+
+File: `frontend/src/pages/Announcements.tsx`
+
+Replaced the old generic `<Modal>` read-stats layout with a dedicated `ReadStatsModal` component wired to real `/announcements/:id/read-stats` data:
+
+- Fixed modal shell: `max-width: 580px`, `width: min(580px, calc(100vw - 24px))`, `height: 640px` (capped to viewport height on short screens), `border-radius: 16px`, soft shadow, centered on a dark translucent backdrop.
+- Header: `Read stats — <CODE>` (or `Read stats` when no code yet) and close `×` button (Escape and backdrop click also close).
+- 4 equal summary cards: **Target**, **Read**, **Unread**, **Acked** — large bold values, uppercase labels.
+- Tabs: **By People (N)** and **By Department (N)** with ARIA `tablist`/`tab`/`tabpanel`, arrow/Home/End keyboard switching, and focus-visible outlines.
+- Inner scrollable body (`flex: 1; min-height: 0; overflow-y: auto`); tab switch resets inner `scrollTop` to `0` and fades the pane in with a 0.16s opacity transition. Modal height stays fixed across tabs.
+- **By People**:
+  - Filter pills `All (N)` / `Unread (N)` / `Read (N)` with white active pill and subtle shadow.
+  - Search input `Search name/dept...`; live filtering on name/department.
+  - `Copy list` copies visible rows as `Name — Department` lines (HTTP-safe `execCommand` fallback for the LAN), changes to `Copied!` for 1.6s, disabled when there are no visible rows.
+  - Table columns: `Name | Department | Read Status`; unread = gray `Not read` pill; read = green pill with Yangon timestamp including seconds (e.g. `1 Jan 2027, 16:57:48`).
+  - Empty state: `No people match your search.` when search is active, otherwise `No people in this filter.`
+  - When `requiresAck` is true, a small secondary line under the status badge shows `Acked <timestamp>` or `Not acked` (preserves per-person acknowledgement visibility from the old modal within the 3-column mock layout).
+- **By Department**:
+  - Same `All` / `Unread` / `Read` filter pills; Unread = `read === 0`, Read = `read >= 1`.
+  - Flat list rows (no cards, no row radius), 3-column grid: bold department name | `x/y read` muted/right | 6px square progress bar + percentage.
+  - Progress bar square edges (`border-radius: 0`), light gray track; colors: 0 read = blue, 1–49% = orange, ≥50% = green.
+  - Row hover background and bottom border separators; empty state when a filter has no rows.
+- Removed old `peopleFilter` state and `visiblePeople` helper from `AdminAnnouncements`; modal now owns its own tab/filter/search/copy state.
+
+File: `frontend/src/index.css`
+
+- Added `.read-stats-modal` and related classes with CSS variables (`--rs-radius`, `--rs-blue`, `--rs-orange`, `--rs-green`, `--rs-line`, `--rs-muted`), system font stack with Myanmar fallbacks, fixed height/width, shadow, fade animation, and focus-visible outline.
+- Added narrow-screen rules below `520px`: modal height `90vh`, stats grid 2 columns, search width 100%/narrower, department rows collapse to 2 columns with progress bar spanning the full row.
+
+### 2.4 Intentional mock deviations / details
+
+- Data is real API data (`stats.people`, `stats.departments`, summary counts), not the mock's sample numbers.
+- The mock's `Acked` summary card is always shown; per-person `Acked`/`Not acked` text appears only when `stats.requiresAck` is true.
+- Filter pills only offer `All` / `Unread` / `Read` as in the mock (the old `Not acked` filter was removed; see recommendations).
+- Department counts are computed from the returned department rows, so `Unread`/`Read` pill counts are exact for the actual data (e.g. Testing fixture showed `All (5) / Unread (2) / Read (3)`).
+- Timestamps use `Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Yangon', ...seconds })`, matching the mock format `30 Dec 2026, 17:35:28`.
+
+## 3. Verification Record (Testing `:8030`)
+
+### 3.1 Build / deploy gates
+
+- Command: `cd /opt/admin && NO_PULL=1 bash scripts/server/deploy-testing.sh > /tmp/ann-readstats-deploy.log 2>&1`
+- Result: `EXIT=0`, completed; backend/frontend images rebuilt.
+- Build provenance: checkout `ff58c25`; backend image `ff58c25`; frontend image `ff58c25`.
+- Odo-status parity gate: `PASS — odoStatus active-leg SQL parity + leg history lists`.
+- SSE auth gate: `PASS — /events streams frames to an Authorization header`.
+- Ferry live E2E gate: `36 passed, 0 failed`.
+- Health after deploy: `status: ok`, `db: up`, uploads `ok` (mounted/writable), env `testing`, backend build `ff58c25`, startedAt `2027-01-01T12:24:59.962Z`.
+- `GET http://127.0.0.1:8030/api/build`: `{"backend":"ff58c25","env":"testing","version":"0.1.0",...}`.
+
+Note: the deploy script stamps image build args with `git HEAD` (`ff58c25`) while the four source files were modified in the working tree (`NO_PULL=1`). The new code is what Testing is serving, but the visible build hash still reads `ff58c25` because no commit was made. Commit + redeploy is recommended once reviewed.
+
+### 3.2 Backend API behaviour (temporary draft notices, deleted after test)
+
+| Check | Result |
+|---|---|
+| Create NORMAL `requiresAck: true` | `requiresAck = true` |
+| Create NORMAL `requiresAck: false` | `requiresAck = false` |
+| Create NORMAL without flag | `requiresAck = false` |
+| Create IMPORTANT `requiresAck: false` | forced `requiresAck = true` |
+| PATCH NORMAL `requiresAck: false` | `false` |
+| PATCH NORMAL `requiresAck: true` | `true` |
+| PATCH IMPORTANT `requiresAck: false` | forced `true` |
+| PATCH IMPORTANT → NORMAL `requiresAck: false` | `false` |
+| PATCH NORMAL `requiresAck: true` | `true` |
+
+### 3.3 Temporary UI fixture (published via SQL, then cleaned)
+
+Fixture: `TEMP UI Read stats verification`, id `e9932022-7834-43d1-8632-396c1b90161a`, code `ANN-202701-9999`, status `PUBLISHED`, priority `NORMAL`, `requiresAck = true`, target `ALL`.
+
+- `GET /announcements/:id/read-stats` returned: `target 9`, `read 3`, `unread 6`, `acked 1`, `requiresAck true`, 9 people, departments:
+  - No department `1/3` (33% orange)
+  - IT Department `0/2` (0% blue)
+  - ChanYin `1/2` (50% green)
+  - Administration Department `1/1` (100% green)
+  - Finance `0/1` (0% blue)
+- `GET /announcements/mine` returned the fixture with `requiresAck true`, `read true`, `acked` timestamp.
+- `POST /announcements/:id/ack` on this Normal notice returned `201 {"success":true}`.
+- Employee UI with `employee1` session: fixture showed `acknowledgement needed` and `Acknowledge…`; opening showed `ANN-202701-9999 — TEMP UI Read stats verification` with `I acknowledge this notice`; clicking acknowledged it (card then showed Acked state, Acknowledge button removed). Admin session was restored after the test.
+
+### 3.4 Read stats modal checks (browser at Testing `:8030`)
+
+- Modal geometry at 1366px viewport: `580 × 640`, `border-radius: 16px`, centered; 4 summary cards with equal 127.5px grid columns; header `Read stats — ANN-202701-9999`.
+- Tabs: `By People (9)` / `By Department (5)`; modal height remained `640` after switching.
+- By People filters: Unread → 6 rows; Read → 3 rows; All → 9 rows.
+- Search: `chan` → 2 rows (`Finance2`, `Finance3`); `zzzz` → `No people match your search.`
+- Copy list: clicking produced `Copied!` and copied via `execCommand` fallback (clipboard API is unavailable over LAN HTTP).
+- By Department: scroll reset from `164` to `0` on tab switch; rows rendered flat (`border-radius: 0`), 3 columns (`317px 41px 150px`), bar height `6px`, bar radius `0px`; fills and colors verified:
+  - 1/3 → 33%, orange `rgb(245, 158, 11)`
+  - 0/2 → 0%, blue `rgb(37, 99, 235)`
+  - 1/2 → 50%, green `rgb(5, 150, 105)`
+  - 1/1 → 100%, green `rgb(5, 150, 105)`
+  - 0/1 → 0%, blue `rgb(37, 99, 235)`
+- Department filters: Unread → IT Department, Finance; Read → No department, ChanYin, Administration Department; All → 5 rows.
+- Keyboard: ArrowLeft on the Department tab switched selection back to People; Escape closed the modal.
+- Responsive at 500 × 800 viewport: modal `476 × 720` (width `calc(100vw - 24px)`, height `90vh`), stats grid 2 columns (`213px 213px`), department row 2 columns (`375px 41px`) with progress column `1 / -1` (full row), search-width narrow rule active.
+- Form checks:
+  - Edit existing Normal with `requiresAck = true`: checkbox present, checked.
+  - Change priority to IMPORTANT: checkbox hidden, note `Important, Urgent and Emergency announcements always show the Acknowledged button.` shown.
+  - Change priority back to NORMAL: checkbox returns, unchecked (fresh opt-in).
+  - New announcement: checkbox present, unchecked by default.
+
+### 3.5 Cleanup / state after verification
+
+- Temporary draft notices created for API matrix: deleted via API; their audit rows removed.
+- Temporary fixture `e9932022-7834-43d1-8632-396c1b90161a`: reads (4), targets (1), chat sends (0), audit rows (16), and announcement row deleted.
+- Testing DB after cleanup:
+  - Announcements: **1** — original baseline `Photo PDF demo - Testing only` (id `01f3ee23-ffd0-4b05-a6b4-dadadf76a268`, `DRAFT`, `NORMAL`, `requiresAck false`).
+  - Fixture reads: 0; fixture targets: 0.
+- Temporary scripts/files removed from server and containers (`/tmp/verify-ann-readstats.js`, `/tmp/verify-fixture.js`, SQL files).
+- Browser tab returned to `/announcements` on Testing with the sysadmin session restored.
+- Production `:80` was not deployed, modified, or queried for writes.
+
+## 4. Announcements Review — Additional Recommendations
+
+These were identified while reviewing the Announcements module after the requested changes. **Not implemented in this task**; recorded for decision.
+
+| Priority | Finding / recommendation | Evidence / notes |
+|---|---|---|
+| High | **Duplicate/template loses Normal acknowledgement choice.** `AnnouncementsService.duplicate()` calls `create()` without forwarding `requiresAck`, so duplicating a Normal notice that requires acknowledgement produces a draft with `requiresAck = false`. Pass `requiresAck: a.requiresAck` in `duplicate()` and add a regression test. | `backend/src/announcements/announcements.service.ts`, `duplicate()` around the `this.create({...})` call. |
+| Medium | **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. | `announcements.service.ts` `update()` compares priority only for re-notify. |
+| Medium | **No `Not acked` filter in Read stats.** The mock specifies only All/Unread/Read and the old `Not acked` pill was removed. For `requiresAck` notices with many readers, admins can see the Acked total but cannot filter the chase list to "read but not acked"; backend sorts unacked first, which helps only partially. Suggest adding a conditional `Not acked (N)` pill (only when `stats.requiresAck`) without changing the mock's default look, and/or honoring it in Copy list. | `ReadStatsModal` filter arrays in `Announcements.tsx`. |
+| Medium | **Department rows hide acked counts for acknowledgement notices.** The old department breakdown showed `acked` per department; the mock-faithful redesign shows only `x/y read`. Consider an optional muted `· n acked` suffix or secondary mini-count when `stats.requiresAck`, keeping the flat 3-column layout. | `ReadStatsModal` department row markup. |
+| Low | **Small nonzero department reads can round to 0%.** `Math.round(read/target*100)` for e.g. 1/300 displays `0%` and a 0-width bar even though the row is orange because `read > 0`. Clamp displayed percentage/bar width for nonzero reads (e.g. `Math.max(1, Math.round(...))`) or show one decimal for small values. | `ReadStatsModal` `pct` calculation. |
+| Low | **Read stats is a snapshot while open.** If employees read/ack while the modal is open, counts do not refresh until it is reopened. Add a small refresh button (or wire existing live-reload/SSE) in the modal header. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
+| Low | **Label / comment consistency.** Form label says "Acknowledged button" while employee buttons say "Acknowledge…" / "I acknowledge this notice"; `Announcement.ackCount` is commented as "IMPORTANT+" but now includes Normal notices with `requiresAck`. Align wording and comments during cleanup. | `Announcements.tsx` interface comment and form checkbox label. |
+| Low | **Focus on modal open.** The focus trap focuses the close `×` first, showing the blue focus-visible ring immediately on open. Acceptable for a11y and tested; alternatively focus the dialog heading or active tab and keep the ring for keyboard navigation. | `ReadStatsModal` uses `useFocusTrap`. |
+| Release | **Commit the working tree so the Testing stamp matches code.** Current Testing images are built from the dirty working tree while stamped `ff58c25`. After review, commit the four source files plus this plan and redeploy Testing so `/api/build` and audit/deploy records match the actual change set. | `git status` shows 4 modified files plus this new plan file. |
+
+## 5. Deploy Record
+
+| Field | Value |
+|---|---|
+| Date/time (server UTC) | Deploy log run 2027-01-01; `/api/build` startedAt `2027-01-01T12:24:59.962Z`; final checks at `2027-01-01 12:37:09 UTC` |
+| Target | **Testing only** — `http://192.168.100.117:8030` (project `ams-test`) |
+| Command | `cd /opt/admin && NO_PULL=1 bash scripts/server/deploy-testing.sh > /tmp/ann-readstats-deploy.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `ff58c25`, frontend `ff58c25` (stamped from `git HEAD`; source includes uncommitted working-tree changes) |
+| Gates | Odo-status parity PASS; SSE auth PASS; Ferry live E2E `36 passed, 0 failed`; uploads volume mounted |
+| Production `:80` | **Not deployed / not changed**; remains on `ff58c25` with no DB/config change |
+| Rollback | Previous Testing images/checkout `ff58c25` unchanged in git; redeploy with `NO_PULL=1 bash scripts/server/deploy-testing.sh` after reverting/committing files if needed |
+| Logs | `/tmp/ann-readstats-deploy.log` on server |
+
+## 6. Change Summary
+
+Modified (uncommitted, source diff: `4 files changed, 412 insertions(+), 150 deletions(-)`):
+- `backend/src/announcements/announcements.controller.ts` — `requiresAck` DTO support (`6 +-`)
+- `backend/src/announcements/announcements.service.ts` — Normal optional ack create/update + audit (`31 +-`)
+- `frontend/src/pages/Announcements.tsx` — form option, ReadStatsModal redesign, publish text (`492 +++++++++++++++------`)
+- `frontend/src/index.css` — modal styling/responsive/CSS variables (`33 +`)
+
+New:
+- `docs/ANNOUNCEMENT_READ_STATS_AND_NORMAL_ACK_PLAN.md` (this file, 199 lines)
+
+No schema/migration change. No Production change. No permanent Testing data change (1 baseline DRAFT notice remains).

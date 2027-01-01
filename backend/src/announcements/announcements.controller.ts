@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsIn, IsISO8601, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsISO8601, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -15,6 +15,8 @@ export class CreateAnnouncementDto {
   @IsString() @MinLength(3) @MaxLength(20000) content!: string;
   @IsOptional() @IsIn(CATEGORIES) category?: string;
   @IsOptional() @IsIn(PRIORITIES) priority?: string;
+  /** Normal notices may opt into acknowledgement; higher priorities are always forced on. */
+  @IsOptional() @IsBoolean() requiresAck?: boolean;
   @IsOptional() @IsISO8601() publishAt?: string; // set → SCHEDULED (or immediate publish)
   @IsOptional() @IsISO8601() endAt?: string;
   @IsArray() targets!: TargetInput[];
@@ -29,6 +31,8 @@ export class UpdateAnnouncementDto {
   @IsOptional() @IsString() @MinLength(3) @MaxLength(20000) content?: string;
   @IsOptional() @IsIn(CATEGORIES) category?: string;
   @IsOptional() @IsIn(PRIORITIES) priority?: string;
+  /** Normal notices may opt into acknowledgement; higher priorities are always forced on. */
+  @IsOptional() @IsBoolean() requiresAck?: boolean;
   @IsOptional() @IsISO8601() endAt?: string; // explicit null clears it (JSON null)
 }
 
