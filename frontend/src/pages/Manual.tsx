@@ -125,6 +125,7 @@ export default function Manual() {
 
   const contentRef = useRef<HTMLDivElement | null>(null);
   const readerShellRef = useRef<HTMLDivElement | null>(null);
+  const stickyHeadRef = useRef<HTMLDivElement | null>(null);
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
   const [tocCollapsed, setTocCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('ams_manual_toc_collapsed') === '1'; } catch { return false; }
@@ -300,6 +301,26 @@ export default function Manual() {
     };
   }, [page]);
 
+  // Publish the sticky header height so scroll-margin-top keeps jump targets
+  // (search results, headings) clear of the app bar and the header card.
+  useEffect(() => {
+    const el = stickyHeadRef.current;
+    const host = readerShellRef.current;
+    if (!el || !host) return;
+    const update = () => host.style.setProperty('--manual-sticky-h', `${el.offsetHeight}px`);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener('resize', update);
+    // The Myanmar webfont can change the header height after first paint.
+    void document.fonts?.ready.then(update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+      host.style.removeProperty('--manual-sticky-h');
+    };
+  }, []);
+
   // Heading deep-link (#6): ?h=<id> scrolls to the heading once rendered.
   useEffect(() => {
     const h = new URLSearchParams(location.hash.split('?')[1] ?? '').get('h');
@@ -426,7 +447,11 @@ export default function Manual() {
 
   return (
     <div ref={readerShellRef}>
-      <div className={tocCollapsed ? 'mb-4 rounded-xl border border-gray-200/80 bg-white/95 lg:sticky lg:top-3 lg:z-30 lg:px-4 lg:py-3 lg:shadow-card print:hidden' : 'mb-4 print:hidden'}>
+      <div
+        ref={stickyHeadRef}
+        className="mb-4 rounded-xl border border-gray-200/80 bg-white/95 lg:sticky lg:z-20 lg:px-4 lg:py-3 lg:shadow-card print:hidden"
+        style={{ top: 'calc(var(--ams-header-h, 69px) + 12px)' }}
+      >
         <PageHeader
           className="mb-3"
           title="User Manual"
@@ -506,8 +531,17 @@ export default function Manual() {
             <span className="text-gray-400">{tocOpen ? '▲' : '▼'}</span>
           </button>
 
-          <div className={`${tocOpen ? 'block' : 'hidden'} lg:block`}>
-            <Card className="p-2 lg:sticky lg:top-4">
+          <div className={`${tocOpen ? 'block' : 'hidden'} lg:block lg:h-full`}>
+            <Card
+              className="p-2 lg:sticky lg:overflow-y-auto"
+              style={{
+                top: 'calc(var(--ams-header-h, 69px) + 12px + var(--manual-sticky-h, 158px) + 12px)',
+                // Fit inside the viewport even before the card sticks (scroll 0):
+                // main top padding 24 + header margin 16 + TOC toggle button and
+                // margin 38 + 12px bottom gap, on top of the app bar and header.
+                maxHeight: 'calc(100vh - var(--ams-header-h, 69px) - var(--manual-sticky-h, 158px) - 24px - 16px - 38px - 12px)',
+              }}
+            >
               {tocError ? (
                 <div className="px-3 py-6 text-center text-sm text-red-600">{tocError}</div>
               ) : toc.length === 0 ? (
@@ -528,7 +562,7 @@ export default function Manual() {
                     </ul>
                   </div>
                 )}
-                <nav aria-label="Manual contents" className="max-h-[70vh] overflow-y-auto">
+                <nav aria-label="Manual contents" className="max-h-[70vh] overflow-y-auto lg:max-h-none lg:overflow-visible">
                   {toc.map((chapter) => {
                     const showPages = chapter.slug === activeChapter?.slug;
                     return (
@@ -558,7 +592,7 @@ export default function Manual() {
 
         
 
-        <div ref={contentRef} className="min-w-0">
+        <div ref={contentRef} className="min-w-0 manual-reader-content">
           {hits !== null ? (
             <Card className="p-4 sm:p-6">
               <div className="mb-3 flex items-center justify-between gap-2">

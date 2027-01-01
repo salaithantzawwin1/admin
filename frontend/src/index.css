@@ -413,6 +413,16 @@ html::-webkit-scrollbar-thumb:hover {
   .qr-sheet-print .qr-sticker { border-color: #9ca3af; }
 }
 
+/* Manual reader: jump targets (search result page card, headings) must land
+   below the sticky app bar + reader header card, not hidden behind them. */
+@media (min-width: 1024px) {
+  .manual-reader-content,
+  .manual-reader-card h2,
+  .manual-reader-card h3 {
+    scroll-margin-top: calc(var(--ams-header-h, 69px) + 12px + var(--manual-sticky-h, 158px) + 12px);
+  }
+}
+
 /* ---- Tiptap manual editor: table/image editing affordances ---- */
 .manual-editor-content .ProseMirror { outline: none; min-height: 100%; }
 .manual-editor-content .tableWrapper { overflow-x: auto; }
