@@ -22,6 +22,7 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   variant = 'primary',
+  role = 'dialog',
   withNote = false,
   noteRequired = false,
   notePlaceholder = 'Reason / note for the requester (optional)',
@@ -36,6 +37,8 @@ export function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'primary' | 'danger' | 'ghost';
+  /** destructive confirmation prompts can use alertdialog for stronger announcement */
+  role?: 'dialog' | 'alertdialog';
   withNote?: boolean;
   /** the note is a required reason — confirm stays disabled while it is empty */
   noteRequired?: boolean;
@@ -74,6 +77,7 @@ export function ConfirmDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" onMouseDown={onClose}>
       <ConfirmPanel
         panelRef={trapRef}
+        role={role}
         title={title}
         description={description}
         error={error || undefined}

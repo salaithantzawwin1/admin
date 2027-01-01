@@ -448,7 +448,7 @@ Implemented all High-priority items from section 12.4 and deployed to Testing `:
 
 ### 13.6 What remains from section 12.4
 
-- Medium/low items are still open backlog: dirty Close still arms inline `Discard` (close confirm dialog not changed), responsive wrap breakpoint ~1000px / `⋯` overflow menu not added, empty `.word-alerts` 10px band still exists, compact-height mode and full SVG icon replacement not done.
+- Medium/low items are still open backlog: dirty Close still arms inline `Discard` (close confirm dialog not changed), responsive wrap breakpoint ~1000px / `⋯` overflow menu not added, empty `.word-alerts` 10px band still exists, compact-height mode and full SVG icon replacement not done. (Status at section 13 time; Medium items are completed in section 15; Low items remain.)
 - Working tree additions this pass: `backend/src/manual/manual.service.ts`, `backend/src/manual/manual.controller.ts`, `backend/src/attachments/attachments.service.ts`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`. No commit/push was made at that time (superseded by section 14).
 
 ## 14. Section 13 follow-up — unused screenshot Remove end-to-end test, fresh-eyes review, fixes and commit
@@ -471,10 +471,206 @@ All test attachments and files were removed; the test page is back to its baseli
 4. **Audit completeness (fixed) — `ATTACHMENT_DELETED` oldValue lacked the manual section link.** Added `manualSectionId` to the removed-attachment audit oldValue; verified in latest audit row.
 5. **Static check (fixed) — `git diff --check` found an extra blank line at EOF in `frontend/src/index.css`.** Removed before commit.
 6. **Reviewed and OK:** Save clean/dirty state + Ctrl+S early return; Reload disabled/title; History active style, aria and scroll-into-view; `ℹ Info` label; ribbon Strike/Clear/Image icons and aria labels/pressed states; screenshot panel position at 1366×700; manual endpoints gated by `manual.manage` in both controller and `attachments.service.remove`; backend `used` mapping; count sync on load/upload/delete.
-7. **Still open / not live-tested:** 20/20 limit visual state and disabled Image button (code guard only; test page has 7/20 and no 20-file fixture was created); screenshot panel does not close on outside click (Esc, × and the 7/20 button close it); existing page screenshots are all named `image.png` (thumbnails or unique labels would help later); Medium/Low items from section 12.4 remain backlog.
+7. **Still open / not live-tested:** 20/20 limit visual state and disabled Image button (code guard only; test page has 7/20 and no 20-file fixture was created); screenshot panel does not close on outside click (Esc, × and the 7/20 button close it); existing page screenshots are all named `image.png` (thumbnails or unique labels would help later); Medium/Low items from section 12.4 remain backlog at section 14 time (Medium items are completed in section 15; Low items remain).
 
 ### 14.3 Completion
 
 - Deployed to Testing `:8030` with deploy gate pass (ferry live E2E 36 passed). Production `:80` untouched (build `513aac2`).
 - All completed Manual work (sections 10–14: P2 stale workflow/print/dock, P3 heading link/insights/related/diff/compress, section 12.4 High-priority editor fixes, section 14 screenshot remove fixes, migration + plan doc) committed and pushed to `origin/main`; `frontend/tsconfig.tsbuildinfo` and pre-existing unrelated untracked docs/scripts were not committed. Testing build hash verified after deploy.
 - Main implementation commit: `ba09c2d feat(manual): complete P2/P3 manual work and editor top-bar fixes` (12 files, includes migration `20270101120000_manual_last_checked_by`). This section 14 record is in the follow-up docs commit on `origin/main`.
+
+## 15. Section 12.4 Medium priority items — implemented and checked (Testing :8030)
+
+Implemented all three Medium items from section 12.4 and deployed to Testing `:8030` (deploy gate passed, ferry live E2E 36 passed). Production `:80` was not touched (still `513aac2`). No database or backend change; no migration. Changed files: `frontend/src/components/ManualEditor.tsx`, `frontend/src/index.css`, and this plan doc. Testing currently runs the working tree on HEAD `e973b7b` (not committed/pushed in this pass).
+
+### 15.1 Dirty Close — confirm dialog instead of inline Discard
+
+- Removed the `discardArmed` state and the inline appbar `Discard` danger button. Closing a dirty editor now opens the existing `ConfirmDialog` directly: title `Close without saving?`, description `Unsaved changes (draft HH:MM) will be lost. Close the editor anyway?`, buttons `Cancel` / `Discard and close` (danger). New `confirmClose` state and `discardAndClose()` clear the save queue, remove the local draft, set dirty false and close the editor.
+- Verified on `/manual/back-to-head-office` at 1366×700: edited title → Save button showed `Save` (dirty), 1 amber `.word-alerts` status panel, appbar danger buttons `[]`; clicking `×` showed dialog `Close without saving? | Unsaved changes (draft 02:28 PM) will be lost. Close the editor anyway? | Cancel | Discard and close`. Cancel → dialog gone, editor open, Save still `Save`; `×` again → `Discard and close` → editor closed, draft keys `[]`; the page was not saved (DB untouched).
+- Deploy typecheck caught a leftover `setDiscardArmed(false)` in the dirty effect (TS2304); removed it and redeployed successfully.
+
+### 15.2 Responsive breakpoint / `⋯` overflow menu
+
+- Added class `word-appbar-secondary` to the Theme, Reload and Download buttons. At `≤1100px` CSS hides those three and shows a `⋯ More` button (`.word-more-wrap` / `.word-more-btn`) with a `role="menu"` popup (`.word-more-menu`): items `Switch to dark/light theme`, `Reload` (disabled when clean with the same title), `Download HTML`. The menu closes on outside mousedown, Escape, an action, or the button; `aria-haspopup="menu"` and `aria-expanded` update. Above 1100px More is hidden and the three secondary buttons show as before. The existing `≤760px` wrap and text-hide rules still work; menu item labels stay visible.
+- Verified at 1366×700: appbar height 54, no overflow, title width 606px, secondary displays `[flex, flex, flex]`, More `none`.
+- Verified at 1000×700: appbar height 54, no overflow, title width 390px, secondary displays `[none, none, none]`, More `flex`, actions rect `454–976` inside the 1000px viewport. Menu opened with `role=menu`, rect `648–848 × 50–164` (in viewport), items `☾ Switch to dark theme`, `↻ Reload` (disabled clean), `⬇ Download HTML`. Outside mousedown closed it; reopened + Escape closed it; reopened + theme item turned dark on and closed the menu (`aria-expanded=false`); reopened + light item restored light.
+- Verified at 760×700: appbar height 85 (two rows), no appbar or page horizontal overflow, secondary `[none, none, none]`, More `flex`; menu rect `8–208 × 84–198` in viewport, all 3 item labels visible; clean editor closed directly with no confirm.
+
+### 15.3 Empty alerts gap
+
+- Added `showAlerts = !!error || draftRestored || (dirty && !draftRestored) || (legacy && !legacyConfirmed) || !!conflict || showVersions`, and the `.word-alerts` wrapper now renders only when that is true. A clean editor no longer renders the empty wrapper / 10px top band.
+- Verified clean at 1366×700: `.word-alerts` count 0 and the first child of `.word-main` is `.word-ribbon` (no blank alerts band). The dirty test showed exactly 1 `.word-alerts` panel with the amber unsaved status; conflict/version/draft alerts still render when present.
+
+### 15.4 What remains from section 12.4
+
+- All section 12.4 items are complete: High in section 13, Medium in sections 15/17; full SVG icon replacement in section 16 and narrow-screen Insert dropdown in section 19 complete the Low priority bullet. No 12.4 backlog remains.
+- Commit/push was not done in this pass (not requested); Testing `:8030` was deployed from the working tree on HEAD `e973b7b`. Production `:80` remains on `513aac2`.
+
+## 16. Editor top bar and ribbon toolbar — UI/UX design suggestions and implemented design (Testing :8030)
+
+### 16.1 Design suggestions considered
+
+1. **Quiet grouped toolbars with one icon language (chosen).** Replace mixed emoji/text glyph icons with one 16px stroke SVG set. Put the top-bar buttons into small semantic groups with hairline separators, and put ribbon controls into soft bordered groups. Keep text labels on top-bar actions and on Link/Table/Image, and keep familiar typographic letters for B / I / U / S and color A / ab. Add visible keyboard focus rings. This gives clear hierarchy and a calmer look without hiding commands or adding height.
+2. **Icon-only compact top bar with tooltips.** Saves horizontal space, but hides labels users know now, makes discovery harder, and raises the risk of wrong clicks for infrequent actions (Info, History, Reload). Not chosen.
+3. **One `Insert / Format` menu or command palette instead of the ribbon.** Looks minimal, but adds clicks to the most frequent actions (bold, lists, align, link, table) and is slower for touch and keyboard use. Not chosen.
+
+Smaller follow-up ideas (not built now): optional compact-height ribbon; a ribbon overflow / more menu on very narrow touch screens; short tooltip labels plus long descriptions on hover.
+
+### 16.2 Implemented
+
+- **New `frontend/src/components/EditorIcons.tsx`:** shared `EditorIcon` component with consistent 24px viewBox / 16px stroke icons: moon, sun, info, history, camera, eye, edit, reload, download, more, close, undo, redo, bullet list, ordered list, quote, link, table, image, help, clear formatting. Icons use `currentColor` and `aria-hidden` so they follow light/dark theme and screen readers use button labels.
+- **Top bar (`ManualEditor.tsx`):** removed emoji/text glyphs from action buttons. Top bar is now four `role="group"` clusters with hairline separators: **Page** (Info, History, Screenshots count), **View** (Preview / Back to edit), **File** (Reload, Download, Theme, overflow More), **Save and close** (Save / ✓ Saved, Close). Theme moved beside the file actions so the overflow menu contains theme, reload and download. Overflow menu items now use the same SVG icons. Info/History/Preview labels still hide at ≤760px, and screenshots count `7/20` stays visible.
+- **Ribbon (`TiptapEditor.tsx`):** replaced `•≡`, `1≡`, `❝`, `🔗`, `▦`, `🖼`, `?`, `Tx`, `↶`, `↷` with shared SVG icons; B / I / U / S and color A / ab kept as familiar editor marks. Controls are grouped into soft bordered chips: **History** (undo, redo), **Text style** (style, size, B I U S, color, highlight, clear formatting), **Lists and alignment** (bullets, numbers, quote, divider, align left/center/right/justify), **Insert** (Link, Table, Image), and **Help** (pushed right, popup unchanged). Each group has `role="group"` and `aria-label`; Image upload label has `aria-label="Insert image"`; alignment icon strokes now match the other icons.
+- **CSS (`index.css`):** added `.word-appbar-group`, `.word-appbar-sep`, `.word-rb-group`, `.word-rb-sep`, `:focus-visible` outlines for top bar, ribbon, menus and screenshot controls; ribbon padding trimmed to 4px so grouped chips only add ~2px height. Mobile ≤760px hides top-bar separators and keeps ribbon groups wrapping cleanly.
+- No backend, DB or API change; all existing commands, dialogs, overflow logic and editor behavior preserved.
+
+### 16.3 Verification (Testing :8030)
+
+- **Deploy:** `NO_PULL=1 bash scripts/server/deploy-testing.sh` passed with ferry live E2E 36 passed. Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+- **1366×700:** editor opened on `/manual/back-to-head-office`; appbar 54px, no overflow, title width 573px, actions `637–1342` (705px), 4 top-bar groups + 3 separators, 9 SVG icons in actions, no emoji glyphs left in action buttons (only text `✓ Saved`). Ribbon height 45px (was 43px), no overflow, 5 groups `History / Text style / Lists and alignment / Insert / Help`; Help card `300×262` at `664–964 × 99–361` in viewport and closes on outside click. Visual screenshot checked: top bar clusters and ribbon chips read cleanly; controls align on one row.
+- **1000×700:** appbar 54px, no overflow, title 363px, actions `427–976` (549px), secondary buttons hidden `[none, none, none]`, More visible; ribbon groups fit one row (sum ~955px in 975px ribbon), height 45px, no overflow; Help card in viewport; More menu has 3 SVG items (`Switch to dark theme`, `Reload` disabled clean, `Download HTML`) and closes with Escape. No page horizontal overflow.
+- **760×700:** appbar 85px (two rows), no overflow; ribbon wraps to two rows (height 84px), groups at `8–79`, `82–461`, `464–706` on row 1 and Insert `8–212`, Help `215–253` on row 2; no ribbon/page horizontal overflow; More menu `200×114` at `23–223 × 84–198` in viewport with all 3 items; clean editor closed directly with no confirm. Resized back to 1366×700.
+- **Tradeoff:** grouping and separators make top-bar actions ~27–33px wider, so title input is ~33px narrower at 1366 and ~27px narrower at 1000; there is still ample title room and no overflow. Ribbon is ~2px taller at desktop; mobile ribbon takes two rows.
+- **Changed files (uncommitted):** `frontend/src/components/EditorIcons.tsx` (new), `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc. Commit/push not done in this pass (not requested).
+
+## 17. Section 12.4 Medium priority items — compact-height mode added; all Medium items complete (Testing :8030)
+
+The three Medium items completed in section 15 (dirty Close confirm dialog, ≤1100px `⋯` overflow menu, empty-alerts gap) are joined by the fourth Medium item: **compact-height mode**. All four are now done on Testing `:8030`; Production `:80` was not touched (`513aac2`). No backend/DB change.
+
+### 17.1 Compact-height mode (implemented)
+
+- Added automatic compact-height CSS at `@media (max-height: 760px)` in `frontend/src/index.css`; no extra setting to remember, and tall screens keep the normal size.
+- Added class `word-abtn-collapse` to the top-bar Preview, Reload and Download buttons (`ManualEditor.tsx`); in compact mode their text labels hide (icons + tooltips + `aria-label` remain). Info and History labels stay visible.
+- Compact sizes: appbar min-height 46px / padding 4px 12px, logo 26px, title 30px / 16px font, action buttons 30px, Save 30px / 13px padding, separators 18px; ribbon padding 3px 8px, group padding 1px / radius 9px, toolbar buttons 28px, selects 28px / 11px font, separator 16px; status bar min-height 28px / padding 3px 12px / 11px font.
+
+### 17.2 Verification (Testing :8030)
+
+- **1366×700 (compact on):** appbar **46px** (was 54), ribbon **39px** (was 45), status bar **28px** (was 34); top UI total 113px vs 133px = **20px more paper height**; paper top **103px** (was 117px). Title width **787px** (was 573px), actions `845–1344` (499px), no appbar/ribbon overflow; Info label visible (`block`), Preview/Reload/Download labels hidden (`none`) with titles `Preview`, `Nothing to reload — current content is saved`, `Download as HTML`; `.word-alerts` count 0.
+- **1366×900 (compact off):** appbar 54px, ribbon 45px, status bar 34px; Preview/Reload/Download labels visible (`block`); title 573px; `.word-alerts` count 0.
+- **1000×700 (compact + overflow):** appbar 46px, ribbon 39px, title 462px, actions `520–978` (458px), secondary buttons `[none, none, none]`, More visible; no appbar/ribbon/page overflow; More menu `200×114` at `660–860 × 44–158` in viewport with 3 items; Escape closes.
+- **760×700 (compact + mobile wrap):** appbar 77px (was 85), ribbon 80px (was 84) in two rows; no appbar/ribbon/page horizontal overflow; ribbon groups at `8–75`, `78–437`, `440–668` (row 1) and `8–200`, `203–239` (row 2). Dirty Close confirm dialog rechecked: `Close without saving? | Unsaved changes (draft 02:57 PM) will be lost. Close the editor anyway? | Cancel | Discard and close`; Cancel keeps editor open, `Discard and close` closes it and clears draft keys `[]`; clean editor closes directly.
+- All Medium status: dirty Close confirm dialog (section 15.1, rechecked), ≤1100px `⋯` overflow menu (section 15.2, rechecked at 1000×700 and 760×700), empty alerts wrapper removed (section 15.3, rechecked count 0 at 1366×700/1000×700), compact-height mode (17.1/17.2).
+- Deployed to Testing `:8030` with deploy gate pass (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`). Changed in this pass: `frontend/src/components/ManualEditor.tsx`, `frontend/src/index.css`, plan doc (uncommitted; commit/push not requested).
+
+## 18. Screenshot 20/20 limit state — fixture test and cleanup (Testing :8030)
+
+Tested the full 20/20 screenshot limit on Testing `/manual/back-to-head-office` with synthetic fixture files and cleaned everything back to baseline. No production data touched; no source change was needed for this test.
+
+### 18.1 Fixture setup
+
+- Baseline before test: page attachments **7** (all `image.png`), backend uploads folder **89** files.
+- Created **13** synthetic 120×70 PNG fixtures via the real upload route `POST /api/manual/manage/sections/back-to-head-office/screenshot`: `zz-limit-01.png` … `zz-limit-13.png` (all 201; ids kept for cleanup). DB page attachments became **20**; uploads folder became **102** files.
+- 21st direct API upload (`zz-limit-21.png`) returned **400** with message `A manual page is limited to 20 screenshots`; no extra row/file (`zz-limit-21.png` count 0), confirming the backend guard too.
+
+### 18.2 20/20 UI state and refusal behavior
+
+- Opened editor at 1366×700 (compact mode): appbar count `20/20`; screenshot panel opened with **20** rows (13 fixture rows, first `zz-limit-01.png` / `1 KB · Unused` / enabled `Remove`), panel `60–480` inside the 700px viewport, list scrollHeight 958 / clientHeight 324. Limit warning visible: `Limit reached (20/20). Remove an unused screenshot before uploading a new one.`
+- Ribbon Image upload button: class `word-tb word-upload-btn is-disabled`, opacity `0.35`, cursor `not-allowed`, `aria-disabled="true"`, inner file input `disabled=true`, title `Screenshot limit reached (20/20) — remove an unused screenshot first`.
+- **Upload refusal:** set a synthetic `zz-limit-direct.png` file on the disabled file input and dispatched `change` → input stayed `disabled=true`, intercepted `fetch` calls `[]`, count stayed `20/20`, no upload occurred.
+- **Paste refusal:** dispatched a synthetic image paste (`zz-limit-paste.png`) into `.ProseMirror` → event default prevented, intercepted `fetch` calls `[]`, no image inserted, count stayed `20/20`; error toast shown: `⚠️ Screenshot limit reached (20/20). Remove an unused screenshot first.` (single toast in repeat check).
+- Server after refusal attempts: page attachments still **20**, `zz-limit-%` rows **13**, `zz-limit-21.png` **0**, uploads folder **102** files (no extra file from refused upload/paste).
+
+### 18.3 Cleanup and baseline restoration
+
+- Closed editor clean; deleted all 13 fixture attachments with `DELETE /api/manual/manage/sections/back-to-head-office/screenshots/:attachmentId` (7 + 6, all **200**).
+- Final server state: page attachments **7** (baseline), `zz-limit-%` rows **0**, `zz-limit-21.png` **0**, uploads folder **89** files (baseline), no `zz` stored file remains (`grep zz` empty); screenshot list API returned **7** rows with 0 fixture rows.
+- Reopened editor: count `7/20`; Image button class `word-tb word-upload-btn`, `aria-disabled="false"`, file input enabled, title `Insert image (paste from clipboard also works)`; closed clean. No test data left.
+- Testing `:8030` build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+
+## 19. Section 12.4 Low priority — SVG icons/compact-height confirmed; narrow-screen Insert dropdown completes 12.4 (Testing :8030)
+
+### 19.1 Review of remaining Low priority items
+
+- Section 12.4 Low priority bullet: “Use one consistent SVG icon set for appbar and ribbon instead of mixed emoji/Unicode characters; keep text labels for Link/Table/Image if space allows, or move all three into an Insert dropdown on narrow screens.”
+- The first parts were already completed: **consistent SVG icon set** in section 16 (`EditorIcons.tsx`, 23 icons including `plus` and `chevronDown` added in this pass) and **compact-height spacing option** in section 17 (automatic `max-height: 760px` mode). Rechecked in this pass: at 1366×700 ribbon height 39px, 16 SVG icons in ribbon, zero emoji/Unicode button texts; Help opens/closes.
+- Remaining Low sub-item: narrow-screen Insert dropdown. Wide screens already keep text labels (Link / Table / Image); added an Insert dropdown for narrow screens (`≤820px`) so those three actions do not take three separate buttons when space is tight.
+
+### 19.2 Implemented
+
+- **`EditorIcons.tsx`:** added `plus` and `chevronDown` icons to the shared SVG set.
+- **`TiptapEditor.tsx`:** added `insertMenuOpen` state and `imageInputRef` on the existing hidden file input. Insert group now contains:
+  - `.word-rb-insert-wide`: the existing Link / Table / Image buttons with labels and SVG icons (shown above 820px).
+  - `.word-pop-wrap.word-rb-insert-compact` (`data-insert-menu`): an `Insert` trigger button (`aria-label="Insert"`, `aria-haspopup="menu"`, `aria-expanded`, icon `plus` + text + icon `chevronDown`) that opens a `role="menu"` with SVG items **Link** (opens Add link dialog), **Table** (inserts 3×3 table), **Image** (clicks the hidden file input; disabled with 20/20 title when limit is reached). Menu closes after an action, on outside click, or on Escape; closing on outside click/Escape integrated with existing pop/help handlers.
+- **`index.css`:** `.word-rb-insert-wide` inline-flex; `.word-pop-wrap.word-rb-insert-compact` hidden by default, inline-flex at `max-width: 820px`; `.word-rb-menu` absolute below the ribbon, right 8px, min-width 170px, z-index 95 (within viewport at 820 and 760 widths). No backend/DB change.
+
+### 19.3 Verification (Testing :8030)
+
+- **1366×700:** wide Insert display `flex` with buttons Link / Table / Image (`aria-label` `Link add/edit/remove (Ctrl+K)`, `Insert table`, `Insert image`), all SVG icons; compact Insert display `none`; ribbon 39px, no overflow. Ribbon SVG count 16; emoji/Unicode button texts `[]`; Help opens and closes on outside click.
+- **820×700:** wide Insert `none`, compact Insert `flex`; trigger rect `672–751 × 51–79` (`Insert`, 2 SVG icons, `aria-haspopup="menu"`, `aria-expanded=false`); ribbon 75px (2 rows because Help wraps), no ribbon/page horizontal overflow. Opened menu: `role=menu`, rect `617–787 × 126–240` inside 820px viewport, items Link / Table / Image (all SVG, enabled). Outside mousedown closed it; reopened + Escape closed it; reopened + **Image** → hidden file input `.click()` called once, menu closed, input enabled; **Link** → `Add link` dialog opened, menu closed, Escape closed dialog; **Table** → 1 table inserted in `.ProseMirror`, menu closed, editor dirty (`Save` + unsaved alert). Closed via ConfirmDialog `Close without saving? | Unsaved changes (draft 03:07 PM) will be lost. Close the editor anyway? | Cancel | Discard and close` → editor closed, draft keys `[]`, page not saved (DB untouched).
+- **760×700:** wide Insert `none`; ribbon 80px (2 rows), no ribbon/page overflow; Insert group `8–94`, Help `97–133` on row 2; menu opened with rect `557–727 × 162–276` inside 760px viewport, items Link / Table / Image; Escape closed; clean editor closed directly.
+- **Server state after tests:** page attachments 7 (baseline), `zz-%` rows 0, uploads folder 89 files (baseline); no test data left.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+- **Section 12.4 status:** High (section 13), Medium (sections 15/17), Low (sections 16/19) all complete; compact-height toolbar option follow-up added in section 21; sections 20 and 22 record fresh-eyes reviews and cleanup. Changed files (uncommitted, commit/push not requested): `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/components/ConfirmDialog.tsx`, this plan doc.
+
+## 20. Fresh-eyes review — Section 12.4 Medium changes (dirty Close confirm, ≤1100px More menu, empty alerts gap)
+
+Reviewed `ManualEditor.tsx` and `index.css` (plus small shared `ConfirmDialog.tsx` addition) on Testing `:8030`. Found and fixed keyboard/edge-case issues and removed dead CSS; no backend/DB change. Production `:80` untouched (`513aac2`).
+
+### 20.1 Findings and fixes
+
+1. **Ctrl+S could save underneath a confirmation dialog.** Global Ctrl+S still called `save()` while the Close confirm (or any modal) was open; the dialog stayed open and “Discard and close” would then close after a save. Fixed in the Ctrl+S handler: when any `[aria-modal="true"]` dialog is present, prevent the browser shortcut and return without saving. Verified under Close confirm with wrapped `fetch`: `calls []`, dialog stayed open, Save text stayed `Save` (no server write).
+2. **Autosave could run while Close confirm was open (DRAFT pages).** Added `if (confirmClose) return;` to the debounced autosave effect and `confirmClose` to its dependencies. Static review fix; not live-tested on a DRAFT page.
+3. **Close confirm semantics/label edge.** `ConfirmDialog` gained optional `role?: 'dialog' | 'alertdialog'` (default `dialog`, passed to `ConfirmPanel`); Close confirm now uses `role="alertdialog"`. If dirty clears while the dialog is open (e.g. a pending save finishes), label/variant switch from `Discard and close` (danger) to `Close editor` (primary). Verified: role `alertdialog`, `aria-modal=true`, `aria-label="Close without saving?"`, initial focus on `Cancel` inside dialog, focus trap, Escape closes and restores focus to `Close editor`, Cancel keeps editor open and restores focus, `Discard and close` closes and clears draft keys `[]`.
+4. **More menu keyboard/focus accessibility and resize edge.** Added `moreBtnRef`/`moreMenuRef`, `aria-controls="word-more-menu"`, menu `id`, `tabIndex={-1}` on menu items. Opening (click, Enter/Space, ArrowDown/ArrowUp) moves focus to first/last enabled item; ArrowDown/ArrowUp wrap through enabled items only (disabled Reload skipped), Home/End jump; Escape closes and returns focus to trigger; Tab closes menu and returns focus to trigger; item click closes menu and returns focus to trigger; outside click closes without stealing focus. Added resize/matchMedia close when viewport grows past 1100px; max-width safety on both menus. Verified at 1000×700: menu items `Switch to dark theme`, `Reload` (disabled), `Download HTML`; focus nav sequence `Switch to dark theme → Download HTML → Switch to dark theme`, End/Home; Escape closed (expanded false) and focus `More actions`; ArrowDown on trigger opened menu with focus `Switch to dark theme`; Tab closed menu with focus `More actions`; theme item toggled dark then light, closed menu, focus returned to `More actions`; outside click closed. Preview viewport resize does not emit native window events, so resize-close logic was verified by dispatching `resize` at 1200px: expanded false, menu closed (real browsers fire resize/matchMedia). At 375×700: appbar 77px, no appbar/page overflow, More button 34px at 187–221, menu `21–221 × 76–190` in viewport, focus first item, Escape returns focus to `More actions`.
+5. **Alerts accessibility.** Added `role="status"` to the draft-restored banner and `role="region" aria-label="Version history"` to the version history panel. Verified clean editor: `.word-alerts` count 0 and `.word-main` first child `.word-ribbon`; History open → alerts count 1 with the region panel; History closed → count 0 again.
+6. **Dead CSS removed.** Removed `.word-abtn-danger` (old inline Discard button), `.word-sep` (old ribbon separators), `.word-clear-t` (old `Tx` clear icon); no references remain in `frontend/src` (grep empty) and build typecheck passes.
+
+### 20.2 Verification / deploy
+
+- Deployed to Testing `:8030`; deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+- Server after review tests: page attachments 7 (baseline), `zz-%` rows 0, uploads folder 89 files (baseline); no page saves from review tests (dirty edits discarded; Ctrl+S blocked under dialog).
+- Changed files (uncommitted; commit/push not requested): `frontend/src/components/ConfirmDialog.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/index.css`, this plan doc.
+
+## 21. Section 12.4 Low priority follow-up — Compact-height toolbar option (Testing :8030)
+
+Section 17 added automatic compact mode at `max-height: 760px` via CSS. This pass turns it into a real user option: users can choose a compact toolbar (more writing space) at any height, and their choice persists.
+
+### 21.1 Implemented
+
+- **`ManualEditor.tsx`:**
+  - New `compactToolbar` state. On first load, an explicit saved value wins (`localStorage` key `ams_word_compact_toolbar`: `'1'` compact, `'0'` normal); with no saved value, it defaults to automatic `window.innerHeight <= 760` (same as before).
+  - `toggleCompactToolbar()` flips the state and saves `'1'`/`'0'` to `localStorage`.
+  - Before the user picks a preference (key absent), a matchMedia `(max-height: 760px)` `change` listener and `window` `resize` listener keep the default in sync with short viewports. After an explicit choice, automatic changes stop.
+  - `.word-shell` gets class `is-compact-toolbar` when compact is on.
+  - Controls: at width >1100px, an icon button in the appbar File group (`aria-label="Compact toolbar"`, `aria-pressed`, dynamic title; icon `compact`). At width ≤1100px this secondary button is hidden like the other secondary actions, and the **More** menu has a `role="menuitemcheckbox"` item **Compact toolbar** with `aria-checked`, a check icon when on, and the existing keyboard/focus behavior.
+- **`EditorIcons.tsx`:** added `compact` (compress-height) and `check` SVG icons (25 icons total).
+- **`index.css`:** replaced the `@media (max-height: 760px)` block with `.word-shell.is-compact-toolbar` rules (same compact sizes: appbar 46px, ribbon 39px, status bar 28px, 30px controls, icon-only Preview/Reload/Download). Added `.word-more-check { margin-left: auto }`. Inside `max-width: 760px`, compact rules keep the mobile horizontal paddings (appbar 6px 8px, ribbon 3px 8px, status 3px 10px, buttons 0 8px, save 0 10px).
+- No backend/DB change.
+
+### 21.2 Verification (Testing :8030)
+
+- **1366×700 (fresh, no saved preference):** auto compact on load (`is-compact-toolbar` true, `pref null`); appbar 46px, ribbon 39px, status bar 28px, title 753px, actions 533px, no appbar overflow; topbar Compact button visible 30px, `aria-pressed=true`, title `Compact toolbar is on — click for normal height`.
+- **1366×700 toggle off/on:** off → class removed, appbar 54px, ribbon 45px, status 34px, title 535px, actions 743px, no overflow, `aria-pressed=false`, pref `'0'`, title `Compact toolbar — more writing space`; on → compact sizes again (`46/39/28`), `aria-pressed=true`, pref `'1'`.
+- **1366×900 with explicit compact (`'1'`):** stays compact immediately (appbar 46px, ribbon 39px) and after a fresh page load + editor open (pref `'1'`, pressed true). Toggling off at 900 gives normal sizes (`54/45`) and pref `'0'`.
+- **1366×700 with explicit normal (`'0'`):** stays normal (appbar 54px, ribbon 45px, title 535px, pref `'0'`, pressed false) despite short viewport; explicit choice overrides auto.
+- **1000×700 More menu (pref `'0'`, normal):** topbar Compact button `display:none`; More menu items: `Switch to dark theme` (menuitem), **Compact toolbar** (`menuitemcheckbox`, `aria-checked=false`), `Reload` (disabled), `Download HTML`; menu rect `645–845 × 50–198` inside viewport, initial focus first item. Clicking Compact toolbar → compact on (`is-compact-toolbar` true, appbar 46px), pref `'1'`, menu closed, focus returned to `More actions`. Reopened: Compact toolbar `aria-checked=true` with check icon; ArrowDown sequence `Switch to dark theme → Compact toolbar → Download HTML` (skips disabled Reload); Escape closed menu and returned focus to `More actions`.
+- **375×700 (fresh, no saved preference):** auto compact (`is-compact-toolbar` true), appbar 77px, no appbar/page horizontal overflow, topbar Compact button hidden, More visible; More menu has 4 items (Switch to dark theme, Compact toolbar `menuitemcheckbox aria-checked=true`, Reload, Download HTML), rect `21–221 × 76–224` inside viewport; Escape closed; clean editor closed.
+- **Cleanup:** removed `ams_word_compact_toolbar`; fresh load at 1366×700 auto compact again (`pref null`, compact true, pressed true, no overflow); clean editor closed, no dialog; viewport left at 1366×700 on reader page.
+- **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); no page saves from tests.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/index.css`, this plan doc.
+
+## 22. Fresh-eyes review — Section 15–18 UI changes (compact mode, overflow menu, top bar/ribbon icons; Testing :8030)
+
+Reviewed `ManualEditor.tsx`, `TiptapEditor.tsx`, `EditorIcons.tsx`, and `index.css` on Testing `:8030`. Removed small dead/redundant code and added stable accessible names for top bar buttons whose text labels hide in compact/mobile mode. No backend/DB change. Production `:80` untouched (`513aac2`).
+
+### 22.1 Cleanup and fixes
+
+- **Removed `.word-more-btn` class and CSS rule.** It only set `padding: 0 10px` (1px different from `.word-abtn` padding); the More trigger now uses plain `.word-abtn`.
+- **Removed dead `font-size: 15px` from `.word-icon-btn`.** Compact/Theme/Close icon buttons contain only SVG, so the font-size did nothing. `.word-logo { font-size: 15px }` is a different rule and stays.
+- **Simplified `.word-rb-menu`.** Was `{ left: auto; right: 8px; top: calc(100% + 6px); min-width: 170px; max-width: calc(100vw - 16px); }`. `left:auto` is default, and `top` + `max-width` repeated `.word-more-menu` (the Insert dropdown always has both classes). Now `{ right: 8px; min-width: 170px; }`; surface, padding, z-index, `top: calc(100% + 6px)`, and `max-width: calc(100vw - 16px)` come from `.word-more-menu`.
+- **Removed duplicate More-menu item queries.** Added module helper `moreMenuItems(root)` and used it in the open-focus effect, trigger ArrowDown/ArrowUp handler, and menu keydown handler. Moved the compact preference key to module constant `COMPACT_PREF_KEY`.
+- **Removed duplicate Escape branch in `onMoreMenuKeyDown`.** The window keydown listener already closes the menu and returns focus to the More button; keydown from a menu item bubbles to it. Arrow/Tab handling in the menu is unchanged.
+- **Accessible names for collapsed/icon-only top bar buttons.** In compact mode Preview/Reload/Download hide their text; at ≤760px Info/History also hide text. Added explicit `aria-label`: History → `Version history`; Screenshots → `Screenshots on this page (${shotCount}/20)` (previously the button had only `7/20` + aria-hidden icon); Preview → `Preview` / `Back to edit` (and its `title` now also changes to `Back to edit` in preview mode); Reload → `Reload last saved`; Download → `Download HTML`. Compact, Theme, More, Close already had labels.
+- **Icon/CSS usage audit.** All 25 `EditorIcons` cases are referenced in `ManualEditor.tsx`/`TiptapEditor.tsx`; all `.word-*` classes in `index.css` are referenced in those components.
+- **Kept on purpose:** image/table floating panel headings still use small glyphs (`🖼 Edit image`, `▦ Table`) and the four image wrap-direction buttons use `◀ ▶ ● ■`. These are panel labels, not top bar/ribbon buttons; optional follow-up if a fully glyph-free UI is wanted.
+
+### 22.2 Verification (Testing :8030)
+
+- **1366×700 fresh, `ams_word_compact_toolbar` absent:** auto compact on (`is-compact-toolbar` true, pref `null`), appbar 46px, no appbar overflow. Top bar has 11 buttons, each with an SVG icon (Save is text-only): labels/titles: `Page info`, `Version history`, `Screenshots on this page (7/20)`, `Preview`, `Reload last saved` (disabled when clean, title explains why), `Download HTML`, `Compact toolbar`, `Switch to dark theme`, `More actions`, Save `✓ Saved`, `Close editor`. More trigger class is now `word-abtn` (no `word-more-btn`).
+- **Preview toggle:** clicked Preview → button became `aria-label="Back to edit"`, title `Back to edit`, `aria-pressed=true`, compact button 36×30; clicked again → `Preview`, `aria-pressed=false`.
+- **1000×700 More menu:** More display `flex`; all four `.word-appbar-secondary` buttons `display:none`; menu rect `660–860 × 44–192` inside viewport; items `Switch to dark theme`, `Compact toolbar` (`menuitemcheckbox`, `aria-checked=true` with check icon), `Reload` (disabled), `Download HTML`; initial focus first item; ArrowDown/Up sequence `Switch to dark theme → Compact toolbar → Download HTML → Compact toolbar` (disabled Reload skipped); Escape from a focused menu item (bubbles to the window listener) closed the menu, `aria-expanded=false`, focus returned to `More actions`; outside click closed the menu.
+- **820×700 Insert dropdown after `.word-rb-menu` cleanup:** compact ribbon 75px, no ribbon/page overflow; Insert trigger `672–751 × 51–79`; dropdown computed `position:absolute`, `right:8px`, `top:80px`, `min-width:170px`, `max-width:804px`; rect `617–787 × 126–240` inside viewport, same as section 19; items Link / Table / Image; Escape closed it.
+- **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); no page saves from tests. Clean editor closed (no dialog), preference key absent, viewport left at 1366×700 on reader page.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
+- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/components/ConfirmDialog.tsx`, this plan doc.

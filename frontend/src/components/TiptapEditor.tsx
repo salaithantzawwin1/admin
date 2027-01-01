@@ -9,6 +9,7 @@ import {
 } from '../manual/tiptap-extensions';
 import { mintPreviewUrl } from '../util/previewTicket';
 import { toast } from './Toast';
+import { EditorIcon } from './EditorIcons';
 
 interface Props {
   value: any;
@@ -39,6 +40,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const [linkExisting, setLinkExisting] = useState(false);
   const [pop, setPop] = useState<'text' | 'bg' | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [panelPos, setPanelPos] = useState({ left: 0, top: 0 });
   const [tableClosedAt, setTableClosedAt] = useState<number | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
@@ -54,6 +56,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const pendingPreviewHeightRef = useRef<string | null>(null);
   const placePanelRef = useRef<(() => void) | null>(null);
   const imagePanelRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const flushImageDraftRef = useRef<() => void>(() => {});
   const insertImageRef = useRef<((file: File) => Promise<void>) | null>(null);
   const openLinkRef = useRef<() => void>(() => {});
@@ -179,6 +182,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       if (!t || !t.closest) return;
       if (!t.closest('[data-pop]')) setPop(null);
       if (!t.closest('[data-help]')) setHelpOpen(false);
+      if (!t.closest('[data-insert-menu]')) setInsertMenuOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
@@ -190,6 +194,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       if (e.key === 'Escape') {
         setPop(null);
         setHelpOpen(false);
+        setInsertMenuOpen(false);
         setLinkOpen(false);
         setLinkError('');
         if (editor) {
@@ -608,9 +613,11 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   return (
     <>
       <div className="word-ribbon" role="toolbar" aria-label="Editor toolbar">
-        {btn('↶', () => editor.chain().focus().undo().run(), null, 'Undo (Ctrl+Z)', !editor.can().undo())}
-        {btn('↷', () => editor.chain().focus().redo().run(), null, 'Redo (Ctrl+Y)', !editor.can().redo())}
-        <span className="word-sep" />
+        <div className="word-rb-group" role="group" aria-label="History">
+          {btn(<EditorIcon name="undo" />, () => editor.chain().focus().undo().run(), null, 'Undo (Ctrl+Z)', !editor.can().undo())}
+          {btn(<EditorIcon name="redo" />, () => editor.chain().focus().redo().run(), null, 'Redo (Ctrl+Y)', !editor.can().redo())}
+        </div>
+        <div className="word-rb-group" role="group" aria-label="Text style">
         <select
           aria-label="Paragraph style"
           title="Paragraph style"
@@ -722,40 +729,99 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             </div>
           )}
         </div>
-        {btn(<span className="word-clear-t">Tx</span>, clearFormatting, null, 'Clear formatting')}
-        <span className="word-sep" />
-        {btn('•≡', () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
-        {btn('1≡', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
-        {btn('❝', () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'), 'Quote')}
-        <span className="word-sep" />
+        {btn(<EditorIcon name="clearFormat" />, clearFormatting, null, 'Clear formatting')}
+        </div>
+        <div className="word-rb-group" role="group" aria-label="Lists and alignment">
+        {btn(<EditorIcon name="bulletList" />, () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
+        {btn(<EditorIcon name="orderedList" />, () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
+        {btn(<EditorIcon name="quote" />, () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'), 'Quote')}
+        <span className="word-rb-sep" />
         {btn(<AlignIcon kind="left" />, () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'Align left')}
         {btn(<AlignIcon kind="center" />, () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'Align center')}
         {btn(<AlignIcon kind="right" />, () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'Align right')}
         {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'Justify')}
-        <span className="word-sep" />
-        {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
-        {btn('▦ Table', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), null, 'Insert table')}
-        {onImageFile && (
-          <label
-            className={`word-tb word-upload-btn${imageDisabled ? ' is-disabled' : ''}`}
-            title={imageDisabled ? 'Screenshot limit reached (20/20) — remove an unused screenshot first' : 'Insert image (paste from clipboard also works)'}
-            aria-disabled={imageDisabled}
-          >
-            🖼 Image
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              disabled={imageDisabled}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void insertImage(f);
-                e.target.value = '';
-              }}
-            />
-          </label>
-        )}
-        <div className="word-pop-wrap word-help-wrap" data-help>
+        </div>
+        <div className="word-rb-group" role="group" aria-label="Insert">
+          <div className="word-rb-insert-wide">
+            {btn(<><EditorIcon name="link" /> Link</>, openLinkDialog, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
+            {btn(<><EditorIcon name="table" /> Table</>, () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), null, 'Insert table')}
+            {onImageFile && (
+              <label
+                className={`word-tb word-upload-btn${imageDisabled ? ' is-disabled' : ''}`}
+                title={imageDisabled ? 'Screenshot limit reached (20/20) — remove an unused screenshot first' : 'Insert image (paste from clipboard also works)'}
+                aria-label="Insert image"
+                aria-disabled={imageDisabled}
+              >
+                <EditorIcon name="image" /> Image
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={imageDisabled}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void insertImage(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+          </div>
+          <div className="word-pop-wrap word-rb-insert-compact" data-insert-menu>
+            <button
+              type="button"
+              className={`word-tb${insertMenuOpen ? ' is-active' : ''}`}
+              title="Insert"
+              aria-label="Insert"
+              aria-haspopup="menu"
+              aria-expanded={insertMenuOpen}
+              aria-pressed={insertMenuOpen}
+              onClick={() => setInsertMenuOpen((v) => !v)}
+            >
+              <EditorIcon name="plus" /> Insert <EditorIcon name="chevronDown" size={12} />
+            </button>
+            {insertMenuOpen && (
+              <div className="word-more-menu word-rb-menu" role="menu" aria-label="Insert">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="word-more-item"
+                  title="Link add/edit/remove (Ctrl+K)"
+                  onClick={() => { setInsertMenuOpen(false); openLinkDialog(); }}
+                >
+                  <EditorIcon name="link" /> Link
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="word-more-item"
+                  title="Insert table"
+                  onClick={() => { setInsertMenuOpen(false); editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); }}
+                >
+                  <EditorIcon name="table" /> Table
+                </button>
+                {onImageFile && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="word-more-item"
+                    disabled={imageDisabled}
+                    title={imageDisabled ? 'Screenshot limit reached (20/20) — remove an unused screenshot first' : 'Insert image (paste from clipboard also works)'}
+                    onClick={() => {
+                      if (imageDisabled) return;
+                      setInsertMenuOpen(false);
+                      imageInputRef.current?.click();
+                    }}
+                  >
+                    <EditorIcon name="image" /> Image
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="word-pop-wrap word-rb-group word-help-wrap" role="group" aria-label="Help" data-help>
           <button
             type="button"
             title="Help and shortcuts"
@@ -765,7 +831,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             onClick={() => setHelpOpen((v) => !v)}
             className={`word-tb${helpOpen ? ' is-active' : ''}`}
           >
-            ?
+            <EditorIcon name="help" />
           </button>
           {helpOpen && (
             <div className="word-pop word-help-card">
@@ -1076,11 +1142,11 @@ function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' | 'justify' }) 
       : kind === 'right' ? [16, 11, 16, 11]
         : [16, 16, 16, 16];
   return (
-    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" fill="currentColor">
+    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
       {lines.map((w, i) => {
-        const x = kind === 'left' || kind === 'justify' ? 1
+        const x1 = kind === 'left' || kind === 'justify' ? 1
           : kind === 'center' ? (16 - w) / 2 : 16 - w - 1;
-        return <rect key={i} x={x} y={1 + i * 3.4} width={w} height="1.7" rx="0.6" />;
+        return <line key={i} x1={x1} y1={2 + i * 3.4} x2={x1 + w} y2={2 + i * 3.4} />;
       })}
     </svg>
   );

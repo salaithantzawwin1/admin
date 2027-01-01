@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { generateJSON } from '@tiptap/core';
 import { api, getToken } from '../api';
 import { createExtensions } from '../manual/tiptap-extensions';
 import { ManualBody } from '../components/ManualBody';
 import { fmtDateTime } from '../util/yangonTime';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { EditorIcon } from '../components/EditorIcons';
 import { TiptapEditor } from '../components/TiptapEditor';
 import { toast } from '../components/Toast';
 import { useLatestRequest } from '../util/latestRequest';
 import { mintPreviewUrl } from '../util/previewTicket';
+
+const COMPACT_PREF_KEY = 'ams_word_compact_toolbar';
+const moreMenuItems = (root: ParentNode | null) =>
+  Array.from(root?.querySelectorAll<HTMLButtonElement>('.word-more-item:not(:disabled)') ?? []);
 
 /**
  * Edit one manual page (manual.manage).
@@ -287,7 +292,12 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const unmountedRef = useRef(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
-  const [discardArmed, setDiscardArmed] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreFocusLastRef = useRef(false);
   const [showVersions, setShowVersions] = useState(false);
   const versionsPanelRef = useRef<HTMLDivElement | null>(null);
   const [shotCount, setShotCount] = useState(0);
@@ -318,6 +328,39 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try { return localStorage.getItem('ams_word_theme') === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
   });
+  const [compactToolbar, setCompactToolbar] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(COMPACT_PREF_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch { /* ignore */ }
+    return window.innerHeight <= 760;
+  });
+
+  const toggleCompactToolbar = () => {
+    setCompactToolbar((v) => {
+      const next = !v;
+      try { localStorage.setItem(COMPACT_PREF_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  // Before the user picks a preference, follow short viewports automatically.
+  useEffect(() => {
+    const onMq = () => {
+      try {
+        if (localStorage.getItem(COMPACT_PREF_KEY) !== null) return;
+      } catch { /* ignore */ }
+      setCompactToolbar(window.innerHeight <= 760);
+    };
+    const mq = window.matchMedia('(max-height: 760px)');
+    mq.addEventListener('change', onMq);
+    window.addEventListener('resize', onMq);
+    return () => {
+      mq.removeEventListener('change', onMq);
+      window.removeEventListener('resize', onMq);
+    };
+  }, []);
   const saveRef = useRef<() => void>(() => {});
   const saveBusyRef = useRef(false);
 
@@ -334,6 +377,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        // A modal confirmation owns the keyboard; never save underneath it.
+        if (document.querySelector('[aria-modal="true"]')) return;
         if (!e.repeat) saveRef.current();
       }
     };
@@ -353,6 +398,38 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [screenshotsOpen]);
+
+  // Overflow menu: outside click, Escape with focus return, keyboard focus
+  // handoff, and close if the viewport grows past the compact breakpoint.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const wrap = moreRef.current;
+    const onDown = (e: MouseEvent) => {
+      if (wrap && !wrap.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setMoreOpen(false);
+      moreBtnRef.current?.focus();
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    const mq = window.matchMedia('(max-width: 1100px)');
+    const onMq = () => { if (!window.matchMedia('(max-width: 1100px)').matches) setMoreOpen(false); };
+    mq.addEventListener('change', onMq);
+    window.addEventListener('resize', onMq);
+    const items = moreMenuItems(moreMenuRef.current);
+    const target = moreFocusLastRef.current ? items[items.length - 1] : items[0];
+    moreFocusLastRef.current = false;
+    target?.focus();
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      mq.removeEventListener('change', onMq);
+      window.removeEventListener('resize', onMq);
+    };
+  }, [moreOpen]);
 
   const loadLatest = useLatestRequest();
   useEffect(() => {
@@ -417,7 +494,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       titleEn !== init.titleEn || titleMm !== init.titleMm || body !== init.body || status !== init.status;
     setDirty(isDirty);
     latestRef.current.dirty = isDirty;
-    setDiscardArmed(false);
     if (!isDirty) {
       try { localStorage.removeItem(draftKey); } catch { /* private mode */ }
       return;
@@ -560,6 +636,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     if (status === 'PUBLISHED') return;
     if (legacy && !legacyConfirmed) return;
     if (conflict || overwriting) return;
+    if (confirmClose) return;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     if (retryTimer.current) clearTimeout(retryTimer.current);
     retryTimer.current = null;
@@ -570,7 +647,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       void enqueueSaveRef.current({ titleEn: cur.titleEn, titleMm: cur.titleMm, body: cur.body, bodyJson: cur.bodyJson, status: cur.status }, true).catch(() => {});
     }, 1500);
     return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
-  }, [section, dirty, composing, status, legacy, legacyConfirmed, conflict, overwriting, titleEn, titleMm, body, bodyJson]);
+  }, [section, dirty, composing, status, legacy, legacyConfirmed, conflict, overwriting, confirmClose, titleEn, titleMm, body, bodyJson]);
 
   // Flush on unmount.
   useEffect(() => {
@@ -631,12 +708,41 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   const requestClose = () => {
     if (!dirty) { clearSaveQueue(new Error('Editor closed')); onClose(); return; }
-    if (!discardArmed) { setDiscardArmed(true); return; }
+    setConfirmClose(true);
+  };
+
+  const discardAndClose = () => {
     clearSaveQueue(new Error('Editor closed'));
     latestRef.current.dirty = false;
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
     setDirty(false);
+    setConfirmClose(false);
     onClose();
+  };
+
+  const closeMoreToTrigger = () => {
+    setMoreOpen(false);
+    moreBtnRef.current?.focus();
+  };
+
+  const onMoreMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab') {
+      setMoreOpen(false);
+      moreBtnRef.current?.focus();
+      return;
+    }
+    const items = moreMenuItems(e.currentTarget);
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next: HTMLButtonElement | undefined;
+    if (e.key === 'ArrowDown') next = items[(idx + 1 + items.length) % items.length];
+    else if (e.key === 'ArrowUp') next = items[(idx - 1 + items.length) % items.length];
+    else if (e.key === 'Home') next = items[0];
+    else if (e.key === 'End') next = items[items.length - 1];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
   };
 
   const discardDraft = () => {
@@ -648,7 +754,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     setDirty(false);
     setDraftRestored(false);
     setDraftSavedAt(null);
-    setDiscardArmed(false);
   };
 
   const confirmLegacy = () => {
@@ -957,10 +1062,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const saveClean = !dirty && !legacySave;
   const canReload = dirty || !!conflict || draftRestored;
   const atShotLimit = shotCount >= 20;
+  const showAlerts = !!error || draftRestored || (dirty && !draftRestored) || (legacy && !legacyConfirmed) || !!conflict || showVersions;
 
   return (
     <>
-    <div className={`word-shell${theme === 'dark' ? ' word-theme-dark' : ''}`}>
+    <div className={`word-shell${theme === 'dark' ? ' word-theme-dark' : ''}${compactToolbar ? ' is-compact-toolbar' : ''}`}>
       <header className="word-appbar">
         <div className="word-brand">
           <span className="word-logo" aria-hidden="true">A</span>
@@ -974,97 +1080,198 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           />
         </div>
         <div className="word-appbar-actions">
-          <button
-            type="button"
-            className="word-abtn word-icon-btn"
-            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            aria-pressed={theme === 'dark'}
-            onClick={toggleTheme}
-          >
-            {theme === 'dark' ? '☀' : '☾'}
-          </button>
-          <button
-            type="button"
-            className={`word-abtn${metaOpen ? ' is-on' : ''}`}
-            title="Page info (English title / Status / Slug)"
-            aria-label="Page info"
-            aria-expanded={metaOpen}
-            aria-pressed={metaOpen}
-            onClick={() => setMetaOpen((v) => !v)}
-          >
-            ℹ <span className="word-abtn-text">Info</span>
-          </button>
-          <button
-            type="button"
-            className={`word-abtn${showVersions ? ' is-on' : ''}`}
-            onClick={() => void loadVersions()}
-            title="Version history"
-            aria-expanded={showVersions}
-            aria-pressed={showVersions}
-          >
-            🕘 <span className="word-abtn-text">History</span>
-          </button>
-          <button
-            type="button"
-            className={`word-abtn${screenshotsOpen ? ' is-on' : ''}`}
-            title="Screenshots on this page (limit 20)"
-            aria-expanded={screenshotsOpen}
-            aria-pressed={screenshotsOpen}
-            onClick={toggleScreenshots}
-          >
-            📷 {shotCount}/20
-          </button>
-          <button
-            type="button"
-            className="word-abtn"
-            aria-pressed={layoutMode === 'preview'}
-            onClick={() => setLayoutMode((m) => (m === 'editor' ? 'preview' : 'editor'))}
-            title="Preview"
-          >
-            {layoutMode === 'preview' ? '✎' : '👁'} <span className="word-abtn-text">{layoutMode === 'preview' ? 'Back to edit' : 'Preview'}</span>
-          </button>
-          <button
-            type="button"
-            className="word-abtn"
-            disabled={!canReload}
-            onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
-            title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
-          >
-            ↻ <span className="word-abtn-text">Reload</span>
-          </button>
-          <button
-            type="button"
-            className="word-abtn"
-            disabled={exporting || !section}
-            onClick={() => void downloadHtml()}
-            title="Download as HTML"
-          >
-            ⬇ <span className="word-abtn-text">{exporting ? 'Exporting…' : 'Download'}</span>
-          </button>
-          {dirty && discardArmed && (
-            <button type="button" className="word-abtn word-abtn-danger" onClick={requestClose} title="Discard changes">
-              Discard
+          <div className="word-appbar-group" role="group" aria-label="Page">
+            <button
+              type="button"
+              className={`word-abtn${metaOpen ? ' is-on' : ''}`}
+              title="Page info (English title / Status / Slug)"
+              aria-label="Page info"
+              aria-expanded={metaOpen}
+              aria-pressed={metaOpen}
+              onClick={() => setMetaOpen((v) => !v)}
+            >
+              <EditorIcon name="info" /> <span className="word-abtn-text">Info</span>
             </button>
-          )}
-          <button
-            type="button"
-            className={`word-save${saveClean ? ' is-clean' : ''}`}
-            disabled={!canSave}
-            onClick={() => void save()}
-            title={saveClean ? 'All changes saved' : 'Save (Ctrl+S)'}
-          >
-            {saving ? 'Saving…' : saveClean ? '✓ Saved' : 'Save'}
-          </button>
-          <button
-            type="button"
-            className="word-abtn word-icon-btn"
-            aria-label="Close editor"
-            title={dirty && !discardArmed ? 'Close (unsaved changes)' : 'Close'}
-            onClick={requestClose}
-          >
-            ×
-          </button>
+            <button
+              type="button"
+              className={`word-abtn${showVersions ? ' is-on' : ''}`}
+              onClick={() => void loadVersions()}
+              title="Version history"
+              aria-label="Version history"
+              aria-expanded={showVersions}
+              aria-pressed={showVersions}
+            >
+              <EditorIcon name="history" /> <span className="word-abtn-text">History</span>
+            </button>
+            <button
+              type="button"
+              className={`word-abtn${screenshotsOpen ? ' is-on' : ''}`}
+              title="Screenshots on this page (limit 20)"
+              aria-label={`Screenshots on this page (${shotCount}/20)`}
+              aria-expanded={screenshotsOpen}
+              aria-pressed={screenshotsOpen}
+              onClick={toggleScreenshots}
+            >
+              <EditorIcon name="camera" /> {shotCount}/20
+            </button>
+          </div>
+          <span className="word-appbar-sep" aria-hidden="true" />
+          <div className="word-appbar-group" role="group" aria-label="View">
+            <button
+              type="button"
+              className="word-abtn word-abtn-collapse"
+              aria-label={layoutMode === 'preview' ? 'Back to edit' : 'Preview'}
+              aria-pressed={layoutMode === 'preview'}
+              onClick={() => setLayoutMode((m) => (m === 'editor' ? 'preview' : 'editor'))}
+              title={layoutMode === 'preview' ? 'Back to edit' : 'Preview'}
+            >
+              <EditorIcon name={layoutMode === 'preview' ? 'edit' : 'eye'} /> <span className="word-abtn-text">{layoutMode === 'preview' ? 'Back to edit' : 'Preview'}</span>
+            </button>
+          </div>
+          <span className="word-appbar-sep" aria-hidden="true" />
+          <div className="word-appbar-group" role="group" aria-label="File">
+            <button
+              type="button"
+              className="word-abtn word-abtn-collapse word-appbar-secondary"
+              disabled={!canReload}
+              onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
+              aria-label="Reload last saved"
+              title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
+            >
+              <EditorIcon name="reload" /> <span className="word-abtn-text">Reload</span>
+            </button>
+            <button
+              type="button"
+              className="word-abtn word-abtn-collapse word-appbar-secondary"
+              disabled={exporting || !section}
+              onClick={() => void downloadHtml()}
+              aria-label="Download HTML"
+              title="Download as HTML"
+            >
+              <EditorIcon name="download" /> <span className="word-abtn-text">{exporting ? 'Exporting…' : 'Download'}</span>
+            </button>
+            <button
+              type="button"
+              className="word-abtn word-icon-btn word-appbar-secondary"
+              title={compactToolbar ? 'Compact toolbar is on — click for normal height' : 'Compact toolbar — more writing space'}
+              aria-label="Compact toolbar"
+              aria-pressed={compactToolbar}
+              onClick={toggleCompactToolbar}
+            >
+              <EditorIcon name="compact" />
+            </button>
+            <button
+              type="button"
+              className="word-abtn word-icon-btn word-appbar-secondary"
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-pressed={theme === 'dark'}
+              onClick={toggleTheme}
+            >
+              <EditorIcon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
+            <div className="word-more-wrap" ref={moreRef}>
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`word-abtn${moreOpen ? ' is-on' : ''}`}
+                aria-label="More actions"
+                title="More actions"
+                aria-haspopup="menu"
+                aria-controls={moreOpen ? 'word-more-menu' : undefined}
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                  e.preventDefault();
+                  if (moreOpen) {
+                    const items = moreMenuItems(moreMenuRef.current);
+                    const target = e.key === 'ArrowUp' ? items[items.length - 1] : items[0];
+                    target?.focus();
+                  } else {
+                    moreFocusLastRef.current = e.key === 'ArrowUp';
+                    setMoreOpen(true);
+                  }
+                }}
+              >
+                <EditorIcon name="more" /> <span className="word-abtn-text">More</span>
+              </button>
+              {moreOpen && (
+                <div
+                  ref={moreMenuRef}
+                  id="word-more-menu"
+                  className="word-more-menu"
+                  role="menu"
+                  aria-label="More actions"
+                  onKeyDown={onMoreMenuKeyDown}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="word-more-item"
+                    onClick={() => { closeMoreToTrigger(); toggleTheme(); }}
+                  >
+                    <EditorIcon name={theme === 'dark' ? 'sun' : 'moon'} /> {theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={compactToolbar}
+                    tabIndex={-1}
+                    className="word-more-item"
+                    title="Compact toolbar — more writing space"
+                    onClick={() => { closeMoreToTrigger(); toggleCompactToolbar(); }}
+                  >
+                    <EditorIcon name="compact" /> Compact toolbar
+                    {compactToolbar && <span className="word-more-check"><EditorIcon name="check" size={14} /></span>}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="word-more-item"
+                    disabled={!canReload}
+                    title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
+                    onClick={() => { closeMoreToTrigger(); if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
+                  >
+                    <EditorIcon name="reload" /> Reload
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="word-more-item"
+                    disabled={exporting || !section}
+                    onClick={() => { closeMoreToTrigger(); void downloadHtml(); }}
+                  >
+                    <EditorIcon name="download" /> {exporting ? 'Exporting…' : 'Download HTML'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <span className="word-appbar-sep" aria-hidden="true" />
+          <div className="word-appbar-group" role="group" aria-label="Save and close">
+            <button
+              type="button"
+              className={`word-save${saveClean ? ' is-clean' : ''}`}
+              disabled={!canSave}
+              onClick={() => void save()}
+              title={saveClean ? 'All changes saved' : 'Save (Ctrl+S)'}
+            >
+              {saving ? 'Saving…' : saveClean ? '✓ Saved' : 'Save'}
+            </button>
+            <button
+              type="button"
+              className="word-abtn word-icon-btn"
+              aria-label="Close editor"
+              title={dirty ? 'Close (unsaved changes)' : 'Close'}
+              onClick={requestClose}
+            >
+              <EditorIcon name="close" size={17} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1129,12 +1336,13 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
         ) : (
           <>
+            {showAlerts && (
             <div className="word-alerts">
               {error ? (
                 <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</div>
               ) : null}
               {draftRestored && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
                   <span>Draft restored{draftSavedAt ? ` (${draftSavedAt})` : ''}.</span>
                   <button type="button" className="font-medium underline" onClick={discardDraft}>Discard draft</button>
                 </div>
@@ -1182,7 +1390,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 </div>
               )}
               {showVersions && (
-                <div ref={versionsPanelRef} className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs">
+                <div ref={versionsPanelRef} className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs" role="region" aria-label="Version history">
                   <div className="mb-1 font-medium text-gray-700">Version history</div>
                   {versions.length === 0 ? (
                     <div className="text-gray-400">No earlier versions yet.</div>
@@ -1277,6 +1485,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 </div>
               )}
             </div>
+            )}
 
             {layoutMode === 'editor' ? (
               <>
@@ -1357,6 +1566,23 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         </span>
       </footer>
     </div>
+    {confirmClose ? (
+      <ConfirmDialog
+        role="alertdialog"
+        title="Close without saving?"
+        description={
+          dirty ? (
+            <>Unsaved changes{draftSavedAt ? ` (draft ${draftSavedAt})` : ''} will be lost. Close the editor anyway?</>
+          ) : (
+            <>Close the editor?</>
+          )
+        }
+        confirmLabel={dirty ? 'Discard and close' : 'Close editor'}
+        variant={dirty ? 'danger' : 'primary'}
+        onConfirm={discardAndClose}
+        onClose={() => setConfirmClose(false)}
+      />
+    ) : null}
     {confirmReload ? (
       <ConfirmDialog
         title="Reload saved version?"
