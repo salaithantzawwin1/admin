@@ -1149,6 +1149,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   ];
   // LIVE is the default view, so it alone does not count as a filter.
   const hasActiveFilter = statusFilter !== 'LIVE' || priorityFilter !== 'ALL' || search.trim() !== '';
+  const hasAnyAnnouncements = (statusCounts?.ALL ?? total) > 0;
 
   return (
     <>
@@ -1161,11 +1162,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         <Button onClick={() => openCreate()} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
 
-      {total === 0 && !hasActiveFilter && (
-        <Empty label={statusFilter === 'LIVE' ? 'No live announcements' : 'No announcements yet'} />
-      )}
-
-      {(total > 0 || hasActiveFilter) && (
+      {(hasActiveFilter || hasAnyAnnouncements) && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
         {statusChips.map((c) => (
               <button
@@ -1214,6 +1211,10 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
               ))}
             </div>
         </div>
+      )}
+
+      {total === 0 && !hasActiveFilter && (
+        <Empty label={statusFilter === 'LIVE' ? 'No live announcements' : 'No announcements yet'} />
       )}
 
       {total === 0 && hasActiveFilter && (
