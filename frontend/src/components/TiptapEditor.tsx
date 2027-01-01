@@ -25,10 +25,10 @@ interface Props {
 
 const SAFE_LINK = /^https?:\/\/[^\s"'<>`]+$/i;
 const WRAP_OPTIONS = [
-  ['left', '◀', 'Float left, text wraps on the right'],
-  ['right', '▶', 'Float right, text wraps on the left'],
-  ['center', '●', 'Centered, no text wrap'],
-  ['none', '■', 'Own row, left aligned, no text wrap'],
+  ['left', 'wrapLeft', 'Float left, text wraps on the right'],
+  ['right', 'wrapRight', 'Float right, text wraps on the left'],
+  ['center', 'wrapCenter', 'Centered, no text wrap'],
+  ['none', 'wrapBlock', 'Own row, left aligned, no text wrap'],
 ] as const;
 
 export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleEn, onImageFile, imageDisabled = false, onCompositionStart, onCompositionEnd }: Props) {
@@ -436,6 +436,20 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   };
   openLinkRef.current = openLinkDialog;
 
+  const insertLinkAction = () => {
+    setInsertMenuOpen(false);
+    openLinkDialog();
+  };
+  const insertTableAction = () => {
+    setInsertMenuOpen(false);
+    editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  };
+  const insertImageAction = () => {
+    if (imageDisabled) return;
+    setInsertMenuOpen(false);
+    imageInputRef.current?.click();
+  };
+
   const applyLink = () => {
     const url = linkUrl.trim();
     if (!SAFE_LINK.test(url)) {
@@ -743,8 +757,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         </div>
         <div className="word-rb-group" role="group" aria-label="Insert">
           <div className="word-rb-insert-wide">
-            {btn(<><EditorIcon name="link" /> Link</>, openLinkDialog, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
-            {btn(<><EditorIcon name="table" /> Table</>, () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), null, 'Insert table')}
+            {btn(<><EditorIcon name="link" /> Link</>, insertLinkAction, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
+            {btn(<><EditorIcon name="table" /> Table</>, insertTableAction, null, 'Insert table')}
             {onImageFile && (
               <label
                 className={`word-tb word-upload-btn${imageDisabled ? ' is-disabled' : ''}`}
@@ -776,7 +790,6 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
               aria-label="Insert"
               aria-haspopup="menu"
               aria-expanded={insertMenuOpen}
-              aria-pressed={insertMenuOpen}
               onClick={() => setInsertMenuOpen((v) => !v)}
             >
               <EditorIcon name="plus" /> Insert <EditorIcon name="chevronDown" size={12} />
@@ -788,7 +801,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                   role="menuitem"
                   className="word-more-item"
                   title="Link add/edit/remove (Ctrl+K)"
-                  onClick={() => { setInsertMenuOpen(false); openLinkDialog(); }}
+                  onClick={insertLinkAction}
                 >
                   <EditorIcon name="link" /> Link
                 </button>
@@ -797,7 +810,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                   role="menuitem"
                   className="word-more-item"
                   title="Insert table"
-                  onClick={() => { setInsertMenuOpen(false); editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); }}
+                  onClick={insertTableAction}
                 >
                   <EditorIcon name="table" /> Table
                 </button>
@@ -808,11 +821,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                     className="word-more-item"
                     disabled={imageDisabled}
                     title={imageDisabled ? 'Screenshot limit reached (20/20) — remove an unused screenshot first' : 'Insert image (paste from clipboard also works)'}
-                    onClick={() => {
-                      if (imageDisabled) return;
-                      setInsertMenuOpen(false);
-                      imageInputRef.current?.click();
-                    }}
+                    onClick={insertImageAction}
                   >
                     <EditorIcon name="image" /> Image
                   </button>
@@ -877,7 +886,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           style={{ left: panelPos.left, top: panelPos.top }}
         >
           <div className="word-float-head">
-            <span>▦ Table</span>
+            <span className="word-float-title"><EditorIcon name="table" /> Table</span>
             <button type="button" aria-label="Close panel" title="Close" onClick={() => setTableClosedAt(selFrom)}>×</button>
           </div>
           <div className="word-float-label">Merge / split cells</div>
@@ -943,7 +952,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           style={{ left: panelPos.left, top: panelPos.top }}
         >
           <div className="word-float-head">
-            <span>🖼 Edit image</span>
+            <span className="word-float-title"><EditorIcon name="image" /> Edit image</span>
             <button
               type="button"
               aria-label="Close panel"
@@ -1035,15 +1044,17 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <div className="word-float-field">
             <span>Text wrap</span>
             <div className="word-wrap-grid" role="group" aria-label="Image placement">
-              {WRAP_OPTIONS.map(([key, label, title]) => (
+              {WRAP_OPTIONS.map(([key, icon, title]) => (
                 <button
                   key={key}
                   type="button"
                   title={title}
+                  aria-label={title}
+                  aria-pressed={imgWrap === key}
                   onClick={() => setImg({ wrap: key })}
                   className={imgWrap === key ? 'is-active' : ''}
                 >
-                  {label}
+                  <EditorIcon name={icon} />
                 </button>
               ))}
             </div>

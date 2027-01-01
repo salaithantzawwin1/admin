@@ -893,6 +893,7 @@ textarea:focus-visible {
   }
 }
 .word-float-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 700; }
+.word-float-title { display: inline-flex; align-items: center; gap: 6px; }
 .word-float-head button {
   width: 24px;
   height: 24px;
@@ -948,6 +949,9 @@ textarea:focus-visible {
 .word-range-row b { min-width: 40px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .word-wrap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .word-wrap-grid button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 30px;
   border: 1px solid var(--w-line);
   border-radius: 7px;

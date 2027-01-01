@@ -334,7 +334,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       if (saved === '1') return true;
       if (saved === '0') return false;
     } catch { /* ignore */ }
-    return window.innerHeight <= 760;
+    return window.matchMedia('(max-height: 760px)').matches;
   });
 
   const toggleCompactToolbar = () => {
@@ -351,7 +351,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       try {
         if (localStorage.getItem(COMPACT_PREF_KEY) !== null) return;
       } catch { /* ignore */ }
-      setCompactToolbar(window.innerHeight <= 760);
+      setCompactToolbar(mq.matches);
     };
     const mq = window.matchMedia('(max-height: 760px)');
     mq.addEventListener('change', onMq);
@@ -416,7 +416,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     document.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     const mq = window.matchMedia('(max-width: 1100px)');
-    const onMq = () => { if (!window.matchMedia('(max-width: 1100px)').matches) setMoreOpen(false); };
+    const onMq = () => { if (!mq.matches) setMoreOpen(false); };
     mq.addEventListener('change', onMq);
     window.addEventListener('resize', onMq);
     const items = moreMenuItems(moreMenuRef.current);
@@ -727,8 +727,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   const onMoreMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Tab') {
-      setMoreOpen(false);
-      moreBtnRef.current?.focus();
+      closeMoreToTrigger();
       return;
     }
     const items = moreMenuItems(e.currentTarget);
@@ -798,6 +797,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     } catch (e) {
       setError((e as Error).message || 'Could not reload the latest version');
     }
+  };
+
+  const requestReload = () => {
+    if (dirty || conflict) setConfirmReload(true);
+    else void reloadLatest();
   };
 
   const startOverwrite = async () => {
@@ -1134,7 +1138,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               type="button"
               className="word-abtn word-abtn-collapse word-appbar-secondary"
               disabled={!canReload}
-              onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
+              onClick={requestReload}
               aria-label="Reload last saved"
               title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
             >
@@ -1233,7 +1237,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                     className="word-more-item"
                     disabled={!canReload}
                     title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
-                    onClick={() => { closeMoreToTrigger(); if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
+                    onClick={() => { closeMoreToTrigger(); requestReload(); }}
                   >
                     <EditorIcon name="reload" /> Reload
                   </button>

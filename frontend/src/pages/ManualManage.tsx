@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -71,6 +71,13 @@ const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare
 const titleOf = (r: Row) => r.titleMm || r.titleEn;
 const feedbackTotal = (r: Row) => (r.feedbackHelpful ?? 0) + (r.feedbackNotHelpful ?? 0);
 
+type ManageTab = 'pages' | 'reminders' | 'insights';
+const MANAGE_TABS: { key: ManageTab; label: string }[] = [
+  { key: 'pages', label: 'Pages' },
+  { key: 'reminders', label: 'Review reminders' },
+  { key: 'insights', label: 'Manual insights' },
+];
+
 
 /** "Full Name (username)" when both are known, else whichever exists. */
 const reporterLabel = (f: FeedbackRow): string =>
@@ -79,6 +86,10 @@ const reporterLabel = (f: FeedbackRow): string =>
     : f.fullName || f.username || 'Unknown user';
 
 export default function ManualManage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: ManageTab = tabParam === 'reminders' || tabParam === 'insights' ? tabParam : 'pages';
+  const tabRefs = useRef<Record<ManageTab, HTMLButtonElement | null>>({ pages: null, reminders: null, insights: null });
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -86,10 +97,8 @@ export default function ManualManage() {
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale' | 'never' | 'old'>('all');
   const [sortMode, setSortMode] = useState<'order' | 'oldest' | 'newest'>('order');
-  const [remindersOpen, setRemindersOpen] = useState(true);
   const [insights, setInsights] = useState<Insights | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(true);
-  const [insightsOpen, setInsightsOpen] = useState(true);
   const [menu, setMenu] = useState<{ row: Row; siblings: Row[]; x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -246,6 +255,36 @@ export default function ManualManage() {
   const clearFilters = () => {
     setQ('');
     setStatusFilter('all');
+  };
+
+  const setActiveTab = (tab: ManageTab) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (tab === 'pages') next.delete('tab');
+      else next.set('tab', tab);
+      return next;
+    }, { replace: true });
+  };
+
+  const onTabListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const order: ManageTab[] = ['pages', 'reminders', 'insights'];
+    const idx = order.indexOf(activeTab);
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % order.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + order.length) % order.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = order.length - 1;
+    else return;
+    e.preventDefault();
+    const next = order[nextIdx];
+    setActiveTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  const showStalePages = () => {
+    setStatusFilter('stale');
+    setActiveTab('pages');
+    requestAnimationFrame(() => tabRefs.current.pages?.focus());
   };
 
   const openAdd = (parentId: string | null) => {
@@ -557,6 +596,8 @@ export default function ManualManage() {
     );
   };
 
+  const issueCount = rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0);
+
   return (
     <div>
       <PageHeader
@@ -565,7 +606,7 @@ export default function ManualManage() {
         actions={
           <>
             <Button variant="ghost" onClick={openInbox} title="Issues reported across all pages">
-              💬 Issues{rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0) > 0 ? ` (${rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0)})` : ''}
+              💬 Issues{issueCount > 0 ? ` (${issueCount})` : ''}
             </Button>
             <Link to="/manual">
               <Button variant="ghost">📖 Open manual</Button>
@@ -577,6 +618,35 @@ export default function ManualManage() {
 
       {error && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
+      <div className="mb-3 flex flex-wrap items-center gap-1 border-b border-gray-200" role="tablist" aria-label="Manual manage sections" onKeyDown={onTabListKeyDown}>
+        {MANAGE_TABS.map((tab) => {
+          const selected = activeTab === tab.key;
+          const count = tab.key === 'reminders' ? needReview.length : tab.key === 'insights' ? issueCount : null;
+          return (
+            <button
+              key={tab.key}
+              ref={(el) => { tabRefs.current[tab.key] = el; }}
+              id={`manage-tab-${tab.key}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`manage-panel-${tab.key}`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setActiveTab(tab.key)}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 border-b-2 px-3 py-1.5 text-sm font-medium transition-colors ${selected ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+            >
+              {tab.label}
+              {count !== null && (tab.key === 'reminders' || count > 0) && (
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${tab.key === 'reminders' ? (count > 0 ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600') : 'bg-red-50 text-red-700'}`}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <section id="manage-panel-pages" role="tabpanel" aria-labelledby="manage-tab-pages" hidden={activeTab !== 'pages'}>
       {!loading && chapters.length > 0 && (
         <Card className="mb-3 p-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -631,193 +701,6 @@ export default function ManualManage() {
           </div>
         </Card>
       )}
-
-      {!loading && chapters.length > 0 && (
-        <Card className="mb-3 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-sm font-semibold text-gray-900">Review reminders</div>
-              <div className="text-xs text-gray-500">
-                မစစ်ရသေးပါ {neverChecked.length} · ၆ လကျော်ပြီ {oldChecked.length} — စုစုပေါင်း {needReview.length}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {needReview.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter('stale')}
-                  className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                >
-                  စစ်ဆေးရန်လိုသောစာမျက်နှာများ
-                </button>
-              )}
-              <button
-                type="button"
-                aria-expanded={remindersOpen}
-                onClick={() => setRemindersOpen((v) => !v)}
-                className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
-              >
-                {remindersOpen ? '▲ ဖျောက်' : '▼ ကြည့်ရန်'}
-              </button>
-            </div>
-          </div>
-          {remindersOpen && (
-            needReview.length === 0 ? (
-              <div className="mt-2 text-xs text-gray-500">အားလုံး စစ်ဆေးပြီးပါပြီ။</div>
-            ) : (
-              <ul className="mt-2 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-100">
-                {needReview.map((row) => (
-                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="text-sm text-gray-800">
-                        {titleOf(row)}
-                        <span className="ml-2 text-xs text-gray-400">{rowPath(row)}</span>
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        {row.lastCheckedAt
-                          ? `နောက်ဆုံး စစ်ဆေးချိန် — ${fmtDateTime(row.lastCheckedAt)}${isOld(row.lastCheckedAt) ? ' (၆ လ ကျော်ပြီ)' : ''}`
-                          : 'မစစ်ရသေးပါ'}
-                        {row.lastCheckedByName ? ` · ${row.lastCheckedByName}` : ''}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditing(row.slug)}
-                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void markChecked(row)}
-                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                      >
-                        ✓ Mark reviewed
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )
-          )}
-        </Card>
-      )}
-
-      <Card className="mb-3 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-sm font-semibold text-gray-900">Manual insights</div>
-            <div className="text-xs text-gray-500">
-              အများဆုံးကြည့်တဲ့ စာမျက်နှာ · 0 result ရှာမှု · feedback status
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={loadInsights}
-              disabled={insightsLoading}
-              className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-            >
-              {insightsLoading ? 'Loading…' : '↻ Refresh'}
-            </button>
-            <button
-              type="button"
-              aria-expanded={insightsOpen}
-              onClick={() => setInsightsOpen((v) => !v)}
-              className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
-            >
-              {insightsOpen ? '▲ ဖျောက်' : '▼ ကြည့်ရန်'}
-            </button>
-          </div>
-        </div>
-        {insightsOpen && (
-          insightsLoading && !insights ? (
-            <div className="mt-2 text-xs text-gray-400">Loading insights…</div>
-          ) : !insights ? (
-            <div className="mt-2 text-xs text-gray-400">Insights မရနိုင်ပါ။ Again စမ်းကြည့်ပါ။</div>
-          ) : (
-            <div className="mt-3 grid gap-3 lg:grid-cols-3">
-              <div className="rounded-lg border border-gray-100 p-2.5">
-                <div className="mb-1.5 text-xs font-semibold text-gray-700">အများဆုံးကြည့်တဲ့ စာမျက်နှာ</div>
-                {insights.topViewed.length === 0 ? (
-                  <div className="text-xs text-gray-400">No page views recorded yet.</div>
-                ) : (
-                  <ol className="space-y-1">
-                    {insights.topViewed.map((v, i) => (
-                      <li key={v.slug} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="min-w-0 truncate">
-                          <span className="mr-1 text-gray-400">{i + 1}.</span>
-                          <Link to={`/manual/${v.slug}`} className="text-blue-700 hover:underline">
-                            {v.titleMm || v.titleEn}
-                          </Link>
-                          {v.status !== 'PUBLISHED' && <span className="ml-1 text-gray-400">(draft)</span>}
-                        </span>
-                        <span className="shrink-0 font-medium text-gray-600">{v.views}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-              <div className="rounded-lg border border-gray-100 p-2.5">
-                <div className="mb-1.5 text-xs font-semibold text-gray-700">0 result ရှာမှုများ</div>
-                {insights.zeroResultSearches.length === 0 ? (
-                  <div className="text-xs text-gray-400">No zero-result searches yet.</div>
-                ) : (
-                  <ul className="space-y-1">
-                    {insights.zeroResultSearches.map((s) => (
-                      <li key={s.query} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="min-w-0 truncate text-gray-700">“{s.query}”</span>
-                        <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-700">× {s.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="mt-1.5 text-[11px] text-gray-400">Recent searches logged: {insights.searchesTotal}</div>
-              </div>
-              <div className="rounded-lg border border-gray-100 p-2.5">
-                <div className="mb-1.5 text-xs font-semibold text-gray-700">Feedback status</div>
-                <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
-                  <span>👍 {insights.feedback.helpful}</span>
-                  <span>👎 {insights.feedback.notHelpful}</span>
-                  <span>💬 comments {insights.feedback.comments}</span>
-                </div>
-                {insights.feedback.issuePages.length === 0 ? (
-                  <div className="text-xs text-gray-400">No feedback on pages yet.</div>
-                ) : (
-                  <ul className="space-y-1">
-                    {insights.feedback.issuePages.map((p) => {
-                      const row = rows.find((r) => r.slug === p.slug);
-                      const badgeClass =
-                        p.status === 'Needs attention'
-                          ? 'bg-red-50 text-red-700'
-                          : p.status === 'Helpful'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-gray-100 text-gray-600';
-                      return (
-                        <li key={p.slug} className="flex items-center justify-between gap-2 text-xs">
-                          <span className="min-w-0 truncate">
-                            {row ? (
-                              <button type="button" onClick={() => openFeedback(row)} className="text-left text-blue-700 hover:underline">
-                                {p.titleMm || p.titleEn}
-                              </button>
-                            ) : (
-                              <span className="text-gray-700">{p.titleMm || p.titleEn}</span>
-                            )}
-                            <span className="ml-1 text-gray-400">👍{p.helpful} 👎{p.notHelpful}</span>
-                          </span>
-                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeClass}`}>{p.status}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </div>
-          )
-        )}
-      </Card>
 
       {loading ? (
         <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
@@ -907,6 +790,184 @@ export default function ManualManage() {
           })}
         </div>
       )}
+      </section>
+
+      <section id="manage-panel-reminders" role="tabpanel" aria-labelledby="manage-tab-reminders" hidden={activeTab !== 'reminders'}>
+        <Card className="p-3">
+          {loading ? (
+            <div className="py-6 text-center text-sm text-gray-400">Loading…</div>
+          ) : chapters.length === 0 ? (
+            <div className="text-xs text-gray-500">No manual pages yet. Add a chapter on the Pages tab.</div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-gray-900">Review reminders</div>
+                  <div className="text-xs text-gray-500">
+                    မစစ်ရသေးပါ {neverChecked.length} · ၆ လကျော်ပြီ {oldChecked.length} — စုစုပေါင်း {needReview.length}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {needReview.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={showStalePages}
+                      className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                    >
+                      စစ်ဆေးရန်လိုသောစာမျက်နှာများ
+                    </button>
+                  )}
+                </div>
+              </div>
+              {needReview.length === 0 ? (
+                <div className="mt-2 text-xs text-gray-500">အားလုံး စစ်ဆေးပြီးပါပြီ။</div>
+              ) : (
+                <ul className="mt-2 max-h-[60vh] divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-100">
+                {needReview.map((row) => (
+                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-sm text-gray-800">
+                        {titleOf(row)}
+                        <span className="ml-2 text-xs text-gray-400">{rowPath(row)}</span>
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {row.lastCheckedAt
+                          ? `နောက်ဆုံး စစ်ဆေးချိန် — ${fmtDateTime(row.lastCheckedAt)}${isOld(row.lastCheckedAt) ? ' (၆ လ ကျော်ပြီ)' : ''}`
+                          : 'မစစ်ရသေးပါ'}
+                        {row.lastCheckedByName ? ` · ${row.lastCheckedByName}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditing(row.slug)}
+                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void markChecked(row)}
+                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        ✓ Mark reviewed
+                      </button>
+                    </div>
+                  </li>
+                ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Card>
+      </section>
+
+      <section id="manage-panel-insights" role="tabpanel" aria-labelledby="manage-tab-insights" hidden={activeTab !== 'insights'}>
+        <Card className="p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-gray-900">Manual insights</div>
+            <div className="text-xs text-gray-500">
+              အများဆုံးကြည့်တဲ့ စာမျက်နှာ · 0 result ရှာမှု · feedback status
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadInsights}
+              disabled={insightsLoading}
+              className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+            >
+              {insightsLoading ? 'Loading…' : '↻ Refresh'}
+            </button>
+          </div>
+        </div>
+        {insightsLoading && !insights ? (
+            <div className="mt-2 text-xs text-gray-400">Loading insights…</div>
+          ) : !insights ? (
+            <div className="mt-2 text-xs text-gray-400">Insights မရနိုင်ပါ။ Again စမ်းကြည့်ပါ။</div>
+          ) : (
+            <div className="mt-3 grid gap-3 lg:grid-cols-3">
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">အများဆုံးကြည့်တဲ့ စာမျက်နှာ</div>
+                {insights.topViewed.length === 0 ? (
+                  <div className="text-xs text-gray-400">No page views recorded yet.</div>
+                ) : (
+                  <ol className="space-y-1">
+                    {insights.topViewed.map((v, i) => (
+                      <li key={v.slug} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate">
+                          <span className="mr-1 text-gray-400">{i + 1}.</span>
+                          <Link to={`/manual/${v.slug}`} className="text-blue-700 hover:underline">
+                            {v.titleMm || v.titleEn}
+                          </Link>
+                          {v.status !== 'PUBLISHED' && <span className="ml-1 text-gray-400">(draft)</span>}
+                        </span>
+                        <span className="shrink-0 font-medium text-gray-600">{v.views}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">0 result ရှာမှုများ</div>
+                {insights.zeroResultSearches.length === 0 ? (
+                  <div className="text-xs text-gray-400">No zero-result searches yet.</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {insights.zeroResultSearches.map((s) => (
+                      <li key={s.query} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate text-gray-700">“{s.query}”</span>
+                        <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-700">× {s.count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-1.5 text-[11px] text-gray-400">Recent searches logged: {insights.searchesTotal}</div>
+              </div>
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">Feedback status</div>
+                <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+                  <span>👍 {insights.feedback.helpful}</span>
+                  <span>👎 {insights.feedback.notHelpful}</span>
+                  <span>💬 comments {insights.feedback.comments}</span>
+                </div>
+                {insights.feedback.issuePages.length === 0 ? (
+                  <div className="text-xs text-gray-400">No feedback on pages yet.</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {insights.feedback.issuePages.map((p) => {
+                      const row = rows.find((r) => r.slug === p.slug);
+                      const badgeClass =
+                        p.status === 'Needs attention'
+                          ? 'bg-red-50 text-red-700'
+                          : p.status === 'Helpful'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-gray-100 text-gray-600';
+                      return (
+                        <li key={p.slug} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate">
+                            {row ? (
+                              <button type="button" onClick={() => openFeedback(row)} className="text-left text-blue-700 hover:underline">
+                                {p.titleMm || p.titleEn}
+                              </button>
+                            ) : (
+                              <span className="text-gray-700">{p.titleMm || p.titleEn}</span>
+                            )}
+                            <span className="ml-1 text-gray-400">👍{p.helpful} 👎{p.notHelpful}</span>
+                          </span>
+                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeClass}`}>{p.status}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+        )}
+        </Card>
+      </section>
 
       {moving && (
         <Modal

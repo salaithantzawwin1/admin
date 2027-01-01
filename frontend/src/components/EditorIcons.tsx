@@ -23,7 +23,11 @@ export type EditorIconName =
   | 'plus'
   | 'chevronDown'
   | 'compact'
-  | 'check';
+  | 'check'
+  | 'wrapLeft'
+  | 'wrapRight'
+  | 'wrapCenter'
+  | 'wrapBlock';
 
 /**
  * One small stroke-icon set for the editor top bar and ribbon. Stroke-based
@@ -223,6 +227,34 @@ export function EditorIcon({ name, size = 16 }: { name: EditorIconName; size?: n
       return (
         <svg {...common}>
           <path d="M5 12.5l4.5 4.5L19 7" />
+        </svg>
+      );
+    case 'wrapLeft':
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="8" height="8" rx="1.5" />
+          <path d="M14 6h7M14 10h7M14 14h7M4 18h16" />
+        </svg>
+      );
+    case 'wrapRight':
+      return (
+        <svg {...common}>
+          <rect x="13" y="5" width="8" height="8" rx="1.5" />
+          <path d="M3 6h6M3 10h6M3 14h6M4 18h16" />
+        </svg>
+      );
+    case 'wrapCenter':
+      return (
+        <svg {...common}>
+          <rect x="8" y="3" width="8" height="7" rx="1.5" />
+          <path d="M4 14h16M4 18h16" />
+        </svg>
+      );
+    case 'wrapBlock':
+      return (
+        <svg {...common}>
+          <rect x="3" y="3" width="11" height="7" rx="1.5" />
+          <path d="M4 14h16M4 18h11" />
         </svg>
       );
   }

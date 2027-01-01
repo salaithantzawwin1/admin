@@ -225,6 +225,7 @@ Priority rules: **P1** = high reader/editor value and low risk; **P2** = content
 | P1 | Image alt text and caption field in the editor (with alt prompt on upload) | Alt text helps screen readers, image search and low-bandwidth users. Captions keep the photo context after content is moved to another page. |
 | P2 | Small reader polish: fix the sidebar rail top 14px sliding behind the app bar at page bottom; revisit TOC card max-height so the sticky card can use more of the 66px free space at 700px height | Removes two visible rough edges from the recent sticky work. Low risk and quick to verify at 700px and 768px. |
 | P2 | Stale-page review workflow: Manage filter/sort by "stale / never reviewed / older than N months", show last reviewer, and add a reminder list | A manual loses trust when steps are out of date. A simple dashboard shows which pages need review first, and who checked them last. |
+| P2 | Split Review reminders and Manual insights into separate tabs in Manual Manage (Pages / Review reminders / Manual insights), with count badges — implemented in section 26 | Both cards are open by default and push the chapter/page tree below the fold. Separate tabs give each workflow room and keep counts visible. |
 | P2 | Print / PDF check and fix: page breaks, keep image with caption, repeat table headers, page numbers and footer | Print and PDF are main uses of a user manual. Small CSS print rules prevent broken photos, split tables and missing page numbers. |
 | P2 | Dock the Edit image panel as a side drawer/column on desktop, and close it on outside click | The floating panel can still cover nearby photos on crowded pages. Docking keeps all content visible while editing and avoids missed clicks. |
 | P3 | "Copy link to this heading" button (deep link per heading) | Readers can share one exact step instead of telling a colleague to scroll. Low effort if headings already have ids for the TOC jump. |
@@ -600,7 +601,7 @@ Tested the full 20/20 screenshot limit on Testing `/manual/back-to-head-office` 
 - **760×700:** wide Insert `none`; ribbon 80px (2 rows), no ribbon/page overflow; Insert group `8–94`, Help `97–133` on row 2; menu opened with rect `557–727 × 162–276` inside 760px viewport, items Link / Table / Image; Escape closed; clean editor closed directly.
 - **Server state after tests:** page attachments 7 (baseline), `zz-%` rows 0, uploads folder 89 files (baseline); no test data left.
 - **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
-- **Section 12.4 status:** High (section 13), Medium (sections 15/17), Low (sections 16/19) all complete; compact-height toolbar option follow-up added in section 21; sections 20 and 22 record fresh-eyes reviews and cleanup. Changed files (uncommitted, commit/push not requested): `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/components/ConfirmDialog.tsx`, this plan doc.
+- **Section 12.4 status:** High (section 13), Medium (sections 15/17), Low (sections 16/19) all complete; compact-height toolbar option follow-up added in section 21; sections 20, 22 and 23 record fresh-eyes reviews and cleanup. Changed files (uncommitted, commit/push not requested): `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/components/ConfirmDialog.tsx`, this plan doc.
 
 ## 20. Fresh-eyes review — Section 12.4 Medium changes (dirty Close confirm, ≤1100px More menu, empty alerts gap)
 
@@ -674,3 +675,101 @@ Reviewed `ManualEditor.tsx`, `TiptapEditor.tsx`, `EditorIcons.tsx`, and `index.c
 - **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); no page saves from tests. Clean editor closed (no dialog), preference key absent, viewport left at 1366×700 on reader page.
 - **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing build `e973b7b` (working tree); Production `:80` untouched (`513aac2`).
 - **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/components/ConfirmDialog.tsx`, this plan doc.
+
+## 23. Fresh-eyes review — Section 15–19 deduplication and cleanup (Testing :8030)
+
+Reviewed the committed Section 15–19 editor UI work (`781da97`) for unneeded code and duplicate branches. Removed duplicated handlers/threshold checks in `ManualEditor.tsx` and `TiptapEditor.tsx`; no behavior change intended. No backend/DB change. Production `:80` untouched (`513aac2`); this pass is uncommitted (no commit/push requested).
+
+### 23.1 Cleanup
+
+- **Compact viewport threshold:** initial compact state now uses `window.matchMedia('(max-height: 760px)').matches`, and the effect callback uses the existing `mq.matches` instead of repeating `window.innerHeight <= 760`. Same threshold as before, one source of truth.
+- **More menu resize handler:** `onMq` now uses the existing `mq.matches` from `matchMedia('(max-width: 1100px)')` instead of calling `window.matchMedia` again on every resize.
+- **Reload branch deduplicated:** added `requestReload()` (`if (dirty || conflict) setConfirmReload(true); else void reloadLatest();`) and used it for both the top-bar Reload button and the More menu Reload item.
+- **More menu Tab handler:** now calls the existing `closeMoreToTrigger()` instead of repeating `setMoreOpen(false); moreBtnRef.current?.focus();`.
+- **Insert actions deduplicated in `TiptapEditor.tsx`:** added `insertLinkAction()`, `insertTableAction()` and `insertImageAction()` and used them for both the wide ribbon buttons (Link/Table) and the compact Insert dropdown items (Link/Table/Image). Removed duplicate inline table-insert chain and duplicate Link/Image handlers.
+- **Removed redundant `aria-pressed={insertMenuOpen}` on the Insert trigger.** A menu button with `aria-haspopup="menu"` + `aria-expanded` does not need a pressed state; this now matches the More menu trigger.
+- **Audits:** all `.word-*` CSS classes still match component usage (no unused classes; the pre-existing `word-counts` footer class has no CSS rule and was not touched); all 25 `EditorIcons` cases remain used; no leftover `discardArmed`/dead branches.
+
+### 23.2 Verification (Testing :8030)
+
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Deployed build shows Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **1366×700 compact mode (fresh, pref null):** compact true, appbar 46px. Toggle off → compact false, appbar 54px, pref `0`; toggle on → compact true, appbar 46px, pref `1`. Cleared preference; after dispatching `resize` at 1366×900 → compact false, appbar 54px, `mq.matches=false`; back at 1366×700 after `resize` → compact true, appbar 46px, pref null. (Preview resize does not emit native window events, so `resize` was dispatched manually as in earlier sections.)
+- **Dirty Reload dedupe (1366×700):** title edit made Save `Save` enabled and Reload enabled; top-bar Reload opened dialog title `Reload saved version?`; Escape closed it, dirty state stayed. At 1000×700 More menu had all four items enabled (Reload now enabled): clicking menu Reload opened the same dialog, menu closed, initial focus `Cancel`; Escape closed dialog and focus returned to `More actions`. More menu Tab synthetic closed menu and focused `More actions`. Close editor opened alertdialog `Close without saving?`; `Discard and close` closed editor, draft keys `[]`.
+- **820×700 Insert dropdown dedupe:** compact ribbon 75px, no overflow; Insert trigger `aria-label="Insert"`, `aria-haspopup="menu"`, `aria-expanded=false`, no `aria-pressed` attribute. Opened menu inside viewport with items Link / Table / Image. Link → opened `Add link` dialog with focus on `Link URL`, Insert menu closed; Escape closed dialog. Table → inserted one `.ProseMirror table`, menu closed. Image (wrapped `HTMLInputElement.prototype.click` spy) → file input click count 1, menu closed. Closed dirty editor via `Close without saving?` → `Discard and close`; editor closed, draft keys `[]`, no page save.
+- **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); preference key null; viewport left at 1366×700 on reader page.
+- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, this plan doc. `781da97` remains HEAD; unrelated untracked files and `frontend/tsconfig.tsbuildinfo` remain unstaged.
+
+## 24. UI proposal — separate tabs for Review reminders and Manual insights (not implemented)
+
+Idea raised: give **Review reminders** and **Manual insights** each a separate tab in Manual Manage instead of stacking both cards on the Pages screen.
+
+### 24.1 Recommendation
+
+**Agree — separate tabs are a better fit now.** In `frontend/src/pages/ManualManage.tsx`, the page currently shows the search/filter card, the Review reminders card (`remindersOpen` defaults to `true`), the Manual insights card (`insightsOpen` defaults to `true`), and only then the chapter/page tree. On a 1366×700 screen both open cards push the page list below the fold, and the two cards serve different jobs: reminders are a maintenance queue; insights are reading/content feedback.
+
+Recommended structure: **3 tabs** at the top of Manual Manage:
+
+- **Pages** (default): search, status filter chips, sort select and the chapter/page tree (current behavior unchanged).
+- **Review reminders** (tab badge: `needReview.length`): counts (`မစစ်ရသေးပါ` / `၆ လကျော်ပြီ` / total), oldest-first list with `Edit` and `✓ Mark reviewed`. The existing `စစ်ဆေးရန်လိုသောစာမျက်နှာများ` action can stay as a shortcut that opens the Pages tab with the `stale` filter already set.
+- **Manual insights** (optional badge: feedback issue count): Refresh + the three columns (top viewed pages, zero-result searches, feedback status); clicking a page still opens its feedback modal.
+
+Details that make the tabs work well:
+
+- Put counts in the tab labels so users still see pending work without opening the tab.
+- Use accessible tabs: `role="tablist"` / `role="tab"` / `aria-selected`, with Left/Right arrow key support and `role="tabpanel"` for content.
+- Keep the active tab in the URL query (for example `?tab=pages|reminders|insights`) so refresh/back keeps context; optional but low cost.
+- Smaller alternative: two top-level tabs only (`Pages` + `Review & insights` with sub-tabs) if the team prefers fewer top-level tabs. With both cards open by default, three tabs are cleaner and easier to scan on laptop screens.
+
+### 24.2 Scope and next step
+
+- **Implemented on Testing `:8030` — see section 26** (originally recorded as a proposal; no backend/DB change; Production `:80` untouched).
+- If approved: edit `frontend/src/pages/ManualManage.tsx` only (move the existing cards' markup into tab panels and keep existing API calls/handlers), then verify on Testing `:8030` at 1366×700 and 375px: tab wrapping, keyboard/focus, aria roles, reminder count + Mark reviewed, insights Refresh, and the shortcut to filtered Pages.
+
+## 25. Image/table panel headings and image wrap buttons — glyphs replaced with EditorIcons SVG (Testing :8030)
+
+Replaced the remaining glyphs `🖼`, `▦` and `◀ ▶ ● ■` in the Tiptap image/table floating panels with the shared EditorIcons SVG set. No backend/DB change. Production `:80` untouched (`513aac2`).
+
+### 25.1 Implemented
+
+- **`EditorIcons.tsx`:** added four wrap-direction icons (`wrapLeft`, `wrapRight`, `wrapCenter`, `wrapBlock`) showing a small image block with text lines (left/right float, centered image, own-row block). Icon set now has 29 icons.
+- **`TiptapEditor.tsx`:**
+  - `WRAP_OPTIONS` now carries icon names (`wrapLeft`, `wrapRight`, `wrapCenter`, `wrapBlock`) instead of glyphs. Each wrap button renders `<EditorIcon name={icon} />`, and now has `aria-label={title}` and `aria-pressed={imgWrap === key}` (previous buttons had only `title`).
+  - Image panel heading uses `<EditorIcon name="image" /> Edit image`; Table panel heading uses `<EditorIcon name="table" /> Table`; both wrapped in `.word-float-title` so the icon and text align.
+  - Grep confirms no `🖼`, `▦`, `◀`, `▶`, `●`, `■` characters remain in `TiptapEditor.tsx`.
+- **`index.css`:** added `.word-float-title { display: inline-flex; align-items: center; gap: 6px; }`; `.word-wrap-grid button` is now inline-flex and centers its SVG.
+
+### 25.2 Verification (Testing :8030, 1366×700)
+
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **Image panel (clicked first image in editor):** panel `.word-photo` rect `1056–1344 × 115–688` inside viewport; heading `.word-float-title` text `Edit image`, 1 SVG icon, no glyph; heading rect `1069–1156 × 130–150`. Wrap buttons 4: each `63×30`, text empty, 1 SVG icon each, `title` + `aria-label` = `Float left, text wraps on the right` / `Float right, text wraps on the left` / `Centered, no text wrap` / `Own row, left aligned, no text wrap`. Initial state: Float left `is-active`, `aria-pressed=true`; clicked Float right → it became `is-active` with `aria-pressed=true` and the other three `aria-pressed=false`.
+- **Table panel:** clicked ribbon Insert table → 1 `.ProseMirror table`; panel `.word-table-panel` rect `215–491 × 264–634` inside viewport; heading `.word-float-title` text `Table`, 1 SVG icon (stroke inherits `rgb(31, 41, 55)`), no glyph; heading rect `228–282 × 279–299`.
+- **Close/cleanup:** dirty close opened `Close without saving?` alertdialog; `Discard and close` closed editor; draft keys `[]`; no page save.
+- **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); preference key null; viewport left at 1366×700 on reader page.
+- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx` (section 23 dedupe), `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc. `781da97` remains HEAD.
+
+## 26. Manual Manage tabs — Pages / Review reminders / Manual insights implemented (Testing :8030)
+
+Implemented section 24 on Testing `:8030`: Review reminders and Manual insights are separate tabs, with Pages as the default. No backend/DB change. Production `:80` untouched (`513aac2`).
+
+### 26.1 Implemented (`frontend/src/pages/ManualManage.tsx`)
+
+- **URL-backed tabs** with `useSearchParams`: `?tab=reminders` or `?tab=insights`; no `tab` param means Pages. Switching uses `replace` so history stays clean; unknown values fall back to Pages. Existing query params are preserved.
+- **Accessible tabs:** `role="tablist"` (`aria-label="Manual manage sections"`) with three `role="tab"` buttons (`manage-tab-pages|reminders|insights`, `aria-selected`, `aria-controls`, roving `tabIndex` 0/-1). ArrowLeft/ArrowRight wrap, Home and End move selection and focus. Each panel is a `role="tabpanel"` section (`manage-panel-*`, `aria-labelledby`) with `hidden` when inactive.
+- **Tab badges:** Review reminders shows `needReview.length` (amber when >0, gray when 0; 16 on Testing); Manual insights shows feedback issue count (red) only when >0 (1 on Testing). Deduplicated the issue count calculation that was repeated in the PageHeader Issues button; both use `issueCount`.
+- **Pages panel:** search/filter/sort card, loading/empty states and chapter/page tree moved into the Pages panel. New `showStalePages()` switches to Pages, sets the `stale` filter and focuses the Pages tab; bound to the `စစ်ဆေးရန်လိုသောစာမျက်နှာများ` shortcut in Review reminders.
+- **Review reminders panel:** summary counts + oldest-first list with `Edit` / `✓ Mark reviewed`; added loading and no-pages messages; removed the redundant collapse toggle (`remindersOpen` state) since the tab itself now shows/hides the list; list max height changed to `max-h-[60vh]`.
+- **Manual insights panel:** Refresh + three columns wrapped in panel; removed the collapse toggle (`insightsOpen` state). Feedback modal links, page links, loading and error states are unchanged.
+- Other modals and actions (Edit, + New chapter, feedback inbox, move/add/delete, Issues inbox) remain outside the panels and unchanged.
+
+### 26.2 Verification (Testing :8030)
+
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **1366×700 default (`/manual/manage`):** PageHeader `Manual Pages`; tablist label `Manual manage sections`; 3 tabs: Pages (selected `true`, tabIndex 0), Review reminders (`16`), Manual insights (`1`); all `aria-controls` point to existing panels; only `manage-panel-pages` is visible; Pages panel rect height 1763px at top 214px, chapter tree directly under filters. Screenshot of Pages tab looked correct.
+- **Review reminders click:** URL gained `tab=reminders`; only `manage-panel-reminders` visible; 16 list items, 16 `Edit` + 16 `✓ Mark reviewed` buttons; summary `မစစ်ရသေးပါ 16 · ၆ လကျော်ပြီ 0 — စုစုပေါင်း 16`; shortcut button present; collapse button gone. Screenshot looked correct.
+- **Manual insights click:** URL `tab=insights`; only `manage-panel-insights` visible; three column headings (`အများဆုံးကြည့်တဲ့ စာမျက်နှာ`, `0 result ရှာမှုများ`, `Feedback status`); only `↻ Refresh` action; content loaded.
+- **Keyboard:** from insights ArrowLeft → reminders selected + focused, URL `tab=reminders`; Home → Pages selected + focused, tab param removed; ArrowRight → reminders; End → insights; ArrowRight from insights wraps → Pages. Focus, selection, URL and visible panel followed every step.
+- **Shortcut:** in reminders clicked `စစ်ဆေးရန်လိုသောစာမျက်နှာများ` → Pages selected + focused, URL tab param removed, status filter `Stale` `aria-pressed=true`, 10 chapter cards shown for stale pages.
+- **Deep link + Refresh:** fresh load `/manual/manage?cb=tab2&tab=insights` → insights selected and visible; clicking Refresh completed and returned to `↻ Refresh` with 3 columns and 7 top-viewed rows.
+- **375×700:** no page horizontal overflow; tablist wraps into 2 rows (height 81px) with all tabs inside viewport (Pages `12–73`, Review reminders `77–241`, Manual insights `12–159` on row 2); each panel 341px wide with no horizontal overflow; insights grid is a single 315px column; reminders panel no overflow and `Edit` / `✓ Mark reviewed` buttons inside viewport.
+- **Not done / cleanup:** did not click `✓ Mark reviewed` in this pass to keep Testing DB unchanged (buttons present and enabled; 16); baseline page attachments 7, `zz-%` 0, uploads 89; viewport restored to 1366×700; left on default Pages tab with clean URL (`/manual/manage?cb=tab2`).
+- **Changed files (uncommitted; commit/push not requested):** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc. `781da97` remains HEAD.
