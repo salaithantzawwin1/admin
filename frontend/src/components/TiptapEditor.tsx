@@ -370,23 +370,17 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     placePanelRef.current = place;
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    editor.on('update', place);
+    // The image panel must stay put while the picture is resized, so it does
+    // not chase the image edge on every width/height tick. Reposition it only
+    // when the selection or the window changes.
+    if (!showImagePanel) editor.on('update', place);
     editor.on('selectionUpdate', place);
-    let ro: ResizeObserver | null = null;
-    try {
-      if (showImagePanel) {
-        const node = editor.view.nodeDOM(editor.state.selection.from);
-        const el = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
-        if (el) { ro = new ResizeObserver(place); ro.observe(el); }
-      }
-    } catch { ro = null; }
     return () => {
       placePanelRef.current = null;
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
-      editor.off('update', place);
+      if (!showImagePanel) editor.off('update', place);
       editor.off('selectionUpdate', place);
-      ro?.disconnect();
     };
   }, [editor, showImagePanel, tableOpen, selFrom]);
 
@@ -503,7 +497,6 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       const next = pendingPreviewWidthRef.current;
       if (next == null) return;
       paintImageWidth(next);
-      placePanelRef.current?.();
     });
   };
   const commitImageWidth = (pctParam?: number) => {
@@ -547,7 +540,6 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       const next = pendingPreviewHeightRef.current;
       if (next == null) return;
       paintImageHeight(next);
-      placePanelRef.current?.();
     });
   };
   const commitImageHeight = (rawParam?: string, fromBlur = false) => {
