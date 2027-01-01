@@ -1,9 +1,9 @@
 # Announcements — Read Stats Redesign and Optional Acknowledgement for Normal Notices
 
 Date: 2027-01-01 (UTC)
-Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`)
-Production `:80`: **not touched** (no build, deploy, DB change, or config change).
-Status: Implemented in the `/opt/admin` working tree, deployed to Testing, verified with temporary fixtures, and fixtures cleaned. **Changes are not committed/pushed yet.**
+Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`), then **Production `:80`** (`http://192.168.100.117/`) on 2027-01-01.
+Production `:80`: **deployed from commit `e3f014d`** (see Section 5.1); no schema, DB or config change.
+Status: Committed locally as `e3f014d` (not pushed), deployed to Testing and Production, verified with temporary Testing fixtures, and fixtures cleaned.
 
 ## 1. Request / Scope
 
@@ -181,13 +181,30 @@ These were identified while reviewing the Announcements module after the request
 | Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
 | Build stamps | backend `ff58c25`, frontend `ff58c25` (stamped from `git HEAD`; source includes uncommitted working-tree changes) |
 | Gates | Odo-status parity PASS; SSE auth PASS; Ferry live E2E `36 passed, 0 failed`; uploads volume mounted |
-| Production `:80` | **Not deployed / not changed**; remains on `ff58c25` with no DB/config change |
+| Production `:80` | Not deployed during the Testing deploy; deployed later from commit `e3f014d` — see Section 5.1 |
 | Rollback | Previous Testing images/checkout `ff58c25` unchanged in git; redeploy with `NO_PULL=1 bash scripts/server/deploy-testing.sh` after reverting/committing files if needed |
 | Logs | `/tmp/ann-readstats-deploy.log` on server |
 
+### 5.1 Production Deploy Record (2027-01-01)
+
+| Field | Value |
+|---|---|
+| Date/time (server UTC) | Started 2027-01-01 14:08 UTC; `/api/build` startedAt `2027-01-01T14:12:02.624Z`; verified up to 2027-01-01 14:13 UTC |
+| Target | **Production `:80`** — `http://192.168.100.117/` (project `ams`) |
+| Pre-deploy backup | `bash scripts/server/backup-db.sh` → `/opt/admin/backups/ams-prod_2027-01-01_140759.sql.gz` (127 tables, 1.5M) |
+| Commit | `e3f014d feat(announcements): redesign read stats modal and add optional Normal acknowledgement` (local commit; not pushed) |
+| Command | `cd /opt/admin && ROLLBACK_COMMIT=ff58c25 NO_PULL=1 bash scripts/server/deploy-prod.sh > /tmp/ann-prod-deploy.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `e3f014d`, frontend `e3f014d` (`/api/build` env `production`; both image stamps match checkout) |
+| Gates | Night-clock suite at 03:00 Yangon: `run-all` 171 / 171 suites passed, `announcement-mine-db` 5 passed, `phase1-leg-sync-consolidation` 8 passed; uploads volume mounted; Odo-status parity PASS; SSE auth PASS |
+| Health | `status ok`, `db up`, uploads `ok` (mounted, writable) |
+| Rollback | `ROLLBACK_COMMIT=ff58c25` (previous Production build `ff58c25`; git commit `ff58c25` unchanged) |
+| Logs | `/tmp/ann-prod-deploy.log` on server |
+| Notes | No schema/migration, DB data or config change. Production announcements before deploy: 5 rows (`requiresAck` false,false,true,false,false), unchanged after deploy. Testing `:8030` was not redeployed by this step and stays on stamp `ff58c25`. |
+
 ## 6. Change Summary
 
-Modified (uncommitted, source diff: `4 files changed, 412 insertions(+), 150 deletions(-)`):
+Committed as `e3f014d` (5 files changed, 611 insertions(+), 150 deletions(-); local commit, not pushed):
 - `backend/src/announcements/announcements.controller.ts` — `requiresAck` DTO support (`6 +-`)
 - `backend/src/announcements/announcements.service.ts` — Normal optional ack create/update + audit (`31 +-`)
 - `frontend/src/pages/Announcements.tsx` — form option, ReadStatsModal redesign, publish text (`492 +++++++++++++++------`)
@@ -196,4 +213,4 @@ Modified (uncommitted, source diff: `4 files changed, 412 insertions(+), 150 del
 New:
 - `docs/ANNOUNCEMENT_READ_STATS_AND_NORMAL_ACK_PLAN.md` (this file, 199 lines)
 
-No schema/migration change. No Production change. No permanent Testing data change (1 baseline DRAFT notice remains).
+No schema/migration change. No DB data or config change. No permanent Testing data change (1 baseline DRAFT notice remains). Production deployed from `e3f014d`; Testing stamp still `ff58c25` (built from the same source before the commit).
