@@ -929,26 +929,31 @@ Implemented URL query persistence for the Pages tab search, status filter and so
 - **Tabs/shortcut/Clear:** reminders tab kept page params (`tab=reminders` added); shortcut removed `tab`, kept `q`/`sort`, set `status=stale`, selected + focused Pages tab; `Clear` removed `q`/`status` and kept `sort=oldest`; changing sort back to `Tree order` returned clean `?cb=s37` and first card `နိဒါန်း`. No horizontal overflow; no fixture DB writes (`manual_sections` 19, `manual_versions` 156).
 - **Git:** `ManualManage.tsx` committed as `316bb3f`; working tree clean before this Plan update.
 
-## 32. Production deploy readiness (prepared, not executed)
+## 32. Production deploy — c76d7eb executed and verified
 
-Prepared the production release package after the Manual Manage Pages URL state (Section 31), Version history hardening (Section 30) and Delete audit work. **Production was not deployed in this step**; it still serves `513aac2`.
+Deployed the production release package (Manual Manage Pages URL state, Version history hardening and Delete audit) on Production `:80` using `scripts/server/deploy-prod.sh` after taking DB and uploads backups. Production now serves checkout commit `c76d7eb`; previous known-good commit `513aac2` remains the rollback reference. No deploy was made after this Plan update.
 
 ### 32.1 Release contents and preflight
 
-- **Commits on `origin/main`:** `f9c9058` (Version history hardening + `MANUAL_VERSION_DELETED` audit), `316bb3f` (Pages tab `q`/`status`/`sort` URL persistence) and the Plan doc commits (`c9c0a02` plus this Section 32 correction). The app code at deploy is `316bb3f`; the deploy script stamps the checkout commit (`origin/main` HEAD at deploy time, currently `c9c0a02` or newer after this correction), not app-code commit `316bb3f`.
+- **Commits on `origin/main`:** `f9c9058` (Version history hardening + `MANUAL_VERSION_DELETED` audit), `316bb3f` (Pages tab `q`/`status`/`sort` URL persistence) and the Plan doc commits (`c9c0a02` and `c76d7eb` corrected the production build-commit expectation). App code is `316bb3f`; the deploy stamped the checkout commit `c76d7eb` into both images and `/api/build`.
 - **Testing evidence:** Testing `:8030` is deployed at `316bb3f`; deploy gate passed (ferry 36 passed); Pages URL state, reload/back, shortcut/tab behavior and Version history Delete audit were verified (Sections 30.3 and 31.3).
-- **Production current build:** `/api/build` backend `513aac2`; `/api/build` container stamp `513aac2`; known-good rollback reference is `513aac2` (full SHA `513aac253bc13ae15fd7079bfae222f26b7020f7`, verified in repo).
-- **Prerequisites checked read-only:** `.env.prod` exists; `scripts/server/deploy-prod.sh` present; no DB schema/migration change in this release (only existing `audit_logs` writes for version deletes and frontend/backend logic).
-- **Files in this release:** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/ManualEditor.tsx`, `backend/src/manual/manual.controller.ts`, `backend/src/manual/manual.service.ts`, this Plan doc; earlier committed sections also include related Manual CSS/SVG/tab changes already on `origin/main`.
+- **Pre-deploy Production build:** `/api/build` backend `513aac2`; container stamp `513aac2`; known-good rollback reference `513aac2` (full SHA `513aac253bc13ae15fd7079bfae222f26b7020f7`, verified in repo).
+- **Prerequisites checked:** `.env.prod` exists; `scripts/server/deploy-prod.sh` present; no DB schema/migration change in this release (only existing `audit_logs` writes for version deletes and frontend/backend logic).
+- **Files in this release:** `frontend/src/pages/ManualManage.tsx`, `frontend/src/components/ManualEditor.tsx`, `backend/src/manual/manual.controller.ts`, `backend/src/manual/manual.service.ts`, this Plan doc; earlier committed sections also include related Manual CSS/SVG/tab changes.
 
-### 32.2 Production deploy command (when approved)
+### 32.2 Backup and Production deploy
 
-Run on the server repo `/opt/admin` (this pulls `origin/main` with `--ff-only`, builds production images, runs the night gate, starts the production stack on `:80`, checks health/provenance, and runs the odoStatus parity and SSE gates):
+- **DB backup:** `/opt/admin/backups/ams-prod_2027-01-01_113249.sql.gz` — 127 tables, 1.5M, integrity OK.
+- **Uploads backup:** `/opt/admin/backups/ams-uploads_2027-01-01_113250.tgz` — 434 files, 60M, integrity OK.
+- **Command:** `cd /opt/admin && ROLLBACK_COMMIT=513aac2 bash scripts/server/deploy-prod.sh` → `EXIT=0`.
+- **Deploy log:** checkout `c76d7eb`; backend and frontend images both `c76d7eb`; night-clock test gate suite green at 03:00 Yangon; `/app/uploads` mounted volume OK; build provenance OK; odoStatus active-leg parity + leg history PASS; SSE auth smoke PASS.
+- **Post-deploy `/api/build`:** `backend=c76d7eb`, `env=production`; backend and frontend container stamps both `c76d7eb`.
+- **Post-deploy health (`/api/health`):** `status=ok`, `db=up`, uploads `ok` (`mounted=true`, `writable=true`, 434 files, 173 DB refs).
 
-```bash
-cd /opt/admin && ROLLBACK_COMMIT=513aac2 bash scripts/server/deploy-prod.sh
-```
+### 32.3 Production verification after deploy (1366×700)
 
-- `ROLLBACK_COMMIT=513aac2` is required by the script; it records the previous known-good production commit before any change.
-- After the deploy finishes, verify `curl -s http://192.168.100.117/api/build` shows the checkout commit (`c9c0a02` or the `origin/main` HEAD at deploy time, including this Plan correction commit — not app-code commit `316bb3f`); then check the Manual Manage Pages URL state plus Version history Delete audit on Production (read/write as appropriate).
-- If a gate fails after the stack is up, follow `docs/DEPLOYMENT.md` Section 6 / Rollback A; use the previous known-good commit `513aac2` as the rollback baseline. No production deploy was executed during this preparation.
+- **Manual Pages URL state (`/manual/manage?cb=prod-s40`):** initial URL clean, `All`, `Tree order`, empty search, `7 chapters · 6 pages`, 7 cards, first card `Cover Page`, no horizontal overflow. Sort `Oldest check first` → `?sort=oldest`; `Needs review` → `?sort=oldest&status=stale` (3 cards, `Showing 3 of 7 chapters · 2 of 6 pages`); search `Telegram` → `?sort=oldest&status=stale&q=Telegram` (1 card `ကားတောင်းခံခြင်း`, `Showing 1 of 7 chapters · 2 of 6 pages`). Reload restored search/chip/sort/cards/summary; `Open manual` → `/manual/cover-page`, `history.back()` restored the full URL and state. Reminders tab preserved page params; shortcut removed `tab`, kept `q`/`sort`, set `status=stale`, selected + focused Pages tab. `Clear` removed `q`/`status` and kept `sort=oldest`; sort reset to `Tree order` returned clean URL and first card `Cover Page`.
+- **Version history Delete audit:** temporary fixture `zz-s40-version-test` (one version) opened in Production editor → History row 1 → Delete → confirm dialog; dialog closed and panel showed `No earlier versions yet.`. DB version was removed. Audit row recorded `action=MANUAL_VERSION_DELETED`, `module=USER_MANUAL`, `recordId=33333333-3333-4333-8333-333333333340`, `username=sysadmin`, `userId=6a32d231-cd47-4627-a59e-ac353e3688a2`, `severity=WARNING`, `newValue=null`, `oldValue={slug:'zz-s40-version-test', versionId:'44444444-4444-4444-8444-444444444461', titleEn:'S40 Prod Delete Audit Snapshot', status:'PUBLISHED', savedByName:'S40 Prod Author', createdAt:'2027-01-01T11:41:45.957Z'}`.
+- **Cleanup:** fixture section, version and its audit rows deleted; Production baseline restored: `manual_sections` 13, `manual_versions` 115, fixture sections 0, `audit_logs` 5996 (fixture audit rows 0). Verification browser session cleared/logged out; Testing `:8030` remains `316bb3f` untouched.
+- **Announcement observation (not a deploy defect):** Production announcements table has 5 rows, all `EXPIRED` (`published` 0, `draft` 0, `scheduled` 0); the employee Announcement list requires `PUBLISHED` and inside its publish/end window, so no active announcement is shown. The latest expired notice ended 31 Dec 2026 11:00. Create/publish a new notice or adjust an end date to show one.
+- **Git note:** this Plan result update advances `origin/main` after the deploy; Production remains built from `c76d7eb` until the next approved deploy. No deploy was run for this Plan update.
