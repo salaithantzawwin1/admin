@@ -237,6 +237,10 @@ export default function ManualManage() {
     .sort(byReview)
     .map((chapter) => ({ chapter, node: visibleTree(chapter, false) }))
     .filter((entry): entry is { chapter: Row; node: VisibleNode } => entry.node !== null);
+  const countVisiblePages = (node: VisibleNode): number =>
+    node.children.reduce((n, child) => n + 1 + countVisiblePages(child), 0);
+  const visiblePageCount = visibleChapters.reduce((n, entry) => n + countVisiblePages(entry.node), 0);
+  const totalPages = rows.filter((r) => r.parentId).length;
   const addingParent = adding?.parentId ? rowById.get(adding.parentId) : undefined;
   const moveTargets = moving
     ? rows.filter((r) => {
@@ -702,6 +706,14 @@ export default function ManualManage() {
         </Card>
       )}
 
+      {!loading && chapters.length > 0 && (
+        <div className="mb-2 px-1 text-xs text-gray-500" aria-live="polite">
+          {filtersActive
+            ? `Showing ${visibleChapters.length} of ${chapters.length} chapters · ${visiblePageCount} of ${totalPages} pages`
+            : `${chapters.length} chapters · ${totalPages} pages`}
+        </div>
+      )}
+
       {loading ? (
         <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
       ) : chapters.length === 0 ? (
@@ -723,6 +735,7 @@ export default function ManualManage() {
       ) : (
         <div className="space-y-3">
           {visibleChapters.map(({ chapter, node }) => {
+            const hasChildPages = childrenOf(chapter.id).length > 0;
             return (
               <Card key={chapter.id} className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-100 px-3 py-2.5">
@@ -737,6 +750,7 @@ export default function ManualManage() {
                     {isStale(chapter.lastCheckedAt) && (
                       <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
                     )}
+                    {!hasChildPages && <span className="text-xs text-gray-400">No pages yet</span>}
                     {chapter.lastCheckedAt ? (
                       <span className="whitespace-nowrap text-xs text-gray-400" title="Last reviewed">
                         {chapter.lastCheckedByName ? `${chapter.lastCheckedByName} · ` : ''}{fmtDateTime(chapter.lastCheckedAt)}
@@ -767,18 +781,7 @@ export default function ManualManage() {
                   </div>
                 </div>
 
-                {childrenOf(chapter.id).length === 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 px-3 py-3 text-xs text-gray-500">
-                    <span>No pages yet —</span>
-                    <button
-                      type="button"
-                      onClick={() => openAdd(chapter.id)}
-                      className="font-medium text-blue-600 hover:underline"
-                    >
-                      + Add first page
-                    </button>
-                  </div>
-                ) : node.children.length === 0 ? (
+                {!hasChildPages ? null : node.children.length === 0 ? (
                   <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
                 ) : (
                   <ul className="divide-y divide-gray-50">

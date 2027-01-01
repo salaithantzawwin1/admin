@@ -678,7 +678,7 @@ Reviewed `ManualEditor.tsx`, `TiptapEditor.tsx`, `EditorIcons.tsx`, and `index.c
 
 ## 23. Fresh-eyes review — Section 15–19 deduplication and cleanup (Testing :8030)
 
-Reviewed the committed Section 15–19 editor UI work (`781da97`) for unneeded code and duplicate branches. Removed duplicated handlers/threshold checks in `ManualEditor.tsx` and `TiptapEditor.tsx`; no behavior change intended. No backend/DB change. Production `:80` untouched (`513aac2`); this pass is uncommitted (no commit/push requested).
+Reviewed the Section 15–19 editor UI work (base commit `781da97`) for unneeded code and duplicate branches. Removed duplicated handlers/threshold checks in `ManualEditor.tsx` and `TiptapEditor.tsx`; no behavior change intended. No backend/DB change. Production `:80` untouched (`513aac2`). This pass, together with the linked SVG wrap-icon and Manage-tab work and this plan update, was committed in `40047a1` and pushed to `origin/main`; current build status is in section 29.
 
 ### 23.1 Cleanup
 
@@ -692,14 +692,14 @@ Reviewed the committed Section 15–19 editor UI work (`781da97`) for unneeded c
 
 ### 23.2 Verification (Testing :8030)
 
-- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Deployed build shows Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). At the original verification Testing `/api/build` backend showed `781da97`; after the later pushed commits/testing deploys it is `39ee306` at this plan update (section 29); Production `/api/build` remains `513aac2`.
 - **1366×700 compact mode (fresh, pref null):** compact true, appbar 46px. Toggle off → compact false, appbar 54px, pref `0`; toggle on → compact true, appbar 46px, pref `1`. Cleared preference; after dispatching `resize` at 1366×900 → compact false, appbar 54px, `mq.matches=false`; back at 1366×700 after `resize` → compact true, appbar 46px, pref null. (Preview resize does not emit native window events, so `resize` was dispatched manually as in earlier sections.)
 - **Dirty Reload dedupe (1366×700):** title edit made Save `Save` enabled and Reload enabled; top-bar Reload opened dialog title `Reload saved version?`; Escape closed it, dirty state stayed. At 1000×700 More menu had all four items enabled (Reload now enabled): clicking menu Reload opened the same dialog, menu closed, initial focus `Cancel`; Escape closed dialog and focus returned to `More actions`. More menu Tab synthetic closed menu and focused `More actions`. Close editor opened alertdialog `Close without saving?`; `Discard and close` closed editor, draft keys `[]`.
 - **820×700 Insert dropdown dedupe:** compact ribbon 75px, no overflow; Insert trigger `aria-label="Insert"`, `aria-haspopup="menu"`, `aria-expanded=false`, no `aria-pressed` attribute. Opened menu inside viewport with items Link / Table / Image. Link → opened `Add link` dialog with focus on `Link URL`, Insert menu closed; Escape closed dialog. Table → inserted one `.ProseMirror table`, menu closed. Image (wrapped `HTMLInputElement.prototype.click` spy) → file input click count 1, menu closed. Closed dirty editor via `Close without saving?` → `Discard and close`; editor closed, draft keys `[]`, no page save.
 - **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); preference key null; viewport left at 1366×700 on reader page.
-- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, this plan doc. `781da97` remains HEAD; unrelated untracked files and `frontend/tsconfig.tsbuildinfo` remain unstaged.
+- **Changed files (committed in `40047a1`, pushed to `origin/main`):** `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, this plan doc; `40047a1` also included the linked `EditorIcons.tsx`, `index.css` and `ManualManage.tsx` changes. `40047a1` replaced `781da97` as HEAD; the previously untracked docs/scripts and `frontend/tsconfig.tsbuildinfo` were committed later in `39ee306`.
 
-## 24. UI proposal — separate tabs for Review reminders and Manual insights (not implemented)
+## 24. UI proposal — separate tabs for Review reminders and Manual insights (implemented in section 26)
 
 Idea raised: give **Review reminders** and **Manual insights** each a separate tab in Manual Manage instead of stacking both cards on the Pages screen.
 
@@ -720,14 +720,14 @@ Details that make the tabs work well:
 - Keep the active tab in the URL query (for example `?tab=pages|reminders|insights`) so refresh/back keeps context; optional but low cost.
 - Smaller alternative: two top-level tabs only (`Pages` + `Review & insights` with sub-tabs) if the team prefers fewer top-level tabs. With both cards open by default, three tabs are cleaner and easier to scan on laptop screens.
 
-### 24.2 Scope and next step
+### 24.2 Scope and status
 
-- **Implemented on Testing `:8030` — see section 26** (originally recorded as a proposal; no backend/DB change; Production `:80` untouched).
-- If approved: edit `frontend/src/pages/ManualManage.tsx` only (move the existing cards' markup into tab panels and keep existing API calls/handlers), then verify on Testing `:8030` at 1366×700 and 375px: tab wrapping, keyboard/focus, aria roles, reminder count + Mark reviewed, insights Refresh, and the shortcut to filtered Pages.
+- **Implemented on Testing `:8030` — see section 26** (originally recorded as a proposal; no backend/DB change; Production `:80` untouched). The implementation was committed in `40047a1` and pushed to `origin/main`.
+- Verified on Testing `:8030` at 1366×700 and 375px: tab wrapping, keyboard/focus, aria roles, reminder count/list, insights Refresh, URL deep link and the shortcut to filtered Pages; `✓ Mark reviewed` was not clicked to keep the DB unchanged (buttons present/enabled).
 
 ## 25. Image/table panel headings and image wrap buttons — glyphs replaced with EditorIcons SVG (Testing :8030)
 
-Replaced the remaining glyphs `🖼`, `▦` and `◀ ▶ ● ■` in the Tiptap image/table floating panels with the shared EditorIcons SVG set. No backend/DB change. Production `:80` untouched (`513aac2`).
+Replaced the remaining glyphs `🖼`, `▦` and `◀ ▶ ● ■` in the Tiptap image/table floating panels with the shared EditorIcons SVG set. No backend/DB change. Production `:80` untouched (`513aac2`). Committed in `40047a1` (pushed to `origin/main`); the fresh-eyes CSS cleanup followed in `2d99553`.
 
 ### 25.1 Implemented
 
@@ -740,16 +740,16 @@ Replaced the remaining glyphs `🖼`, `▦` and `◀ ▶ ● ■` in the Tiptap 
 
 ### 25.2 Verification (Testing :8030, 1366×700)
 
-- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). At the original verification Testing `/api/build` backend showed `781da97`; after the later pushed commits/testing deploys it is `39ee306` at this plan update (section 29); Production `/api/build` remains `513aac2`.
 - **Image panel (clicked first image in editor):** panel `.word-photo` rect `1056–1344 × 115–688` inside viewport; heading `.word-float-title` text `Edit image`, 1 SVG icon, no glyph; heading rect `1069–1156 × 130–150`. Wrap buttons 4: each `63×30`, text empty, 1 SVG icon each, `title` + `aria-label` = `Float left, text wraps on the right` / `Float right, text wraps on the left` / `Centered, no text wrap` / `Own row, left aligned, no text wrap`. Initial state: Float left `is-active`, `aria-pressed=true`; clicked Float right → it became `is-active` with `aria-pressed=true` and the other three `aria-pressed=false`.
 - **Table panel:** clicked ribbon Insert table → 1 `.ProseMirror table`; panel `.word-table-panel` rect `215–491 × 264–634` inside viewport; heading `.word-float-title` text `Table`, 1 SVG icon (stroke inherits `rgb(31, 41, 55)`), no glyph; heading rect `228–282 × 279–299`.
 - **Close/cleanup:** dirty close opened `Close without saving?` alertdialog; `Discard and close` closed editor; draft keys `[]`; no page save.
 - **Server state:** page attachments 7 (baseline), `zz-%` rows 0, uploads 89 files (baseline); preference key null; viewport left at 1366×700 on reader page.
-- **Changed files (uncommitted; commit/push not requested):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx` (section 23 dedupe), `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, this plan doc. `781da97` remains HEAD.
+- **Changed files (committed in `40047a1`, pushed to `origin/main`; CSS cleanup in `2d99553`):** `frontend/src/components/EditorIcons.tsx`, `frontend/src/components/ManualEditor.tsx` (section 23 dedupe), `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`, `frontend/src/pages/ManualManage.tsx`, this plan doc. `40047a1` replaced `781da97` as HEAD.
 
 ## 26. Manual Manage tabs — Pages / Review reminders / Manual insights implemented (Testing :8030)
 
-Implemented section 24 on Testing `:8030`: Review reminders and Manual insights are separate tabs, with Pages as the default. No backend/DB change. Production `:80` untouched (`513aac2`).
+Implemented section 24 on Testing `:8030`: Review reminders and Manual insights are separate tabs, with Pages as the default. No backend/DB change. Production `:80` untouched (`513aac2`). Implementation committed in `40047a1` and pushed to `origin/main`.
 
 ### 26.1 Implemented (`frontend/src/pages/ManualManage.tsx`)
 
@@ -763,7 +763,7 @@ Implemented section 24 on Testing `:8030`: Review reminders and Manual insights 
 
 ### 26.2 Verification (Testing :8030)
 
-- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `781da97`; Production `/api/build` remains `513aac2`.
+- **Deploy:** Testing `:8030` deploy gate passed (ferry live E2E 36 passed). At the original verification Testing `/api/build` backend showed `781da97`; after the later pushed commits/testing deploys it is `39ee306` at this plan update (section 29); Production `/api/build` remains `513aac2`.
 - **1366×700 default (`/manual/manage`):** PageHeader `Manual Pages`; tablist label `Manual manage sections`; 3 tabs: Pages (selected `true`, tabIndex 0), Review reminders (`16`), Manual insights (`1`); all `aria-controls` point to existing panels; only `manage-panel-pages` is visible; Pages panel rect height 1763px at top 214px, chapter tree directly under filters. Screenshot of Pages tab looked correct.
 - **Review reminders click:** URL gained `tab=reminders`; only `manage-panel-reminders` visible; 16 list items, 16 `Edit` + 16 `✓ Mark reviewed` buttons; summary `မစစ်ရသေးပါ 16 · ၆ လကျော်ပြီ 0 — စုစုပေါင်း 16`; shortcut button present; collapse button gone. Screenshot looked correct.
 - **Manual insights click:** URL `tab=insights`; only `manage-panel-insights` visible; three column headings (`အများဆုံးကြည့်တဲ့ စာမျက်နှာ`, `0 result ရှာမှုများ`, `Feedback status`); only `↻ Refresh` action; content loaded.
@@ -791,3 +791,39 @@ Reviewed the Section 25 SVG change fresh eyes and removed the one unused CSS rul
 - **Table panel:** clicked toolbar `Table` → 1 `.ProseMirror table` inserted and `.word-table-panel` appeared; heading `.word-float-title` text `Table`, rect `895–950 × 279–299` (54×20), 1 SVG icon, no glyph. Table panel checked by DOM only; the image panel was the one visually screenshot-checked.
 - **Cleanup/state:** `Discard and close` closed the editor without saving (no alertdialog, no `.ProseMirror`, draft keys `[]`); server baseline unchanged: page attachments 7, `zz-%` 0, uploads 89; viewport stayed 1366×700; URL `/manual/back-to-head-office?cb=s27`.
 - **Git:** The SVG change itself was already included in `40047a1`. This review + the remaining uncommitted repository files were committed and pushed to `origin/main` after this update; no deploy was run after the commit.
+
+## 28. Pages tab UI/UX review and compact empty chapters (Testing :8030)
+
+Reviewed the Pages tab of Manual Manage on Testing `:8030` at 1366×700 and 375×700. Two fixes were implemented; the rest are recorded as follow-ups.
+
+### 28.1 Findings and recommendations
+
+- **Empty chapters dominate the list — fixed:** 9 of 12 chapters have no child pages. Each empty chapter used 103px on desktop (171–195px on phone) because a second row `No pages yet — + Add first page` repeated the header `+ Page` button. The first chapter with pages started at y637, just below the 700px viewport; on phone the first page tree was far down. **Implemented:** removed the second row and its duplicate button; show a muted `No pages yet` label inline in the chapter header; keep the single `+ Page` action.
+- **No count feedback for search/filter — fixed:** search and status filters changed the cards with no count of what matched. **Implemented:** a small live summary line under the filter card (`aria-live="polite"`): `12 chapters · 7 pages` normally, `Showing X of 12 chapters · Z of 7 pages` when search or filter is active.
+- **Follow-ups (not implemented in this pass):**
+  - Status filter labels overlap: `Stale` means never checked or older than 6 months, while `မစစ်ရသေးပါ` (never) and `၆ လကျော်` (older than 6 months) are subsets, and rows show both `Stale` and `မစစ်ရသေးပါ`. Consider clearer labels (e.g. “Needs review”) or fewer chips, after checking the Review reminders shortcut and plan references.
+  - Search/filter/sort state is not stored in the URL (tabs are); reload or back loses it. Could sync like `?tab=`.
+  - On 375px the filter card is 190px tall (chips wrap to 2 rows, sort on a third row), so the list still starts low; consider collapsible filters or a compact phone layout.
+  - Optional: sticky filter bar for very long manuals.
+
+### 28.2 Implementation (`frontend/src/pages/ManualManage.tsx`)
+
+- Added `countVisiblePages()` / `visiblePageCount` / `totalPages` (recursive count of visible child pages under visible chapters; total rows with `parentId`).
+- Added the live summary line between the filter card and the card list (only when not loading and at least one chapter exists).
+- In `visibleChapters.map`, computed `hasChildPages = childrenOf(chapter.id).length > 0`; inline `No pages yet` label in the chapter header when empty; removed the separate empty-chapter row with `+ Add first page` (kept the `No pages match the current search or filter.` row for chapters with children that are all filtered out).
+- No API, backend, tab, filter, sort, menu, modal or page-row behavior change.
+
+### 28.3 Verification (Testing :8030)
+
+- **Deploy:** Testing deploy gate passed (ferry live E2E 36 passed). Testing `/api/build` backend `39ee306`; Production `/api/build` remains `513aac2`.
+- **1366×700, `/manual/manage?cb=s28b`:** summary `12 chapters · 7 pages` at `y292–308`; 12 chapter cards; empty chapters are now 63px high (was 103px); `+ Add first page` buttons count 0; each empty chapter shows inline `No pages yet`; first page-tree card (`ကားတောင်းခံခြင်း`) starts at `y541` and its first 2 child pages are visible inside the 700px viewport; document height 1625px (was 2001px); screenshot reviewed.
+- **Search/filter:** search `Web Browser` → summary `Showing 1 of 12 chapters · 1 of 7 pages`, 1 chapter card, `Clear` button appears; clicked `Clear` → summary restored and search empty. Filter `Stale` → `Showing 10 of 12 chapters · 6 of 7 pages`, 10 cards, `aria-pressed=true`; `All` → restored `12 chapters · 7 pages`. Search `zzzz-no-match` → `Showing 0 of 12 chapters · 0 of 7 pages`, empty-search card shown, `Clear search and filters` restored 12 cards.
+- **375×700:** no page horizontal overflow (`documentElement.scrollWidth` 365 vs viewport 375; panel client/scroll width 341; card width 341); summary at `12–353 × 560–576`; empty chapter cards 131–155px high (was 171–195px); `No pages yet` wraps inside the header without overflow; screenshot reviewed.
+- **Cleanup/state:** no DB writes; server baseline unchanged: page attachments 7, `zz-%` 0, uploads 89; viewport restored to 1366×700; page left on `/manual/manage?cb=s28b` with default Pages tab and no filters.
+- **Changed files (committed and pushed in the follow-up commit on `origin/main`):** `frontend/src/pages/ManualManage.tsx`, this plan doc (which also updates sections 23–26 to the pushed `40047a1` state and adds section 29). No deploy was run after that commit; Testing backend remains `39ee306` at build check.
+
+## 29. Second fresh-eyes check — SVG headings/wrap buttons and git/build state (Testing :8030)
+
+- **Fresh-eyes review:** re-reviewed `TiptapEditor.tsx` (`.word-float-title` headings + `WRAP_OPTIONS` buttons), `EditorIcons.tsx` (`wrapLeft`, `wrapRight`, `wrapCenter`, `wrapBlock`) and `index.css` after section 27. No further unused code found. Kept `type="button"`, `title` + `aria-label` (accessible name; the SVG is `aria-hidden`), `aria-pressed`, `.word-float-title` inline-flex + gap 6 and all four icons (each used by an option). Close button `×` stays outside this change. No code change from this check.
+- **Re-verification on current Testing `:8030` at 1366×700, `/manual/back-to-head-office?cb=s29` → Edit → select image:** `.word-photo` panel rect `1056–1344 × 115–688`; heading `Edit image` rect `1069–1156 × 130–150`, 1 SVG, no glyph; 4 wrap buttons each `63×30`, no text, `padding: 0`, `display: flex`, with 16×16 SVGs centered (screenshot reviewed); clicking the second wrap button switched `aria-pressed` to `[false,true,false,false]` and `is-active` followed; `title`/`aria-label` present on all 4. Table: toolbar `Table` → 1 `.ProseMirror table` and `.word-table-panel`; heading `Table` rect `895–950 × 279–299`, 1 SVG, no glyph. `Discard and close` closed the editor without saving (alertdialogs 0, `.ProseMirror` absent, draft keys `[]`); DB baseline unchanged: page attachments 7, `zz-%` 0, uploads 89.
+- **Git/build at this update (no deploy):** `40047a1`, `2d99553` and `39ee306` are pushed on `origin/main`; the remaining uncommitted Section 28 `ManualManage.tsx` + plan updates were committed and pushed in the follow-up commit on `origin/main`. Testing `/api/build` backend remains `39ee306` (frontend runs the working tree deployed for section 28; CSS cleanup was deployed and verified in section 27); Production `/api/build` remains `513aac2`. No deploy was run for this commit.
