@@ -935,7 +935,7 @@ Prepared the production release package after the Manual Manage Pages URL state 
 
 ### 32.1 Release contents and preflight
 
-- **Commits on `origin/main`:** `f9c9058` (Version history hardening + `MANUAL_VERSION_DELETED` audit) and `316bb3f` (Pages tab `q`/`status`/`sort` URL persistence). Server checkout `HEAD` and `origin/main` match `316bb3f`; working tree clean after this Plan doc update.
+- **Commits on `origin/main`:** `f9c9058` (Version history hardening + `MANUAL_VERSION_DELETED` audit), `316bb3f` (Pages tab `q`/`status`/`sort` URL persistence) and the Plan doc commits (`c9c0a02` plus this Section 32 correction). The app code at deploy is `316bb3f`; the deploy script stamps the checkout commit (`origin/main` HEAD at deploy time, currently `c9c0a02` or newer after this correction), not app-code commit `316bb3f`.
 - **Testing evidence:** Testing `:8030` is deployed at `316bb3f`; deploy gate passed (ferry 36 passed); Pages URL state, reload/back, shortcut/tab behavior and Version history Delete audit were verified (Sections 30.3 and 31.3).
 - **Production current build:** `/api/build` backend `513aac2`; `/api/build` container stamp `513aac2`; known-good rollback reference is `513aac2` (full SHA `513aac253bc13ae15fd7079bfae222f26b7020f7`, verified in repo).
 - **Prerequisites checked read-only:** `.env.prod` exists; `scripts/server/deploy-prod.sh` present; no DB schema/migration change in this release (only existing `audit_logs` writes for version deletes and frontend/backend logic).
@@ -950,5 +950,5 @@ cd /opt/admin && ROLLBACK_COMMIT=513aac2 bash scripts/server/deploy-prod.sh
 ```
 
 - `ROLLBACK_COMMIT=513aac2` is required by the script; it records the previous known-good production commit before any change.
-- After the deploy finishes, verify `curl -s http://192.168.100.117/api/build` shows backend `316bb3f` and check the Manual Manage Pages URL state plus Version history Delete audit on Production (read/write as appropriate).
+- After the deploy finishes, verify `curl -s http://192.168.100.117/api/build` shows the checkout commit (`c9c0a02` or the `origin/main` HEAD at deploy time, including this Plan correction commit — not app-code commit `316bb3f`); then check the Manual Manage Pages URL state plus Version history Delete audit on Production (read/write as appropriate).
 - If a gate fails after the stack is up, follow `docs/DEPLOYMENT.md` Section 6 / Rollback A; use the previous known-good commit `513aac2` as the rollback baseline. No production deploy was executed during this preparation.
