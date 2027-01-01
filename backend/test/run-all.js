@@ -92,6 +92,7 @@ const SUITES = [
   'announcement-mine-pagination',
   'announcement-mine-db',
   'announcement-past-fifty',
+  'announcement-duplicate-ack',
   'announcement-read-stats',
   'announcement-scheduled-publish',
   'car-lifecycle',
