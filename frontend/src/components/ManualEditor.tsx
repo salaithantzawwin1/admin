@@ -36,6 +36,16 @@ interface EditableSection {
   keywords?: string | null;
   status: string;
   updatedAt?: string;
+  _count?: { attachments?: number };
+}
+
+interface ScreenshotRow {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  used: boolean;
 }
 
 interface SaveSnapshot {
@@ -83,6 +93,149 @@ function countManualText(html: string): { words: number; chars: number } {
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ---- P3 #12: version diff helpers -----------------------------------------
+type DiffLine = { type: 'same' | 'add' | 'del'; text: string };
+
+function htmlToDiffLines(html: string): string[] {
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  const out: string[] = [];
+  const walk = (el: Element) => {
+    for (const node of Array.from(el.childNodes)) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const t = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (t) out.push(t);
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        const e = node as Element;
+        const tag = e.tagName.toUpperCase();
+        if (tag === 'BR') continue;
+        if (/^(P|H[1-6]|LI|TR|DIV|FIGCAPTION|BLOCKQUOTE)$/.test(tag)) {
+          const t = (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (t) out.push(tag === 'H2' ? `## ${t}` : tag === 'H3' ? `### ${t}` : tag === 'LI' ? `• ${t}` : t);
+        } else {
+          walk(e);
+        }
+      }
+    }
+  };
+  walk(doc.body);
+  return out;
+}
+
+function diffLines(a: string[], b: string[]): DiffLine[] {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA -= 1; endB -= 1; }
+  const head: DiffLine[] = a.slice(0, start).map((text) => ({ type: 'same', text }));
+  const tail: DiffLine[] = a.slice(endA).map((text) => ({ type: 'same', text }));
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+  const n = midA.length;
+  const m = midB.length;
+  if (n === 0 && m === 0) return head.concat(tail);
+  if (n * m > 250000) {
+    return head.concat(
+      midA.map((text) => ({ type: 'del' as const, text })),
+      midB.map((text) => ({ type: 'add' as const, text })),
+      tail,
+    );
+  }
+  const dp: Int32Array[] = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const mid: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (midA[i] === midB[j]) { mid.push({ type: 'same', text: midA[i] }); i += 1; j += 1; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { mid.push({ type: 'del', text: midA[i] }); i += 1; }
+    else { mid.push({ type: 'add', text: midB[j] }); j += 1; }
+  }
+  while (i < n) mid.push({ type: 'del', text: midA[i++] });
+  while (j < m) mid.push({ type: 'add', text: midB[j++] });
+  return head.concat(mid, tail);
+}
+
+// ---- P3 #13: image upload size check + browser compression ----------------
+function fmtBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+let webpChecked: boolean | null = null;
+function supportsWebp(): boolean {
+  if (webpChecked !== null) return webpChecked;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 1; c.height = 1;
+    webpChecked = c.toDataURL('image/webp').startsWith('data:image/webp');
+  } catch { webpChecked = false; }
+  return webpChecked;
+}
+
+function loadImageFile(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('ပုံကို ဖတ်မရပါ။')); };
+    img.src = url;
+  });
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+/** Check size/type; resize big or heavy screenshots to <=1600px WebP/JPEG. */
+async function compressImageFile(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) throw new Error('ပုံဖိုင် မဟုတ်ပါ။');
+  const MAX_BYTES = 5 * 1024 * 1024;
+  if (file.size > 25 * 1024 * 1024) throw new Error('ပုံဖိုင် 25 MB ထက် ကြီးနေပါတယ်။');
+  if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+    if (file.size > MAX_BYTES) throw new Error('ပုံဖိုင် 5 MB ထက် ကြီးနေပါတယ်။');
+    return file;
+  }
+  const MAX_DIM = 1600;
+  const SKIP_BYTES = 300 * 1024;
+  const img = await loadImageFile(file);
+  const iw = img.naturalWidth || 1;
+  const ih = img.naturalHeight || 1;
+  const scale = Math.min(1, MAX_DIM / Math.max(iw, ih));
+  if (scale === 1 && file.size <= SKIP_BYTES) return file;
+  const w = Math.max(1, Math.round(iw * scale));
+  const h = Math.max(1, Math.round(ih * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return file;
+  const mime = supportsWebp() ? 'image/webp' : 'image/jpeg';
+  if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); }
+  ctx.drawImage(img, 0, 0, w, h);
+  let blob: Blob | null = null;
+  let quality = 0.85;
+  for (let i = 0; i < 4; i += 1) {
+    blob = await canvasToBlob(canvas, mime, quality);
+    if (blob && blob.size <= 450 * 1024) break;
+    quality -= 0.12;
+  }
+  if (!blob || blob.size >= file.size) {
+    if (file.size > MAX_BYTES) throw new Error('ပုံဖိုင် 5 MB ထက် ကြီးနေပါတယ်။');
+    return file;
+  }
+  if (blob.size > MAX_BYTES) throw new Error('ပုံဖိုင် compress လုပ်ပြီးနောက် 5 MB ထက် ကြီးနေပါတယ်။');
+  const ext = mime === 'image/webp' ? 'webp' : 'jpg';
+  const base = file.name.replace(/\.[^.]+$/, '') || 'image';
+  const out = new File([blob], `${base}.${ext}`, { type: mime });
+  toast(`Image compressed: ${fmtBytes(file.size)} → ${fmtBytes(out.size)}`);
+  return out;
 }
 
 /** Standalone reader CSS for the downloaded HTML file. */
@@ -136,7 +289,20 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [draftRestored, setDraftRestored] = useState(false);
   const [discardArmed, setDiscardArmed] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const versionsPanelRef = useRef<HTMLDivElement | null>(null);
+  const [shotCount, setShotCount] = useState(0);
+  const shotCountRef = useRef(0);
+  const [screenshotsOpen, setScreenshotsOpen] = useState(false);
+  const [screenshots, setScreenshots] = useState<ScreenshotRow[]>([]);
+  const [screenshotsLoading, setScreenshotsLoading] = useState(false);
+  const [screenshotsError, setScreenshotsError] = useState('');
+  const [removingShotId, setRemovingShotId] = useState<string | null>(null);
+  const [confirmRemoveShot, setConfirmRemoveShot] = useState<ScreenshotRow | null>(null);
   const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>([]);
+  const [diffVersion, setDiffVersion] = useState<{ id: string; titleEn: string; createdAt: string } | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState('');
+  const [diffData, setDiffData] = useState<{ titleOld: string; titleNew: string; statusOld: string; statusNew: string; lines: DiffLine[] } | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -175,6 +341,19 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Escape closes the screenshot list (like other editor popups/dialogs).
+  useEffect(() => {
+    if (!screenshotsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setScreenshotsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screenshotsOpen]);
+
   const loadLatest = useLatestRequest();
   useEffect(() => {
     const still = loadLatest.begin();
@@ -188,6 +367,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           catch { loadedJson = { type: 'doc', content: [{ type: 'paragraph' }] }; }
         }
         setSection(s);
+        setShotCount(s._count?.attachments ?? 0);
+        shotCountRef.current = s._count?.attachments ?? 0;
         setTitleEn(s.titleEn);
         setTitleMm(s.titleMm ?? '');
         setBody(s.bodyHtml ?? '');
@@ -491,6 +672,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         catch { loadedJson = { type: 'doc', content: [{ type: 'paragraph' }] }; }
       }
       setSection(s);
+      setShotCount(s._count?.attachments ?? 0);
+      shotCountRef.current = s._count?.attachments ?? 0;
       setTitleEn(s.titleEn);
       setTitleMm(s.titleMm ?? '');
       setBody(s.bodyHtml ?? '');
@@ -552,14 +735,83 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   const loadVersions = async () => {
-    setShowVersions((v) => !v);
+    const opening = !showVersions;
+    setShowVersions(opening);
     try {
       const rows = await api<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>(
         `/manual/manage/sections/${encodeURIComponent(slug)}/versions`,
       );
       setVersions(rows);
+      if (opening) window.setTimeout(() => versionsPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50);
     } catch (e) {
       setError((e as Error).message || 'Could not load versions');
+    }
+  };
+
+  const loadScreenshots = async () => {
+    setScreenshotsLoading(true);
+    setScreenshotsError('');
+    try {
+      const rows = await api<ScreenshotRow[]>(`/manual/manage/sections/${encodeURIComponent(slug)}/screenshots`);
+      setScreenshots(rows);
+      setShotCount(rows.length);
+      shotCountRef.current = rows.length;
+    } catch (e) {
+      setScreenshotsError((e as Error).message || 'Could not load screenshots');
+    } finally {
+      setScreenshotsLoading(false);
+    }
+  };
+
+  const toggleScreenshots = () => {
+    const next = !screenshotsOpen;
+    setScreenshotsOpen(next);
+    if (next) void loadScreenshots();
+  };
+
+  const removeScreenshot = async (shot: ScreenshotRow) => {
+    // Unsaved editor content may already use this image even though the saved
+    // body does not reference it yet. Never delete an image still on paper.
+    if ((body ?? '').includes(shot.id) || JSON.stringify(bodyJson ?? '').includes(shot.id)) {
+      setScreenshotsError('This screenshot is still used in the editor. Remove it from the page content first.');
+      return;
+    }
+    setRemovingShotId(shot.id);
+    setScreenshotsError('');
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(slug)}/screenshots/${encodeURIComponent(shot.id)}`, { method: 'DELETE' });
+      setScreenshots((prev) => prev.filter((x) => x.id !== shot.id));
+      setShotCount((c) => { const n = Math.max(0, c - 1); shotCountRef.current = n; return n; });
+      toast('Screenshot removed');
+    } catch (e) {
+      setScreenshotsError((e as Error).message || 'Could not remove screenshot');
+    } finally {
+      setRemovingShotId(null);
+    }
+  };
+
+  const openDiff = async (v: { id: string; titleEn: string; createdAt: string }) => {
+    setDiffVersion(v);
+    setDiffLoading(true);
+    setDiffError('');
+    setDiffData(null);
+    try {
+      const old = await api<{ titleEn: string; titleMm?: string | null; status: string; bodyHtml: string }>(
+        `/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(v.id)}`,
+      );
+      const oldLines = htmlToDiffLines(old.bodyHtml || '');
+      const newLines = htmlToDiffLines(body || '');
+      setDiffData({
+        titleOld: old.titleEn,
+        titleNew: titleEn,
+        statusOld: old.status,
+        statusNew: status,
+        lines: diffLines(oldLines, newLines),
+      });
+    } catch (e) {
+      setDiffError((e as Error).message || 'Could not load version');
+    } finally {
+      setDiffLoading(false);
     }
   };
 
@@ -595,9 +847,13 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   const uploadImage = async (file: File): Promise<string> => {
     if (!section) throw new Error('No section');
+    if (shotCountRef.current >= 20) {
+      throw new Error('A manual page is limited to 20 screenshots. Remove an unused screenshot first.');
+    }
     setError('');
+    const prepared = await compressImageFile(file);
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append('file', prepared);
     const res = await fetch(`/api/manual/manage/sections/${encodeURIComponent(section.slug)}/screenshot`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${getToken()}` },
@@ -609,6 +865,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
     const saved = (await res.json()) as { id: string; filename: string };
     const path = `/api/attachments/${saved.id}/download`;
+    setShotCount((c) => { const n = Math.min(20, c + 1); shotCountRef.current = n; return n; });
+    if (screenshotsOpen) void loadScreenshots();
     toast('Image inserted');
     return path;
   };
@@ -619,6 +877,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setError('Confirm the legacy content before saving.');
       return;
     }
+    // Clean pages need no save (the Save button is disabled; Ctrl+S also
+    // stops here so it cannot create needless versions/audit rows).
+    if (!latestRef.current.dirty && !(legacy && legacyConfirmed)) return;
     if (saveBusyRef.current) return;
     saveBusyRef.current = true;
     setSaving(true);
@@ -691,6 +952,12 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
   };
 
+  const legacySave = legacy && legacyConfirmed;
+  const canSave = !!section && !saving && !conflict && (!legacy || legacyConfirmed) && (dirty || legacySave);
+  const saveClean = !dirty && !legacySave;
+  const canReload = dirty || !!conflict || draftRestored;
+  const atShotLimit = shotCount >= 20;
+
   return (
     <>
     <div className={`word-shell${theme === 'dark' ? ' word-theme-dark' : ''}`}>
@@ -707,25 +974,47 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           />
         </div>
         <div className="word-appbar-actions">
-          <button type="button" className="word-abtn word-icon-btn" title="Toggle theme" aria-label="Toggle theme" onClick={toggleTheme}>
+          <button
+            type="button"
+            className="word-abtn word-icon-btn"
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-pressed={theme === 'dark'}
+            onClick={toggleTheme}
+          >
             {theme === 'dark' ? '☀' : '☾'}
           </button>
           <button
             type="button"
-            className={`word-abtn word-icon-btn${metaOpen ? ' is-on' : ''}`}
+            className={`word-abtn${metaOpen ? ' is-on' : ''}`}
             title="Page info (English title / Status / Slug)"
             aria-label="Page info"
             aria-expanded={metaOpen}
+            aria-pressed={metaOpen}
             onClick={() => setMetaOpen((v) => !v)}
           >
-            ⚙
+            ℹ <span className="word-abtn-text">Info</span>
           </button>
-          <button type="button" className="word-abtn" onClick={() => void loadVersions()} title="Version history">
+          <button
+            type="button"
+            className={`word-abtn${showVersions ? ' is-on' : ''}`}
+            onClick={() => void loadVersions()}
+            title="Version history"
+            aria-expanded={showVersions}
+            aria-pressed={showVersions}
+          >
             🕘 <span className="word-abtn-text">History</span>
           </button>
-          <span className="word-abtn" title="Screenshots used on this page (limit 20)" style={{ cursor: 'default' }}>
-            📷 {(section as any)?._count?.attachments ?? 0}/20
-          </span>
+          <button
+            type="button"
+            className={`word-abtn${screenshotsOpen ? ' is-on' : ''}`}
+            title="Screenshots on this page (limit 20)"
+            aria-expanded={screenshotsOpen}
+            aria-pressed={screenshotsOpen}
+            onClick={toggleScreenshots}
+          >
+            📷 {shotCount}/20
+          </button>
           <button
             type="button"
             className="word-abtn"
@@ -738,8 +1027,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           <button
             type="button"
             className="word-abtn"
+            disabled={!canReload}
             onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
-            title="Reload last saved"
+            title={canReload ? 'Reload last saved' : 'Nothing to reload — current content is saved'}
           >
             ↻ <span className="word-abtn-text">Reload</span>
           </button>
@@ -759,17 +1049,17 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           )}
           <button
             type="button"
-            className="word-save"
-            disabled={!section || saving || !!conflict || (legacy && !legacyConfirmed)}
+            className={`word-save${saveClean ? ' is-clean' : ''}`}
+            disabled={!canSave}
             onClick={() => void save()}
-            title="Save (Ctrl+S)"
+            title={saveClean ? 'All changes saved' : 'Save (Ctrl+S)'}
           >
-            ▣ {saving ? 'Saving…' : 'Save'}
+            {saving ? 'Saving…' : saveClean ? '✓ Saved' : 'Save'}
           </button>
           <button
             type="button"
             className="word-abtn word-icon-btn"
-            aria-label="Close"
+            aria-label="Close editor"
             title={dirty && !discardArmed ? 'Close (unsaved changes)' : 'Close'}
             onClick={requestClose}
           >
@@ -777,6 +1067,57 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </button>
         </div>
       </header>
+
+      {screenshotsOpen && (
+        <div className="word-shot-panel" role="dialog" aria-label="Screenshots on this page">
+          <div className="word-shot-head">
+            <span>Screenshots on this page ({shotCount}/20)</span>
+            <button
+              type="button"
+              className="word-shot-close"
+              aria-label="Close screenshots list"
+              onClick={() => setScreenshotsOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+          {screenshotsLoading ? (
+            <div className="word-shot-empty">Loading…</div>
+          ) : screenshotsError ? (
+            <div className="word-shot-error">{screenshotsError}</div>
+          ) : screenshots.length === 0 ? (
+            <div className="word-shot-empty">No screenshots uploaded for this page yet.</div>
+          ) : (
+            <ul className="word-shot-list">
+              {screenshots.map((s) => {
+                const usedNow = s.used || (body ?? '').includes(s.id) || JSON.stringify(bodyJson ?? '').includes(s.id);
+                return (
+                  <li key={s.id} className="word-shot-row">
+                    <div className="word-shot-info">
+                      <div className="word-shot-name" title={s.filename}>{s.filename}</div>
+                      <div className="word-shot-meta">
+                        {fmtBytes(s.size)} · {usedNow ? 'In use on page' : 'Unused'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="word-shot-del"
+                      disabled={usedNow || removingShotId === s.id}
+                      title={usedNow ? 'Still used on the page — remove it from the page content first' : 'Delete this unused screenshot file'}
+                      onClick={() => setConfirmRemoveShot(s)}
+                    >
+                      {removingShotId === s.id ? '…' : usedNow ? 'In use' : 'Remove'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {atShotLimit && (
+            <div className="word-shot-limit">Limit reached (20/20). Remove an unused screenshot before uploading a new one.</div>
+          )}
+        </div>
+      )}
 
       <div className="word-main">
         {!section && !error ? (
@@ -841,7 +1182,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 </div>
               )}
               {showVersions && (
-                <div className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs">
+                <div ref={versionsPanelRef} className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs">
                   <div className="mb-1 font-medium text-gray-700">Version history</div>
                   {versions.length === 0 ? (
                     <div className="text-gray-400">No earlier versions yet.</div>
@@ -851,6 +1192,13 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                         <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                           <span>{v.hasPhotos ? '📷 ' : ''}{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
                           <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void openDiff(v)}
+                              className="rounded bg-gray-100 px-2 py-1 font-medium text-gray-700 hover:bg-gray-200"
+                            >
+                              Diff
+                            </button>
                             <button
                               type="button"
                               disabled={restoring !== null}
@@ -870,6 +1218,61 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {diffVersion && (
+                    <div className="mt-2 border-t border-gray-100 pt-2">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="font-medium text-gray-700">Diff — {fmtDateTime(diffVersion.createdAt)} → Current</span>
+                        <button
+                          type="button"
+                          onClick={() => setDiffVersion(null)}
+                          className="rounded bg-gray-100 px-2 py-0.5 text-gray-600 hover:bg-gray-200"
+                        >
+                          Close diff
+                        </button>
+                      </div>
+                      {diffLoading ? (
+                        <div className="text-gray-400">Loading diff…</div>
+                      ) : diffError ? (
+                        <div className="text-red-600">{diffError}</div>
+                      ) : diffData && (
+                        <>
+                          {(diffData.titleOld !== diffData.titleNew || diffData.statusOld !== diffData.statusNew) && (
+                            <div className="mb-1 space-y-0.5">
+                              {diffData.titleOld !== diffData.titleNew && (
+                                <div>
+                                  <span className="rounded bg-red-50 px-1 text-red-700">- {diffData.titleOld}</span>{' '}
+                                  <span className="rounded bg-emerald-50 px-1 text-emerald-700">+ {diffData.titleNew}</span>
+                                </div>
+                              )}
+                              {diffData.statusOld !== diffData.statusNew && (
+                                <div>
+                                  Status: <span className="rounded bg-red-50 px-1 text-red-700">- {diffData.statusOld}</span>{' '}
+                                  <span className="rounded bg-emerald-50 px-1 text-emerald-700">+ {diffData.statusNew}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {diffData.lines.every((l) => l.type === 'same') ? (
+                            <div className="text-gray-500">No text changes between this version and the current editor content.</div>
+                          ) : (
+                            <div className="max-h-60 overflow-y-auto rounded border border-gray-100 bg-gray-50 font-mono text-[11px] leading-5">
+                              {diffData.lines.map((l, i) => (
+                                <div
+                                  key={i}
+                                  className={`whitespace-pre-wrap px-2 py-0.5 ${
+                                    l.type === 'add' ? 'bg-emerald-50 text-emerald-800' : l.type === 'del' ? 'bg-red-50 text-red-800' : 'text-gray-500'
+                                  }`}
+                                >
+                                  <span className="mr-1 select-none">{l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' '}</span>
+                                  {l.text}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -902,6 +1305,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   titleMm={titleMm}
                   titleEn={titleEn}
                   onImageFile={(f) => uploadImage(f)}
+                  imageDisabled={atShotLimit}
                   onCompositionStart={() => setComposing(true)}
                   onCompositionEnd={() => setComposing(false)}
                 />
@@ -994,6 +1398,17 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         variant="danger"
         onConfirm={() => { const id = confirmDelete; setConfirmDelete(null); void deleteVersion(id); }}
         onClose={() => setConfirmDelete(null)}
+      />
+    ) : null}
+    {confirmRemoveShot ? (
+      <ConfirmDialog
+        title={`Remove “${confirmRemoveShot.filename}”?`}
+        description={<>Delete this unused screenshot file? This cannot be undone.</>}
+        confirmLabel="Remove screenshot"
+        variant="danger"
+        confirmDisabled={removingShotId === confirmRemoveShot.id}
+        onConfirm={() => { const shot = confirmRemoveShot; setConfirmRemoveShot(null); void removeScreenshot(shot); }}
+        onClose={() => setConfirmRemoveShot(null)}
       />
     ) : null}
     {pendingOverwrite ? (

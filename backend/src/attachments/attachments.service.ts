@@ -353,6 +353,15 @@ export class AttachmentsService {
       if (!sharedEditor) throw new ForbiddenException('Not allowed to remove this asset attachment');
     }
 
+    if (attachment.manualSectionId) {
+      // Manual screenshots follow the page's own permission (manual.manage),
+      // not attachments.use; the manual service refuses screenshots still used
+      // in the page body before calling remove().
+      const manualEditor = await this.permissions.userHas(userId, 'manual.manage');
+      if (!manualEditor) throw new ForbiddenException('Not allowed to remove this manual screenshot');
+      sharedEditor = manualEditor;
+    }
+
     if (attachment.rfqId || attachment.quotationId) {
       // RFQ papers are a shared procurement record, like bill papers: any
       // attachments.use holder may correct this file (audited below).
@@ -376,7 +385,7 @@ export class AttachmentsService {
       action: 'ATTACHMENT_DELETED',
       module: 'ATTACHMENTS',
       recordId: id,
-      oldValue: { filename: attachment.filename, invoiceId: attachment.invoiceId, rfqId: attachment.rfqId, quotationId: attachment.quotationId },
+      oldValue: { filename: attachment.filename, invoiceId: attachment.invoiceId, manualSectionId: attachment.manualSectionId, rfqId: attachment.rfqId, quotationId: attachment.quotationId },
       severity: 'WARNING',
     });
     return { success: true };

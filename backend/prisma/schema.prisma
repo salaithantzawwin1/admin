@@ -892,7 +892,8 @@ model ManualSection {
   order         Int      @default(0)
   status        String   @default("PUBLISHED") // DRAFT | PUBLISHED
   keywords      String?  @db.Text // extra search terms the page body does not contain
-  lastCheckedAt DateTime?
+  lastCheckedAt     DateTime?
+  lastCheckedByName String?
   updatedById   String?  @db.Uuid
   updatedByName String?
   createdAt     DateTime @default(now())

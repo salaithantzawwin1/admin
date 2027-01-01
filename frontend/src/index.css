@@ -224,6 +224,10 @@ html::-webkit-scrollbar-thumb:hover {
 
 /* Text the editor put below a picture (clear: both) starts under the picture, full width. */
 .rich-content p[style*="clear: both"] { clear: both; }
+/* Headings and non-floated (stacked/centred) pictures always start on a new
+   row, so an earlier floated screenshot can never leak beside them. */
+.rich-content h2, .rich-content h3 { clear: both; }
+.rich-content figure:not([style*="float"]) { clear: both; }
 .rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1.75em 0.75em 0; }
 .rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.75em 1.75em; }
 /* a chosen width wins over the float cap, whatever order the declarations are in */
@@ -256,6 +260,9 @@ html::-webkit-scrollbar-thumb:hover {
     margin: 0.75em auto !important;
   }
   .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: 100% !important; }
+  /* A chosen width (e.g. a centred 60% screenshot) also goes full width on
+     phones so the picture stays readable. */
+  .rich-content figure[style*="width"] { width: 100% !important; }
   .rich-content figure[style*="float: left"] img, .rich-content figure[style*="float: right"] img,
   .rich-content figure > img { width: 100% !important; }
   /* Beside-photo text is a deliberate choice: keep the float on phones so
@@ -418,9 +425,13 @@ html::-webkit-scrollbar-thumb:hover {
 @media (min-width: 1024px) {
   .manual-reader-content,
   .manual-reader-card h2,
-  .manual-reader-card h3 {
+  .manual-reader-card h3,
+  .manual-reader-card mark.manual-search-hit {
     scroll-margin-top: calc(var(--ams-header-h, 69px) + 12px + var(--manual-sticky-h, 158px) + 12px);
   }
+  /* Let the TOC column reach into the main bottom padding, so the sticky card
+     can keep its 12px bottom gap even at the last scroll position. */
+  .manual-toc-aside { margin-bottom: -12px; }
 }
 
 /* ---- Tiptap manual editor: table/image editing affordances ---- */
@@ -482,11 +493,45 @@ textarea:focus-visible {
 
 /* ---- Manual print (#11): cover first, then pages with numbers ---- */
 @media print {
+  /* Print / PDF portal is mounted directly in <body>, so the app shell and
+     the reader page do not print around the book. */
+  html:has(.manual-print-book), html:has(.manual-print-book) body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  body:has(.manual-print-book) > #root { display: none !important; }
+  .manual-print-book { display: block !important; }
   .manual-print-cover { page-break-after: always; text-align: center; padding-top: 28vh; }
   .manual-print-cover-title { font-size: 28pt; font-weight: 700; }
   .manual-print-cover-sub { margin-top: 1em; color: #555; }
-  .manual-print-page { page-break-before: always; }
-  .manual-print-page:first-of-type { page-break-before: auto; }
+  .manual-print-page { page-break-before: always; break-before: page; }
+  .manual-print-page:first-of-type { page-break-before: auto; break-before: auto; }
+  .manual-print-page h1 { font-size: 20pt; font-weight: 700; margin: 0 0 0.6em; }
+  .manual-print-page h1, .manual-print-page h2, .manual-print-page h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .manual-print-page p { orphans: 3; widows: 3; }
+  /* A photo and its caption stay on one page; floated photos join the
+     normal flow so they do not slide across a page break. */
+  .manual-print-page figure {
+    float: none !important;
+    width: auto !important;
+    max-width: 100% !important;
+    margin: 0.75em auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .manual-print-page figure img { max-width: 100% !important; height: auto !important; }
+  .manual-print-page figcaption { break-before: avoid; page-break-before: avoid; }
+  /* Tables may split across pages, but header rows repeat on each page and
+     a single row never breaks in half. */
+  .manual-print-page table { width: 100%; border-collapse: collapse; }
+  .manual-print-page thead { display: table-header-group; }
+  .manual-print-page tfoot { display: table-footer-group; }
+  .manual-print-page tr { break-inside: avoid; page-break-inside: avoid; }
+  .manual-print-page th, .manual-print-page td { border: 1px solid #d1d5db; padding: 4px 6px; }
   @page { @bottom-center { content: counter(page); } }
 }
 
@@ -763,6 +808,24 @@ textarea:focus-visible {
   overflow: auto;
 }
 .word-table-panel { width: 276px; }
+/* Desktop: the Edit image panel docks as a side column instead of floating
+   over the paper. The canvas reserves room on the right so photos stay
+   visible and clickable while the panel is open. */
+@media (min-width: 1280px) {
+  .word-shell:has(.word-photo) .word-canvas { padding-right: 304px; }
+  .word-shell:has(.word-photo) .word-paper {
+    width: min(var(--reader-card-width, 1020px), calc(100vw - 340px));
+  }
+  .word-float.word-photo {
+    left: auto !important;
+    top: 115px !important;
+    right: 12px;
+    bottom: 12px;
+    width: 288px;
+    max-height: none;
+    overflow: auto;
+  }
+}
 .word-float-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 700; }
 .word-float-head button {
   width: 24px;
@@ -898,3 +961,105 @@ textarea:focus-visible {
   .word-meta-slug { padding-bottom: 4px; }
   .word-statusbar { padding: 4px 10px; font-size: 11px; gap: 6px; }
 }
+
+/* ---- P3 #9: copy link to this heading ---- */
+.rich-content h2, .rich-content h3 { position: relative; }
+.heading-copy-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 0.4rem;
+  padding: 0.15rem 0.3rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.375rem;
+  background: #fff;
+  font-size: 0.72em;
+  line-height: 1;
+  vertical-align: middle;
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.rich-content h2:hover .heading-copy-link,
+.rich-content h3:hover .heading-copy-link,
+.heading-copy-link:focus-visible { opacity: 1; background: #f3f4f6; }
+@media (hover: none) { .heading-copy-link { opacity: 0.8; } }
+@media print { .heading-copy-link { display: none !important; } }
+
+/* ---- Section 12 High-priority editor fixes ---- */
+.word-save.is-clean {
+  background: var(--w-surface);
+  color: var(--w-muted);
+  border: 1px solid var(--w-line);
+  font-weight: 500;
+}
+.word-save.is-clean:disabled { opacity: 1; cursor: default; }
+.word-clear-t { font-size: 11px; font-weight: 600; letter-spacing: -0.02em; }
+.word-upload-btn.is-disabled { opacity: 0.35; cursor: not-allowed; }
+.word-shot-panel {
+  position: absolute;
+  top: 60px;
+  right: 14px;
+  z-index: 90;
+  width: min(340px, calc(100vw - 28px));
+  max-height: min(420px, calc(100vh - 140px));
+  display: flex;
+  flex-direction: column;
+  background: var(--w-surface);
+  color: var(--w-ink);
+  border: 1px solid var(--w-line);
+  border-radius: 12px;
+  box-shadow: var(--w-shadow);
+  font-size: 12px;
+  overflow: hidden;
+}
+.word-shot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--w-line);
+  font-weight: 600;
+}
+.word-shot-close {
+  border: none;
+  background: transparent;
+  color: var(--w-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: 6px;
+}
+.word-shot-close:hover { background: var(--w-hover); color: var(--w-ink); }
+.word-shot-list { margin: 0; padding: 4px; list-style: none; overflow-y: auto; }
+.word-shot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px;
+  border-radius: 8px;
+}
+.word-shot-row:hover { background: var(--w-hover); }
+.word-shot-info { min-width: 0; flex: 1; }
+.word-shot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.word-shot-meta { color: var(--w-muted); font-size: 11px; margin-top: 1px; }
+.word-shot-del {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--w-line);
+  border-radius: 7px;
+  background: var(--w-surface);
+  color: var(--w-ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+.word-shot-del:hover:not(:disabled) { background: var(--w-hover); }
+.word-shot-del:disabled { opacity: 0.55; cursor: default; }
+.word-shot-empty, .word-shot-error, .word-shot-limit { padding: 10px; color: var(--w-muted); }
+.word-shot-error { color: #c0392b; }
+.word-shot-limit { border-top: 1px solid var(--w-line); color: #b45309; }
+.word-theme-dark .word-shot-del:hover:not(:disabled) { background: var(--w-hover); }

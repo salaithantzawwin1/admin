@@ -17,6 +17,7 @@ interface Props {
   titleMm?: string;
   titleEn?: string;
   onImageFile?: (file: File) => Promise<string>;
+  imageDisabled?: boolean;
   onCompositionStart?: () => void;
   onCompositionEnd?: () => void;
 }
@@ -29,7 +30,7 @@ const WRAP_OPTIONS = [
   ['none', '■', 'Own row, left aligned, no text wrap'],
 ] as const;
 
-export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleEn, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
+export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleEn, onImageFile, imageDisabled = false, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const [linkOpen, setLinkOpen] = useState(false);
@@ -99,6 +100,10 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
 
   const insertImage = useCallback(async (file: File) => {
     if (!editor || !onImageFile) return;
+    if (imageDisabled) {
+      toast('Screenshot limit reached (20/20). Remove an unused screenshot first.', 'error');
+      return;
+    }
     try {
       const path = await onImageFile(file);
       const m = path.match(/\/api\/attachments\/([0-9a-fA-F-]{36})\/download/);
@@ -108,7 +113,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     } catch (e) {
       toast((e as Error)?.message || 'Image upload failed', 'error');
     }
-  }, [editor, onImageFile]);
+  }, [editor, onImageFile, imageDisabled]);
   insertImageRef.current = insertImage;
 
   // Swap stored attachment paths for ticketed preview URLs so images render
@@ -386,10 +391,12 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
 
   if (!editor) return <div className="word-editor-loading">Loading editor…</div>;
 
-  const btn = (label: any, onClick: () => void, active = false, title?: string, disabled = false) => (
+  const btn = (label: any, onClick: () => void, active: boolean | null = null, title?: string, disabled = false) => (
     <button
       type="button"
       title={title || (typeof label === 'string' ? label : undefined)}
+      aria-label={title || (typeof label === 'string' ? label : undefined)}
+      aria-pressed={active === null ? undefined : active}
       disabled={disabled}
       onClick={onClick}
       className={`word-tb${active ? ' is-active' : ''}`}
@@ -465,6 +472,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'none' ? imgAttrs.wrap : 'center';
   const imgCaptionTop = typeof imgAttrs.captionTop === 'string' ? imgAttrs.captionTop : '';
   const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
+  const imgAlt = typeof imgAttrs.alt === 'string' ? imgAttrs.alt : '';
   const rowHeight = inTable ? (typeof editor.getAttributes('tableRow')?.height === 'number' ? editor.getAttributes('tableRow').height : null) : null;
   const [rowHeightDraft, setRowHeightDraft] = useState<string>(rowHeight != null ? String(rowHeight) : '');
   const rowHeightDraftRef = useRef(rowHeightDraft);
@@ -600,8 +608,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   return (
     <>
       <div className="word-ribbon" role="toolbar" aria-label="Editor toolbar">
-        {btn('↶', () => editor.chain().focus().undo().run(), false, 'Undo (Ctrl+Z)', !editor.can().undo())}
-        {btn('↷', () => editor.chain().focus().redo().run(), false, 'Redo (Ctrl+Y)', !editor.can().redo())}
+        {btn('↶', () => editor.chain().focus().undo().run(), null, 'Undo (Ctrl+Z)', !editor.can().undo())}
+        {btn('↷', () => editor.chain().focus().redo().run(), null, 'Redo (Ctrl+Y)', !editor.can().redo())}
         <span className="word-sep" />
         <select
           aria-label="Paragraph style"
@@ -638,12 +646,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         {btn('B', () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'), 'Bold (Ctrl+B)')}
         {btn('I', () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'), 'Italic (Ctrl+I)')}
         {btn('U', () => editor.chain().focus().toggleUnderline().run(), editor.isActive('underline'), 'Underline (Ctrl+U)')}
-        {btn('S', () => editor.chain().focus().toggleStrike().run(), editor.isActive('strike'), 'Strike')}
+        {btn(<span className="word-strike-t">S</span>, () => editor.chain().focus().toggleStrike().run(), editor.isActive('strike'), 'Strike')}
         <div className="word-pop-wrap" data-pop>
           <button
             type="button"
             title="Text color"
             aria-label="Text color"
+            aria-expanded={pop === 'text'}
+            aria-pressed={pop === 'text'}
             onClick={() => setPop(pop === 'text' ? null : 'text')}
             className={`word-tb word-color-btn${pop === 'text' ? ' is-active' : ''}`}
           >
@@ -680,6 +690,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             type="button"
             title="Highlight color"
             aria-label="Highlight color"
+            aria-expanded={pop === 'bg'}
+            aria-pressed={pop === 'bg'}
             onClick={() => setPop(pop === 'bg' ? null : 'bg')}
             className={`word-tb word-color-btn${pop === 'bg' ? ' is-active' : ''}`}
           >
@@ -710,7 +722,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             </div>
           )}
         </div>
-        {btn(<span className="word-strike-t">T</span>, clearFormatting, false, 'Clear formatting')}
+        {btn(<span className="word-clear-t">Tx</span>, clearFormatting, null, 'Clear formatting')}
         <span className="word-sep" />
         {btn('•≡', () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
         {btn('1≡', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
@@ -722,14 +734,19 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'Justify')}
         <span className="word-sep" />
         {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
-        {btn('▦ Table', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Insert table')}
+        {btn('▦ Table', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), null, 'Insert table')}
         {onImageFile && (
-          <label className="word-tb word-upload-btn" title="Insert image (paste from clipboard also works)">
-            ▣ Image
+          <label
+            className={`word-tb word-upload-btn${imageDisabled ? ' is-disabled' : ''}`}
+            title={imageDisabled ? 'Screenshot limit reached (20/20) — remove an unused screenshot first' : 'Insert image (paste from clipboard also works)'}
+            aria-disabled={imageDisabled}
+          >
+            🖼 Image
             <input
               type="file"
               accept="image/*"
               className="hidden"
+              disabled={imageDisabled}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void insertImage(f);
@@ -742,7 +759,9 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <button
             type="button"
             title="Help and shortcuts"
-            aria-label="Help"
+            aria-label="Help and shortcuts"
+            aria-expanded={helpOpen}
+            aria-pressed={helpOpen}
             onClick={() => setHelpOpen((v) => !v)}
             className={`word-tb${helpOpen ? ' is-active' : ''}`}
           >
@@ -963,6 +982,18 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
               ))}
             </div>
           </div>
+          <label className="word-float-field">
+            <span>Alt text</span>
+            <input
+              type="text"
+              key={`${imgAttrs.attachmentId || 'image'}-alt`}
+              defaultValue={imgAlt}
+              placeholder="Describe the image for screen readers..."
+              aria-label="Image alt text"
+              maxLength={200}
+              onChange={(e) => { editor.chain().updateAttributes('image', { alt: e.target.value.slice(0, 200) }).run(); }}
+            />
+          </label>
           <label className="word-float-field">
             <span>Caption (below)</span>
             <input

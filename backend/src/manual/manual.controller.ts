@@ -62,8 +62,14 @@ export class ManualController {
   }
 
   @Get('search')
-  search(@Query('q') q?: string) {
-    return this.manual.search(q ?? '');
+  search(@Req() req, @Query('q') q?: string) {
+    return this.manual.search(q ?? '', this.actor(req));
+  }
+
+  /** Page view counter (#10) — any signed-in reader. */
+  @Post('sections/:slug/view')
+  recordView(@Req() req, @Param('slug') slug: string) {
+    return this.manual.recordView(slug, this.actor(req));
   }
 
   @Get('sections/:slug')
@@ -99,6 +105,12 @@ export class ManualController {
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/insights')
+  insights() {
+    return this.manual.insights();
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Get('manage/feedback')
   listAllFeedback(@Query('cursor') cursor?: string) {
     return this.manual.listAllFeedback(cursor);
@@ -114,6 +126,12 @@ export class ManualController {
   @Get('manage/sections/:slug/versions')
   listVersions(@Param('slug') slug: string) {
     return this.manual.listVersions(slug);
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/sections/:slug/versions/:versionId')
+  getVersion(@Param('slug') slug: string, @Param('versionId') versionId: string) {
+    return this.manual.getVersion(slug, versionId);
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
@@ -163,6 +181,18 @@ export class ManualController {
   uploadScreenshot(@Req() req, @Param('slug') slug: string, @UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) throw new BadRequestException('No file provided');
     return this.manual.uploadScreenshot(slug, file, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/sections/:slug/screenshots')
+  listScreenshots(@Param('slug') slug: string) {
+    return this.manual.listScreenshots(slug);
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Delete('manage/sections/:slug/screenshots/:attachmentId')
+  removeScreenshot(@Req() req, @Param('slug') slug: string, @Param('attachmentId') attachmentId: string) {
+    return this.manual.removeScreenshot(slug, attachmentId, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)

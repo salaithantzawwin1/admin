@@ -48,6 +48,7 @@ export interface ManualPage {
   updatedAt: Date;
   updatedByName: string | null;
   lastCheckedAt?: Date | null;
+  lastCheckedByName?: string | null;
   feedbackHelpful?: number;
   feedbackNotHelpful?: number;
 }
@@ -149,6 +150,7 @@ export class ManualService {
         updatedAt: section.updatedAt,
         updatedByName: section.updatedByName,
         lastCheckedAt: section.lastCheckedAt ?? null,
+        lastCheckedByName: section.lastCheckedByName ?? null,
       },
       chapter,
       prev: link(at - 1),
@@ -157,7 +159,7 @@ export class ManualService {
   }
 
   /** Title / keyword / body search over published pages. */
-  async search(q: string): Promise<ManualSearchHit[]> {
+  async search(q: string, actor?: Actor): Promise<ManualSearchHit[]> {
     const term = (q ?? '').trim();
     if (term.length < 2) return [];
     const rows = await this.prisma.manualSection.findMany({
@@ -174,6 +176,15 @@ export class ManualService {
       orderBy: [{ order: 'asc' }],
       take: 40,
     });
+    if (actor) {
+      // Insights (#10): remember the query and hit count so zero-result
+      // searches show content gaps. Logging must never break search.
+      void this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'MANUAL_SEARCH', module: 'USER_MANUAL',
+        newValue: { query: term, resultCount: rows.length },
+      }).catch(() => undefined);
+    }
     if (rows.length === 0) return [];
     const all = (await this.prisma.manualSection.findMany({
       select: { id: true, parentId: true, titleEn: true },
@@ -236,7 +247,7 @@ export class ManualService {
     const sections = (await this.prisma.manualSection.findMany({
       select: {
         id: true, slug: true, parentId: true, titleEn: true, titleMm: true,
-        order: true, status: true, updatedAt: true, updatedByName: true, lastCheckedAt: true,
+        order: true, status: true, updatedAt: true, updatedByName: true, lastCheckedAt: true, lastCheckedByName: true,
       },
       orderBy: [{ parentId: 'asc' }, { order: 'asc' }, { titleEn: 'asc' }],
     })) as unknown as ManualPage[];
@@ -396,7 +407,10 @@ export class ManualService {
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
     if (isAutosave) delete data.status; // autosave never publishes or changes status
-    if (dto.markChecked) data.lastCheckedAt = new Date();
+    if (dto.markChecked) {
+      data.lastCheckedAt = new Date();
+      data.lastCheckedByName = actor.username;
+    }
 
     const bodyChanged = newBodyHtml !== undefined && newBodyHtml !== before.bodyHtml;
     const changed =
@@ -481,6 +495,38 @@ export class ManualService {
     const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
     if (!section) throw new NotFoundException('Manual page not found');
     return this.attachments.upload(file, undefined, actor.userId, actor.username, undefined, undefined, section.id);
+  }
+
+  /** Screenshots for one page (7/20 panel): metadata + whether still embedded. */
+  async listScreenshots(slug: string) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true, bodyHtml: true, bodyJson: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    const rows = await this.prisma.attachment.findMany({
+      where: { manualSectionId: section.id },
+      select: { id: true, filename: true, mimeType: true, size: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const json = JSON.stringify(section.bodyJson ?? '');
+    return rows.map((r) => ({
+      ...r,
+      used: (section.bodyHtml ?? '').includes(r.id) || json.includes(r.id),
+    }));
+  }
+
+  /** Remove one unused screenshot (manual.manage). Used images are refused. */
+  async removeScreenshot(slug: string, attachmentId: string, actor: Actor) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true, bodyHtml: true, bodyJson: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    const att = await this.prisma.attachment.findFirst({
+      where: { id: attachmentId, manualSectionId: section.id },
+      select: { id: true },
+    });
+    if (!att) throw new NotFoundException('Screenshot not found');
+    const json = JSON.stringify(section.bodyJson ?? '');
+    if ((section.bodyHtml ?? '').includes(att.id) || json.includes(att.id)) {
+      throw new BadRequestException('This screenshot is still used on the page. Remove it from the page content first.');
+    }
+    return this.attachments.remove(att.id, actor.userId, actor.username);
   }
 
   async remove(slug: string, actor: Actor) {
@@ -580,6 +626,139 @@ export class ManualService {
   }
 
   // ============================================================ feedback / versions / checked
+
+  /** Page view counter (#10): one audit row per reader page open. */
+  async recordView(slug: string, actor: Actor) {
+    const row = await this.prisma.manualSection.findFirst({
+      where: { slug, status: 'PUBLISHED' },
+      select: { id: true, slug: true, titleEn: true },
+    });
+    if (!row) throw new NotFoundException('Manual page not found');
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_PAGE_VIEWED', module: 'USER_MANUAL', recordId: row.id,
+      newValue: { slug: row.slug, titleEn: row.titleEn },
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Manual insights (#10): top viewed pages, zero-result searches, and
+   * feedback status. Built from the audit log + current sections; degrades
+   * to empty lists when the audit model is unavailable.
+   */
+  async insights() {
+    const sections = (await this.prisma.manualSection.findMany({
+      select: { id: true, slug: true, titleEn: true, titleMm: true, status: true },
+      orderBy: [{ order: 'asc' }, { titleEn: 'asc' }],
+    })) as { id: string; slug: string; titleEn: string; titleMm: string | null; status: string }[];
+    const byId = new Map(sections.map((s) => [s.id, s]));
+
+    // Top viewed pages (audit rows grouped by section id).
+    let topViewed: { slug: string; titleEn: string; titleMm: string | null; views: number; status: string }[] = [];
+    if (this.prisma.auditLog?.groupBy) {
+      try {
+        const rawGroups = await this.prisma.auditLog.groupBy({
+          by: ['recordId'],
+          where: { module: 'USER_MANUAL', action: 'MANUAL_PAGE_VIEWED', recordId: { not: null } },
+          _count: { _all: true },
+        });
+        const groups = rawGroups as unknown as { recordId: string | null; _count: { _all: number } }[];
+        topViewed = groups
+          .map((g) => {
+            const sec = g.recordId ? byId.get(g.recordId) : undefined;
+            if (!sec) return null;
+            return { slug: sec.slug, titleEn: sec.titleEn, titleMm: sec.titleMm, views: g._count._all, status: sec.status };
+          })
+          .filter((x): x is { slug: string; titleEn: string; titleMm: string | null; views: number; status: string } => x !== null)
+          .sort((a, b) => b.views - a.views || a.titleEn.localeCompare(b.titleEn))
+          .slice(0, 10);
+      } catch { topViewed = []; }
+    }
+
+    // Searches: recent rows, aggregate zero-result queries in JS so JSON
+    // payloads stay portable across old Prisma versions.
+    let zeroResultSearches: { query: string; count: number }[] = [];
+    let searchesTotal = 0;
+    if (this.prisma.auditLog?.findMany) {
+      try {
+        const rows = (await this.prisma.auditLog.findMany({
+          where: { module: 'USER_MANUAL', action: 'MANUAL_SEARCH' },
+          select: { newValue: true },
+          orderBy: { createdAt: 'desc' },
+          take: 3000,
+        })) as { newValue: unknown }[];
+        searchesTotal = rows.length;
+        const counts = new Map<string, number>();
+        for (const r of rows) {
+          const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { query?: unknown; resultCount?: unknown } : {};
+          if (typeof nv.query !== 'string' || nv.resultCount !== 0) continue;
+          const term = nv.query.trim().toLowerCase();
+          if (!term) continue;
+          counts.set(term, (counts.get(term) ?? 0) + 1);
+        }
+        zeroResultSearches = [...counts.entries()]
+          .map(([query, count]) => ({ query, count }))
+          .sort((a, b) => b.count - a.count || a.query.localeCompare(b.query))
+          .slice(0, 10);
+      } catch { zeroResultSearches = []; }
+    }
+
+    // Feedback status: votes + comments + pages that need attention.
+    let helpfulTotal = 0;
+    let notHelpfulTotal = 0;
+    let commentsTotal = 0;
+    const helpfulBy = new Map<string, number>();
+    const notHelpfulBy = new Map<string, number>();
+    if (this.prisma.auditLog?.groupBy) {
+      try {
+        const rawGroups = await this.prisma.auditLog.groupBy({
+          by: ['recordId', 'action'],
+          where: { module: 'USER_MANUAL', action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] } },
+          _count: { _all: true },
+        });
+        const groups = rawGroups as unknown as { recordId: string | null; action: string; _count: { _all: number } }[];
+        for (const g of groups) {
+          if (g.action === 'MANUAL_FEEDBACK_HELPFUL') {
+            helpfulTotal += g._count._all;
+            if (g.recordId) helpfulBy.set(g.recordId, (helpfulBy.get(g.recordId) ?? 0) + g._count._all);
+          } else {
+            notHelpfulTotal += g._count._all;
+            if (g.recordId) notHelpfulBy.set(g.recordId, (notHelpfulBy.get(g.recordId) ?? 0) + g._count._all);
+          }
+        }
+      } catch { /* keep zeros */ }
+    }
+    if (this.prisma.auditLog?.count) {
+      try {
+        commentsTotal = await this.prisma.auditLog.count({
+          where: {
+            module: 'USER_MANUAL',
+            action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+            newValue: { path: ['comment'], not: Prisma.AnyNull },
+          },
+        });
+      } catch { commentsTotal = 0; }
+    }
+    const issuePages = sections
+      .map((s) => {
+        const helpful = helpfulBy.get(s.id) ?? 0;
+        const notHelpful = notHelpfulBy.get(s.id) ?? 0;
+        if (helpful === 0 && notHelpful === 0) return null;
+        const status = notHelpful > helpful ? 'Needs attention' : helpful > 0 ? 'Helpful' : 'Mixed';
+        return { slug: s.slug, titleEn: s.titleEn, titleMm: s.titleMm, helpful, notHelpful, status };
+      })
+      .filter((x): x is { slug: string; titleEn: string; titleMm: string | null; helpful: number; notHelpful: number; status: string } => x !== null)
+      .sort((a, b) => b.notHelpful - a.notHelpful || b.helpful - a.helpful || a.titleEn.localeCompare(b.titleEn))
+      .slice(0, 10);
+
+    return {
+      topViewed,
+      zeroResultSearches,
+      searchesTotal,
+      feedback: { helpful: helpfulTotal, notHelpful: notHelpfulTotal, comments: commentsTotal, issuePages },
+    };
+  }
 
   /** Reader feedback (#8): was this page helpful? Stored in the section keywords-free audit trail. */
   async feedback(slug: string, helpful: boolean, comment: string | undefined, actor: Actor) {
@@ -724,6 +903,19 @@ export class ManualService {
     } catch { return []; }
   }
 
+  /** One version's full body, for the History diff view (#12). */
+  async getVersion(slug: string, versionId: string) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
+    const ver = await this.prisma.manualVersion.findFirst({
+      where: { id: versionId, sectionId: section.id },
+      select: { id: true, titleEn: true, titleMm: true, status: true, savedByName: true, createdAt: true, bodyHtml: true },
+    });
+    if (!ver) throw new NotFoundException('Version not found');
+    return { ...ver, bodyHtml: ver.bodyHtml || '' };
+  }
+
   /** Version history (#5): previous saves, newest first. */
   async listVersions(slug: string): Promise<ManualVersionRow[]> {
     const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
@@ -802,15 +994,15 @@ export class ManualService {
     if (!before) throw new NotFoundException('Manual page not found');
     const after = await this.prisma.manualSection.update({
       where: { slug },
-      data: { lastCheckedAt: new Date(), updatedById: actor.userId, updatedByName: actor.username },
+      data: { lastCheckedAt: new Date(), lastCheckedByName: actor.username, updatedById: actor.userId, updatedByName: actor.username },
     });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MANUAL_SECTION_CHECKED', module: 'USER_MANUAL', recordId: after.id,
-      oldValue: { lastCheckedAt: before.lastCheckedAt ?? null },
-      newValue: { lastCheckedAt: after.lastCheckedAt },
+      oldValue: { lastCheckedAt: before.lastCheckedAt ?? null, lastCheckedByName: before.lastCheckedByName ?? null },
+      newValue: { lastCheckedAt: after.lastCheckedAt, lastCheckedByName: after.lastCheckedByName },
     });
-    return { ok: true, slug: after.slug, lastCheckedAt: after.lastCheckedAt };
+    return { ok: true, slug: after.slug, lastCheckedAt: after.lastCheckedAt, lastCheckedByName: after.lastCheckedByName };
   }
 
   // ------------------------------------------------------------ helpers

@@ -232,3 +232,248 @@ Priority rules: **P1** = high reader/editor value and low risk; **P2** = content
 | P3 | Previous / next page links and related pages at the bottom of a reader page | Helps readers continue to the next step instead of going back to the TOC. Uses existing tree order and needs no new data. |
 | P3 | Version diff view in History (highlight added / removed text between two versions) | Reviewers can see what changed between versions at a glance, which makes restore decisions safer. |
 | P3 | Check image upload size and auto-compress large screenshots | Large PNG screenshots slow down loading on office Wi-Fi and mobile. Compressing on upload keeps pages fast without changing the stored page text. |
+
+## 8. Completed on Testing `:8030` — rail bottom fix, content layout pass, TOC sticky height (2027-01-01)
+
+All items were built and checked on Testing `:8030` at 1366×700. Production `:80` stayed untouched on `513aac2`. Source changes are in the server working tree (not committed at the time of writing).
+
+### 8.1 Layout sidebar rail no longer slides under the app bar at page bottom
+
+- **Cause:** the Manual TOC wrapper used `lg:h-full`; together with the 38px toggle button above the card it made the document 14px taller than the `.flex` wrapper (docHeight 1492 vs flex bottom 1478). At the last scroll position the flex container ended 14px above the viewport bottom, so the sticky rail (631px tall, `top: 69px`) was pushed up to y 55 and its top 14px sat behind the app bar.
+- **Fix:** the Manual TOC `<aside>` is a flex column at `lg` (`lg:flex lg:flex-col`), and the wrapper is `lg:flex-1 lg:min-h-0` instead of `lg:h-full`. Added `.manual-toc-aside { margin-bottom: -12px }` at ≥1024px so the sticky card can keep its 12px bottom gap at the last scroll position. `Layout.tsx` was not changed.
+- **Result (1366×700):** document height 1478px (no 14px leak), rail rect y 69–700 at scroll 0, mid and max. Checked on `/manual/telegram-bot` (max scroll 778) and `/manual/telegram-new-car-request` (max scroll 1673): at the page bottom rail top is 69px (not 55px), bottom 700px.
+
+### 8.2 Content layout pass for Telegram New Car Request
+
+- **Database (Testing only):** `telegram-new-car-request` had 4 `figure style="float: left; width: 30/25/20/25%"` pictures and 12 empty `<p></p>` placeholders. Changed to `style="width: 60%"` with `img width="60%"` (Tiptap `wrap: center`, `width: 60` in `bodyJson`), one per row and centred; removed the empty paragraphs; captions and attachment URLs are unchanged. `updatedAt` and `lockVersion` were updated.
+- **Backups on server:** `/tmp/manual-tg-newcar-backup.html` (old HTML) and `/tmp/manual-tg-newcar-row-backup.json` (old row incl. `bodyJson`).
+- **CSS:** added `.rich-content h2, .rich-content h3 { clear: both; }` and `.rich-content figure:not([style*="float"]) { clear: both; }` so headings and stacked/centred pictures start on a new row after a floated figure. Verified `clear: both` on an `h3` in `/manual/telegram-bot`.
+- **Rendered check (1366×700):** 4 figures, each 546px wide (60% of the 910px content column), equal left/right gap 182px, `float: none`, tops 394 / 768 / 1197 / 1685 (one per row), 0 empty paragraphs.
+- **`meeting-room-request`:** no row with this slug or title exists in the Testing DB (19 sections). No content change was possible there; the page must be created or synced to Testing first, then the same pass can be applied. The CSS clear rules already cover it once present.
+
+### 8.3 TOC card uses more height while sticky
+
+- `Manual.tsx` now tracks the stuck state (scroll/resize listener compares the card's `getBoundingClientRect().top` with its sticky `top`).
+- Scroll 0: `max-height` 383px → card y 305–688 (still fits before sticking).
+- Sticky: `max-height` = `100vh - 69 - 12 - 158 - 12 - 12` = 437px at 700px height → card y 251–688: 12px below the header card (bottom 239) and 12px above the viewport bottom. This is 54px more usable height than before (old bottom 634 / 66px gap).
+- Checked on `/manual/telegram-new-car-request` and `/manual/telegram-bot` at scroll 300 and max scroll: card y 251–688, internal scroll reaches the last item (`scrollHeight 583 > clientHeight 435` on the Telegram page), no overlap with the header card or app bar.
+
+## 9. P1 backlog follow-up — search jump, alt text and mobile check (2027-01-01)
+
+Testing `:8030` only; Production `:80` untouched on `513aac2`.
+
+### 9.1 P1 status
+
+| P1 item | Status |
+|---|---|
+| Image layout pass for Telegram New Car Request / Meeting Room Request | `telegram-new-car-request` done (8.2). `meeting-room-request` is **blocked**: it exists in the Production DB (`meeting-room-request | Meeting Room Request`), but the Testing DB has no such slug/title. Nothing was changed on Production. The page must be created or synced to Testing first; the clear CSS rules are already in place for it. |
+| Search result direct jump + highlight | Done. Body matches highlight and jump to the first match. Title-only matches now also highlight the matching word in the page title and land on the page top. Tested on Testing: `Telegram` result → `/manual/car-request` (body mark), `Car` → `/manual/car-request-web` (3 marks), same-page `Telegram` on `/manual/telegram-new-car-request` highlights the title word. |
+| Mobile 375–430px check | Done, see 9.2. One bug fixed (mobile TOC card treated as stuck) and one readability improvement (chosen-width figures go full width on phones). |
+| Image alt text and caption field | Done, see 9.3. |
+
+### 9.2 Mobile check (375×812, 390×844, 430×932)
+
+- **Sticky header / app bar:** app bar stays at y 0–69; the manual header card is static on phones (not `lg:sticky`); menu button and search are reachable. No horizontal overflow (`docScrollW 365/380/420` ≤ viewport; 0 elements outside the viewport on reader pages).
+- **TOC drawer:** opens from the `📑` toggle, closes again. At 375×812 the card measured 327–850 before the fix (bottom 38px below the viewport) because the hidden 0×0 card counted as “stuck”. Fixed in `Manual.tsx`: stuck detection now runs only at `min-width: 1024px` and ignores zero-size cards. After the fix at 375×812: card 327–796 (fits, `max-height` 469px, card scroll reaches the last item); at 430×932: card 327–912 (fits).
+- **Search:** typing `Telegram`, opening results, clicking `Telegram New Car Request` on `/manual/telegram-bot` lands on `/manual/telegram-new-car-request`; the drawer closes, the page scrolls to the content (scrollY 343), and `Telegram` is highlighted in the title. Search results card fits the viewport (12–368 at 390px).
+- **Image lightbox:** tapping the first screenshot opens the lightbox (dialog 0–380 × 0–844 at 390px; image 348×210 inside viewport, natural 497×301). Escape closes it.
+- **Figures on phones:** a chosen-width figure now goes full width under 768px (`index.css`: `.rich-content figure[style*="width"] { width: 100% !important; }`), so centred 60% screenshots stay readable on phones (322px wide at 390px, 362px at 430px instead of 193px). Desktop keeps 60% (546px at 1366px).
+- **Desktop regression check (1366×700, fresh load):** TOC sticky card 251–688 (`max-height` 437px), rail y 69–700 at scroll 300 and at page bottom (1673), figures 546px.
+
+### 9.3 Image alt text and caption fields
+
+- `frontend/src/components/TiptapEditor.tsx`: the **Edit image** panel now has an **Alt text** input (max 200 chars) above **Caption (below)**; changing it updates the `alt` attribute of the selected image in the editor. Caption (below) and Text above image fields already existed and still show the saved values.
+- Checked in the editor on `/manual/telegram-new-car-request`: panel fields = Width, Height (px), Alt text, Caption (below), Text above image. Alt changed to `Telegram New Car Request - Date field` and the editor `<img alt>` updated. Editor closed with **Discard**; the database row still has `alt="image.png"` (no save occurred).
+- Reader/lightbox already use the image `alt` text; upload/paste keeps using the file name as the initial alt until the editor changes it.
+
+## 10. P2 backlog — polish and workflow (Testing :8030)
+
+Production `:80` was not touched (build still `513aac2`). Testing `:8030` runs build `26749d3` label with the uncommitted working tree deployed. `meeting-room-request` remains **blocked** (still absent from the Testing DB; Production read-only check only).
+
+### 10.1 P2 #5 Reader polish — done (verified earlier)
+
+- Rail at page bottom reaches y 69–700 (app bar height 69); TOC sticky card 251–688 at 1366×700, `max-height` 437px sticky vs 383px normal (old card left 66px and only 383/634px). No change needed in this pass.
+
+### 10.2 P2 #6 Stale page review workflow — done
+
+- **DB / backend:** new Prisma migration `20270101120000_manual_last_checked_by` adds `manual_sections.lastCheckedByName TEXT`. Applied on Testing (`information_schema.columns` shows the column, `_prisma_migrations` shows the migration after `20261218150000_asset_attachments`).
+- `backend/src/manual/manual.service.ts`: `ManualPage`, `getBySlug`, `listAll`, save path (`dto.markChecked`) and `markChecked()` now store and return `lastCheckedByName: actor.username`; `MANUAL_SECTION_CHECKED` audit old/new values include the reviewer. Return shape: `{ ok, slug, lastCheckedAt, lastCheckedByName }`.
+- `frontend/src/pages/ManualManage.tsx`: filter chips `All / Published / Stale / မစစ်ရသေးပါ / ၆ လကျော်`; sort select `Tree order / Oldest check first / Newest check first` (sort applies to chapters and child pages, ties keep tree order); every chapter and page row shows last reviewed date + reviewer (`name · date`) or `မစစ်ရသေးပါ`; new **Review reminders** card shows counts (never / older than 6 months / total), an expandable list (oldest first) with `Edit` and `✓ Mark reviewed` buttons and a shortcut button that sets the filter to `stale`.
+- `frontend/src/pages/Manual.tsx`: footer after `Mark reviewed` now shows the reviewer returned by the API.
+- **Checked on Testing (1366×700):** reminders card showed `မစစ်ရသေးပါ 16 · ၆ လကျော်ပြီ 0 — စုစုပေါင်း 16`, 16 list items, 5 filter chips, 3 sort options. On test page `zz-sticky-footer-check`: clicked `✓ Mark reviewed` → reminder count 16→15, item left the list, DB got `lastCheckedAt=2027-01-01 06:36:36+00`, `lastCheckedByName=sysadmin`. Temporarily set that test row to 200 days old + `Test Reviewer`: card showed `မစစ်ရသေးပါ 15 · ၆ လကျော်ပြီ 1 — စုစုပေါင်း 16`; `၆ လကျော်` filter showed the row with `Stale` + `Test Reviewer` + `15 Jun 2026` + `(၆ လ ကျော်ပြီ)`; sort oldest moved it last, newest moved it first, tree order restored. Test row reset to `lastCheckedAt=NULL, lastCheckedByName=NULL` afterwards (no content changed).
+
+### 10.3 P2 #7 Print / PDF — print CSS and print portal fixed; PDF not physically printed in preview
+
+- `Manual.tsx`: print-all book now mounts with `createPortal(..., document.body)` as `.manual-print-book`, so the print output does not include the app bar, sidebar or reader page.
+- `index.css` `@media print`: `body:has(.manual-print-book) > #root { display:none }`, book `display:block`, html/body height auto + overflow visible; cover `break-after: page`; each `.manual-print-page` `break-before: page`; headings `break-after: avoid`; paragraphs `orphans/widows: 3`; figures `float:none`, `width:auto`, `max-width:100%`, `break-inside: avoid` (photo + caption stay together), images `max-width:100%; height:auto`, `figcaption { break-before: avoid }`; tables `border-collapse: collapse`, `thead { display: table-header-group }` (header repeats every page), `tfoot` footer group, `tr { break-inside: avoid }`, cell borders. Existing `@page { @bottom-center { content: counter(page); } }` kept for page numbers.
+- **Checked on Testing:** clicked `Print / PDF` with `window.print` stubbed → portal `.manual-print-book` is a direct child of `<body>`, computed screen display `none`, 18 `.manual-print-page` elements + cover, first page heading `နိဒါန်း`, 17 images, tables present, 19 print rules loaded, `window.print` called once.
+- **Not verified:** actual printed/PDF pages (page breaks, repeated table headers, page-number rendering). The preview has no print dialog, so run Print → Save as PDF in Chrome/Edge and check. Chromium support for CSS `@page` margin boxes (`@bottom-center`) is version dependent; if page numbers do not show, use the browser's header/footer page-number option.
+
+### 10.4 P2 #8 Edit image panel docked on desktop — done
+
+- `index.css` (`@media (min-width: 1280px)`): when `.word-photo` is open, `.word-canvas` gets `padding-right: 304px`, `.word-paper` width becomes `min(var(--reader-card-width, 1020px), calc(100vw - 340px))`, and `.word-float.word-photo` becomes a fixed right-side column: `left:auto`, `top:115px` (8px below the ribbon, which ends at y 107), `right:12px`, `bottom:12px`, `width:288px`, `max-height:none`, `overflow:auto`. Below 1280px the old floating placement in `TiptapEditor.tsx` is unchanged.
+- **Checked on Testing:** at 1366×700 fresh load + Edit + click first image → panel rect `1056–1344 × 115–688` (288×573), paper `35–1003`, ribbon `0–1341 × 64–107`, overlap with figures 0, overlap with ribbon 0, panel does not need internal scroll. At 1280×700 → panel `970–1258 × 115–688`, paper `35–917`, gap 53px, overlap 0. Editor closed without saving; DB content unchanged.
+
+### 10.5 Working tree state (uncommitted)
+
+- Modified: `backend/prisma/schema.prisma`, `backend/src/manual/manual.service.ts`, `frontend/src/pages/Manual.tsx`, `frontend/src/pages/ManualManage.tsx`, `frontend/src/index.css`, `frontend/src/components/TiptapEditor.tsx` (alt text + earlier image panel changes), `docs/USER_MANUAL_LAYOUT_TELEGRAM_TREE_IMAGE_EDIT_PLAN.md`, plus noise `frontend/tsconfig.tsbuildinfo`.
+- Untracked: `backend/prisma/migrations/20270101120000_manual_last_checked_by/`; pre-existing untracked docs/scripts were left alone.
+- No commit or push was made. Backups from earlier layout pass remain in `/tmp/manual-tg-newcar-backup.html` and `/tmp/manual-tg-newcar-row-backup.json` on the server.
+
+## 11. P3 ideas — implemented and checked (Testing :8030)
+
+All five P3 ideas from section 7 are now implemented on Testing. Production `:80` was not touched (still build `513aac2`). No new Prisma migration or table was needed: views and searches are stored as `USER_MANUAL` audit rows (`MANUAL_PAGE_VIEWED`, `MANUAL_SEARCH`).
+
+### 11.1 P3 #9 Copy link to this heading
+
+- `frontend/src/components/ManualBody.tsx`: optional `copyHeadingSlug` prop adds a small `🔗` button (`heading-copy-link`) to every `h2`/`h3` after the existing stable id is set. Click copies `location.origin + /manual/<slug>?h=<heading-id>` (URL-encoded, Myanmar safe), shows `✓` for 1.5 s and a toast.
+- `frontend/src/pages/Manual.tsx`: deep-link effect reads `?h=` from the query string (and keeps the old hash form), and repeats the jump after images load (timers 150/400/900 ms + `img` load listeners) because ticket images above the heading change layout after first paint.
+- `frontend/src/index.css`: `.heading-copy-link` styling (subtle by default, full opacity on heading hover/focus, always visible on touch, hidden in print).
+- **Checked on Testing:** `/manual/telegram-bot` has heading id `ams-account-နှင့်-ချိတ်ဆက်ခြင်း` with one `🔗` button; stub clipboard captured `http://192.168.100.117:8030/manual/telegram-bot?h=ams-account-%E1%80%94...` and the button changed to `✓`. Opening that URL fresh landed with heading top `251px` (exactly below the sticky header), scrollY 823. `/manual/telegram-new-car-request` has no h2/h3 (only figures), so no buttons there (expected).
+
+### 11.2 P3 #10 Manual insights
+
+- `backend/src/manual/manual.service.ts` + controller: `search(q, actor)` logs `MANUAL_SEARCH` with `{ query, resultCount }`; new `POST /manual/sections/:slug/view` logs `MANUAL_PAGE_VIEWED` with `{ slug, titleEn }`; new `GET /manual/manage/insights` returns `topViewed`, `zeroResultSearches` (aggregated from the latest 3000 search rows, lower-cased, count sorted), `searchesTotal`, and `feedback` (`helpful`, `notHelpful`, `comments`, `issuePages` with status `Needs attention` / `Helpful` / `Mixed`). Everything degrades to empty lists if the audit model is unavailable.
+- `frontend/src/pages/Manual.tsx`: posts a view once per page mount for published pages only (draft previews and print-all fetches do not count).
+- `frontend/src/pages/ManualManage.tsx`: new **Manual insights** card (with ↻ Refresh and collapse) showing three columns: top viewed pages (links to the reader), zero-result searches, and feedback status per page; clicking a page opens its feedback modal.
+- **Checked on Testing:** searching `zzznotfound` showed 0 results and wrote audit row `{"query": "zzznotfound", "resultCount": 0}`; opening `telegram-new-car-request`, `introduction`, `telegram-bot` wrote view rows. Manage insights card showed `Telegram Bot ချိတ်ဆက်ခြင်း 2`, `နိဒါန်း 1`, `Telegram New Car Request 1`; zero-result list `“zzznotfound” × 1` and `Recent searches logged: 1`; feedback `👍 1 👎 1 💬 comments 1` with `နိဒါန်း 👍0 👎1 Needs attention` and `Telegram Bot ချိတ်ဆက်ခြင်း 👍1 👎0 Helpful`.
+
+### 11.3 P3 #11 Previous / Next page and related pages
+
+- Previous / Next already existed at the bottom of the reader (plus `←`/`→` shortcuts); this pass added a **ဆက်စပ်စာမျက်နှာများ** block above it. Related links come from the existing TOC tree (parent chapter, current page's children, siblings; current/prev/next excluded; max 6) — no API change.
+- **Checked on Testing:** `/manual/telegram-new-car-request` shows related `ကားတောင်းခံခြင်း` with prev/next `← ရုံးချုပ်ပြန်တောင်းခံခြင်း` / `Cover Page →`; `/manual/telegram-bot` shows 6 related links; `/manual/introduction` shows children + sibling chapters.
+
+### 11.4 P3 #12 Version diff view in History
+
+- `backend/src/manual/manual.controller.ts` + service: new `GET /manual/manage/sections/:slug/versions/:versionId` returns `{ id, titleEn, titleMm, status, savedByName, createdAt, bodyHtml }` (no change to list/restore endpoints).
+- `frontend/src/components/ManualEditor.tsx`: each History row now has a **Diff** button. It loads that version, converts old and current editor HTML to text lines (headings keep `##`/`###`, list items `•`, captions/paragraphs lines), and shows an LCS line diff: removed lines red `-`, added lines green `+`, unchanged lines gray. Title/status changes are shown separately. Restore/Delete buttons are unchanged.
+- **Checked on Testing:** History on `Test Photo Source` showed 23 version rows with 23 Diff buttons. Newest versions showed `No text changes between this version and the current editor content.`; version `20 Dec 2026, 21:29:46` showed one added green line `+ arng`. Editor closed with **Discard**; no save and no DB change.
+
+### 11.5 P3 #13 Image upload size check and auto-compress
+
+- `frontend/src/components/ManualEditor.tsx`: `uploadImage` now runs `compressImageFile(file)` before the existing screenshot upload. It rejects non-images and files over 25 MB, skips SVG/GIF (5 MB limit), resizes images over 1600 px or heavier than 300 KB on a canvas, encodes WebP (JPEG fallback) with a 4-step quality loop targeting <= 450 KB, rejects if still over 5 MB, and toasts the before/after size. The server's existing 5 MB Multer limit is unchanged as a second guard.
+- **Checked on Testing:** in the editor, a synthetic 2400×1600 PNG of 3,520,394 bytes was passed through the hidden file input. With the upload request intercepted (no real server write), the FormData file was `big-test.webp`, type `image/webp`, size 78,520 bytes (~98% smaller). Editor closed with **Discard**; no attachment row and no page save. The real upload route was already verified earlier and receives the same FormData with the compressed file.
+
+### 11.6 Working tree state (P3 pass)
+
+- Additional modified files this pass: `backend/src/manual/manual.controller.ts`, `frontend/src/components/ManualBody.tsx`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/pages/Manual.tsx`, `frontend/src/pages/ManualManage.tsx`, `frontend/src/index.css`, plus P2 files from section 10. No new migration for P3.
+- No commit or push was made. `meeting-room-request` remains blocked (still absent from Testing DB).
+
+## 12. Editor top bar and ribbon review (red-boxed screenshot, `/manual/back-to-head-office`)
+
+Reviewed from the user's screenshot (red boxes around the `.word-appbar` action cluster and the whole `.word-ribbon`) and checked live on Testing `:8030` at `/manual/back-to-head-office`, editor open, 1366×700 and 900×700. No code was changed in this pass; editor opened and closed without save (DB unchanged).
+
+### 12.1 What the red-boxed areas contain
+
+- **Top app bar (right side):** theme toggle `☾`, page info `⚙`, `🕘 History`, `📷 7/20`, `👁 Preview`, `↻ Reload`, `⬇ Download`, `▣ Save`, close `×`. Left side (not boxed) has the `A` logo and the Myanmar title input.
+- **Ribbon:** undo/redo; Paragraph style select; Font size select; B / I / U / S; text color `A`; highlight `ab`; clear formatting `T`; bullet list; numbered list; quote; align left/center/right/justify; `🔗 Link`; `▦ Table`; `▣ Image`; Help `?` at the far right.
+- **Measured at 1366×700:** appbar 0–54, title input 54–689, actions 699–1342 (no horizontal overflow); alerts strip 54–64; ribbon 64–107 (43px, single row); paper starts y 125; status bar 666–700. Appbar + ribbon take 107px of the 700px viewport (about 15%).
+- **Measured at 900×700:** appbar still fits on one row (title shrinks to 169px); ribbon wraps to 2 rows (64–139, 75px tall); paper starts y 157. No horizontal overflow without unsaved changes.
+
+### 12.2 What works well
+
+- All controls have a hover tooltip (`title`), disabled states are visible (Redo disabled when clean), and the ribbon is sticky inside the scroll area so it stays visible while scrolling a long page.
+- Paragraph style and Font size are labelled native selects; alignment buttons have SVG icons; Link/Table/Image keep text labels; Help sits apart at the right edge.
+- `● Saved` status and word/character count are visible in the bottom status bar. History, Preview, theme and page info toggles open/close without errors.
+- At 900px the ribbon wraps cleanly instead of overflowing.
+
+### 12.3 Issues found (check results)
+
+1. **Save looks ready even when nothing changed.** Measured clean state: status is `● Saved`, but the Save button is enabled (`disabled=false`) and uses the same primary teal style. A click saves/updates again and can create a needless version/audit row.
+2. **`📷 7/20` looks like a button but does nothing.** It is a `<span>` with the same border/height as the other appbar buttons; CSS cursor is `default`; clicking it has no action. The count comes from `section._count.attachments` loaded once, so it does not update after a new image upload, and there is no warning/disable state at 20/20.
+3. **History has no open state and can open off-screen.** The History button has no active style, `aria-pressed` or `aria-expanded` while open. The Version history panel renders at the top of `.word-main`; if the editor is scrolled down a long page, clicking History opens the panel above the viewport without scrolling to it.
+4. **Confusing toolbar icons.** Strike uses the letter `S`, while Clear formatting uses `T` drawn with a strikethrough (the usual strike symbol). Image uses `▣`, the same glyph as Save. Emoji glyphs (`🕘`, `👁`, `↻`, `⬇`) mix with text symbols (`☾`, `⚙`, `▩`, `•≡`, `❝`) and render differently by OS/browser.
+5. **Icon-only controls lack `aria-label`.** Undo/Redo, B/I/U/S, Clear formatting, bullet/numbered/quote, alignment, theme and close rely on `title` only. With button text like `B` or `↶`, the accessible name is just that character; screen readers do not hear “Bold” or “Undo”. Toggles also lack `aria-pressed`/`aria-expanded` (theme, page info, History, Preview).
+6. **Gear `⚙` means app settings, but opens page info.** It shows English title / Status / Slug only. The icon misleads users looking for page settings.
+7. **Reload wording/state.** Button label `Reload` with tooltip “Reload last saved”; when dirty it opens a confirm dialog. It is not disabled when clean, so clicking it when already saved does nothing visible.
+8. **Close on a dirty page arms an inline `Discard` button in the app bar.** This adds another button to the already full action row. CSS wraps/hides labels only at `max-width: 760px`, so around 761–850px wide a dirty `Discard` button can squeeze the title or overflow the single row (900px clean was measured OK; dirty width is a risk from CSS).
+9. **Empty alerts strip adds a 10px blank band** between the app bar and ribbon (`.word-alerts` always renders with top padding even when there is no alert).
+10. **Density at 700px height.** Two bars (107px) plus status bar (34px) leave ~559px for the paper; at 900px the wrapped ribbon adds 32px. Acceptable, but a compact mode or grouping secondary actions would give more writing space on small laptops.
+
+### 12.4 Suggestions (prioritized)
+
+**High priority (small CSS/JSX changes, low risk):**
+- Disable Save when `!dirty && !conflict` (keep it primary teal only when dirty; show check/`Saved` once clean). Avoid redundant saves/versions.
+- Make `7/20` interactive or clearly informational: click opens a small “Screenshots on this page” list (with attachment names and cleanup), update the count when an upload finishes, and show a warning/disable Image upload at 20/20. If it stays passive, style it as a muted pill (no button border, no hover).
+- Give History an `is-on`/active style and `aria-expanded`, and scroll the Version history panel into view when opened (or show History/Diff in a right side drawer/modal so the paper does not jump).
+- Fix icon meanings: use a strikethrough symbol (e.g. `S̶`) for Strike, and an eraser/`Tx` for Clear formatting; use a picture icon (not `▣`) for Image so it does not match Save.
+- Add `aria-label` to every icon-only button (e.g. “Bold (Ctrl+B)”,”Undo (Ctrl+Z)”,”Align center”, “Close editor”), `aria-pressed` to toggles (B/I/U/S, lists, alignment, theme, Preview, History), and `aria-expanded` to page info/History/Help.
+- Change page info `⚙` to `ℹ` + label `Info` (or `Page info`) so it is not confused with settings; disable Reload when clean or give it a visible “nothing to reload” tooltip.
+
+**Medium priority:**
+- On dirty Close, open the existing confirm dialog directly instead of inserting a `Discard` button in the app bar; or keep Discard in the amber unsaved banner. Raise the responsive wrap breakpoint (around 1000px) or move secondary actions (Download, Reload, theme) into a `⋯` overflow menu so the title never squeezes.
+- Render the `.word-alerts` wrapper only when an alert/draft/legacy banner exists, removing the 10px empty band.
+- Consider a compact-height option (hide text labels on Download/Reload/Preview at short viewports) to return space to the paper on 700px screens.
+
+**Low priority:**
+- Use one consistent SVG icon set for appbar and ribbon instead of mixed emoji/Unicode characters; keep text labels for Link/Table/Image if space allows, or move all three into an Insert dropdown on narrow screens.
+
+### 12.5 Notes
+
+- Recording only: no UI code was changed for this review. If approved, the High priority items can be done in one small pass on Testing `:8030` (Production `:80` remains untouched).
+
+## 13. Section 12.4 High-priority editor fixes — implemented and checked (Testing :8030)
+
+Implemented all High-priority items from section 12.4 and deployed to Testing `:8030` (deploy gate passed, ferry E2E 36 passed). Production `:80` was not touched (still `513aac2`). Checked on `/manual/back-to-head-office` at 1366×700; editor opened and closed with Discard/no save; DB content unchanged. No migration was added.
+
+### 13.1 Save button and Reload state
+
+- `frontend/src/components/ManualEditor.tsx`: Save is disabled when clean (`!dirty`, except confirmed legacy pages that still need one save). Clean state shows a muted `✓ Saved` button (`word-save is-clean`, title `All changes saved`); dirty state shows the teal `Save` button. `save()` also returns early when clean, so Ctrl+S cannot create a needless save/version/audit row.
+- Reload is disabled when clean with title `Nothing to reload — current content is saved`; it becomes enabled when dirty/conflict/draft-restored.
+- **Checked:** clean load → Save `✓ Saved`, `disabled=true`, class `word-save is-clean`; Reload `disabled=true`. After changing the title → Save `Save`, enabled, Reload enabled, status `● Unsaved changes — press Save to update Live`. Closed with × then Discard; DB title/status unchanged.
+
+### 13.2 Screenshots `7/20` panel, live count, and 20/20 guard
+
+- Backend: `GET /manual/manage/sections/:slug/screenshots` returns `{ id, filename, mimeType, size, createdAt, used }` (used = attachment id appears in the page bodyHtml/bodyJson). `DELETE /manual/manage/sections/:slug/screenshots/:attachmentId` removes only unused screenshots; used ones return 400 `This screenshot is still used on the page. Remove it from the page content first.` `attachments.service.remove` now lets `manual.manage` holders remove manual screenshots (not only the uploader).
+- Frontend: `📷 7/20` is now a real button with `aria-expanded`/`aria-pressed` and active style. Clicking opens a fixed panel (`word-shot-panel`, 340px wide, right side under appbar) listing filename, size, `In use on page` / `Unused`, and a Remove button (disabled `In use` for embedded screenshots). The count state increments after upload and updates from the list; it no longer relies only on the initial `_count`.
+- Limit: `uploadImage` refuses at 20/20 (`A manual page is limited to 20 screenshots. Remove an unused screenshot first.`), the panel shows a limit warning at 20/20, and `TiptapEditor` disables the `🖼 Image` upload control and paste-insert with `aria-disabled` + an error toast when `imageDisabled` is true.
+- **Checked:** clicking `7/20` opened the panel at rect `1002–1342 × 60–440` with header `Screenshots on this page (7/20)` and 7 rows: 2 `Unused` with enabled Remove, 5 `In use on page` with disabled `In use` and tooltip “Still used in the page body — remove it from the content first”. API list returned 200 (7 rows: 5 used, 2 unused); DELETE on a used screenshot returned 400 with the guard message (nothing deleted). A stubbed upload of a 459-byte PNG (below compression threshold) changed the appbar count `7/20` → `8/20`; editor closed with Discard, no server upload/save. The 20/20 visual state/disable was not reached live (page has 7/20); it is guarded in code. Unused real screenshots were not deleted in testing.
+
+### 13.3 History active state and scroll-into-view
+
+- History button gets `is-on` when open plus `aria-expanded`/`aria-pressed`; `loadVersions` scrolls the version panel into view (`scrollIntoView({ block: 'nearest', behavior: 'smooth' })` after render) so it is visible even when the editor was scrolled down.
+- **Checked:** scrolled `.word-main` down, clicked History → button class `word-abtn is-on`, `aria-expanded=true`, `aria-pressed=true`; version panel rect `247–1095 × 54–165` (visible in the viewport) and scroll moved so the panel is shown.
+
+### 13.4 Icon meanings and wording
+
+- Ribbon Strike now uses `S` with strikethrough (`word-strike-t`); Clear formatting uses `Tx` (`word-clear-t`); Image uses `🖼 Image` instead of `▣`; Save shows `Save` / `✓ Saved` (no `▣` glyph shared with Image).
+- Page info button changed from `⚙` to `ℹ Info` (visible label) and keeps title `Page info (English title / Status / Slug)`.
+- **Checked:** ribbon buttons show `S` (struck), `Tx`, `🖼 Image`; appbar shows `ℹ Info` (56px wide); at 1366×700 appbar still fits with no overflow (actions 670–1342, title input 54–660 = 606px, appbar scrollWidth = clientWidth = 1356).
+
+### 13.5 Accessibility labels and states
+
+- Appbar: theme button `aria-label` “Switch to dark/light theme” + `aria-pressed`; page info `aria-label="Page info"` + `aria-expanded`/`aria-pressed`; History `aria-expanded`/`aria-pressed`; Preview already had `aria-pressed`; Close `aria-label="Close editor"`; reload title/disabled state above.
+- Ribbon: `btn()` helper now adds `aria-label` from the action title and `aria-pressed` only for toggle buttons (non-toggles pass `null`). Verified: Undo `aria-label="Undo (Ctrl+Z)"`, Bold `aria-label="Bold (Ctrl+B)"` with `aria-pressed="false"`, Italic/Underline/Strike/lists/quote/alignment/Link have full action names and pressed states; Text color and Highlight color have `aria-expanded` + `aria-pressed`; Help has `aria-expanded` + `aria-pressed`.
+- **Checked:** queried all ribbon buttons — every icon-only button has a full action `aria-label`; toggle buttons report `aria-pressed="true|false"`; non-toggles (Undo, Redo, Clear formatting, Insert table) have no `aria-pressed`. Clean reload button title verified; theme label verified.
+
+### 13.6 What remains from section 12.4
+
+- Medium/low items are still open backlog: dirty Close still arms inline `Discard` (close confirm dialog not changed), responsive wrap breakpoint ~1000px / `⋯` overflow menu not added, empty `.word-alerts` 10px band still exists, compact-height mode and full SVG icon replacement not done.
+- Working tree additions this pass: `backend/src/manual/manual.service.ts`, `backend/src/manual/manual.controller.ts`, `backend/src/attachments/attachments.service.ts`, `frontend/src/components/ManualEditor.tsx`, `frontend/src/components/TiptapEditor.tsx`, `frontend/src/index.css`. No commit/push was made at that time (superseded by section 14).
+
+## 14. Section 13 follow-up — unused screenshot Remove end-to-end test, fresh-eyes review, fixes and commit
+
+### 14.1 End-to-end test with test files and cleanup
+
+Baseline on Testing `/manual/back-to-head-office`: 7 attachments on the page (all `filename=image.png`), backend uploads folder 89 files. Test images were generated as synthetic PNG files in the browser canvas; no test file was added to the project.
+
+- **Test 1 — `zz-remove-test.png`:** uploaded via `POST /api/manual/manage/sections/back-to-head-office/screenshot` → 201, id `683fc142-7056-4ef9-a131-462fa4e53ea2`, 2463 bytes, storedName `6e184c63-c8f4-4799-9c6b-d542e5ec9a1e.png`. Editor appbar showed `📷 8/20`; opening `7/20` showed 8 rows including `zz-remove-test.png` / `2 KB · Unused` / enabled `Remove`. Clicked Remove → row gone, panel 7 rows, appbar `📷 7/20`; editor closed clean. Server after: page attachments 7, test id count 0, filename count 0, uploads folder 89 files, stored file absent, `ATTACHMENT_DELETED` audit row present.
+- **Test 2 — `zz-remove2.png`:** audit log shows `ATTACHMENT_UPLOADED` at 07:43:15 and `ATTACHMENT_DELETED` at 07:43:22 (the long combined preview evaluation hit the 10 s limit before returning details, but the flow completed and cleaned the test file). Server after: filename count 0, uploads folder 89 files.
+- **Test 3 — `zz-remove3.png` (after the confirm-dialog fresh-eyes fix):** upload 201, id `664d3216-6430-4ad8-9e4a-42d8a7ab712b`; editor `📷 8/20`; panel row `zz-remove3.png` / `1 KB · Unused` / enabled `Remove`. Clicked Remove → dialog showed `Remove “zz-remove3.png”?` / `Delete this unused screenshot file? This cannot be undone.` / `Cancel` / `Remove screenshot`. Clicked **Cancel** → dialog closed, row stayed. Clicked Remove again → **Remove screenshot** → row gone, dialog gone, panel 7 rows, appbar `📷 7/20`; editor closed clean. Server after: page attachments 7, test ids count 0, `filename LIKE 'zz-%'` count 0, uploads folder 89 files (baseline), audit `ATTACHMENT_DELETED` oldValue = `{ filename: "zz-remove3.png", manualSectionId: "08e639ab-05ed-434e-833d-6a1ddae001a9", ... }`.
+
+All test attachments and files were removed; the test page is back to its baseline 7 attachments / 89 upload files.
+
+### 14.2 Fresh-eyes review findings and fixes
+
+1. **Bug (fixed) — unsaved in-editor image could be deleted.** A newly uploaded image inserted into the unsaved editor body was listed as `Unused` with an enabled Remove button, because backend `used` checks only the saved `bodyHtml`/`bodyJson`. Removing it would delete the file while it was still on the editor paper; a later save would leave a broken image. Fix in `ManualEditor.tsx`: panel computes `usedNow = s.used || body.includes(id) || JSON.stringify(bodyJson).includes(id)`, shows `In use` and disables Remove; `removeScreenshot()` also refuses if the current editor body contains the id. Verified with `zz-unsaved2.png`: upload via the editor file input → `📷 8/20`, panel row `1 KB · In use on page`, button `In use` disabled, tooltip “Still used on the page — remove it from the page content first”. Closed with Discard; test attachment cleaned with API DELETE 200 after discard.
+2. **Safety (fixed) — Remove deleted immediately without confirmation.** Added `ConfirmDialog` `Remove “<filename>”?` with description “Delete this unused screenshot file? This cannot be undone.” and danger button `Remove screenshot`; Cancel/Close keeps the file. Verified Cancel and confirm paths in Test 3.
+3. **Accessibility (fixed) — Escape did not close the screenshot panel.** Added a keydown listener while `screenshotsOpen`; verified `Escape` closes the panel (button/aria state resets).
+4. **Audit completeness (fixed) — `ATTACHMENT_DELETED` oldValue lacked the manual section link.** Added `manualSectionId` to the removed-attachment audit oldValue; verified in latest audit row.
+5. **Static check (fixed) — `git diff --check` found an extra blank line at EOF in `frontend/src/index.css`.** Removed before commit.
+6. **Reviewed and OK:** Save clean/dirty state + Ctrl+S early return; Reload disabled/title; History active style, aria and scroll-into-view; `ℹ Info` label; ribbon Strike/Clear/Image icons and aria labels/pressed states; screenshot panel position at 1366×700; manual endpoints gated by `manual.manage` in both controller and `attachments.service.remove`; backend `used` mapping; count sync on load/upload/delete.
+7. **Still open / not live-tested:** 20/20 limit visual state and disabled Image button (code guard only; test page has 7/20 and no 20-file fixture was created); screenshot panel does not close on outside click (Esc, × and the 7/20 button close it); existing page screenshots are all named `image.png` (thumbnails or unique labels would help later); Medium/Low items from section 12.4 remain backlog.
+
+### 14.3 Completion
+
+- Deployed to Testing `:8030` with deploy gate pass (ferry live E2E 36 passed). Production `:80` untouched (build `513aac2`).
+- All completed Manual work (sections 10–14: P2 stale workflow/print/dock, P3 heading link/insights/related/diff/compress, section 12.4 High-priority editor fixes, section 14 screenshot remove fixes, migration + plan doc) committed and pushed to `origin/main`; `frontend/tsconfig.tsbuildinfo` and pre-existing unrelated untracked docs/scripts were not committed. Testing build hash verified after deploy.

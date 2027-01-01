@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { ManualEditor } from '../components/ManualEditor';
@@ -39,6 +40,7 @@ interface PageView {
     updatedAt: string;
     updatedByName: string | null;
     lastCheckedAt?: string | null;
+    lastCheckedByName?: string | null;
   };
   chapter: { slug: string; titleEn: string; titleMm: string | null } | null;
   prev: { slug: string; titleEn: string; titleMm: string | null } | null;
@@ -122,8 +124,11 @@ export default function Manual() {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
+  // Term to keep highlighted on the page opened from a search result.
+  const [searchJump, setSearchJump] = useState<{ slug: string; term: string } | null>(null);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const viewedRef = useRef<string | null>(null);
   const readerShellRef = useRef<HTMLDivElement | null>(null);
   const stickyHeadRef = useRef<HTMLDivElement | null>(null);
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
@@ -149,6 +154,8 @@ export default function Manual() {
     }
   }, []);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
+  const tocWrapRef = useRef<HTMLDivElement | null>(null);
+  const [tocStuck, setTocStuck] = useState(false);
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
   const [headingsOpen, setHeadingsOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
@@ -196,8 +203,8 @@ export default function Manual() {
     if (!slug) return;
     setMarkingChecked(true);
     try {
-      const res = await api<{ lastCheckedAt: string }>(`/manual/manage/sections/${encodeURIComponent(slug)}/mark-checked`, { method: 'POST' });
-      setPage((pg) => (pg ? { ...pg, section: { ...pg.section, lastCheckedAt: res.lastCheckedAt } } : pg));
+      const res = await api<{ lastCheckedAt: string; lastCheckedByName?: string | null }>(`/manual/manage/sections/${encodeURIComponent(slug)}/mark-checked`, { method: 'POST' });
+      setPage((pg) => (pg ? { ...pg, section: { ...pg.section, lastCheckedAt: res.lastCheckedAt, lastCheckedByName: res.lastCheckedByName ?? pg.section.lastCheckedByName } } : pg));
       toast('Reviewed အဖြစ် မှတ်ပြီးပါပြီ');
     } catch (e) {
       toast((e as Error).message || 'မမှတ်နိုင်ပါ', 'error');
@@ -321,12 +328,65 @@ export default function Manual() {
     };
   }, []);
 
-  // Heading deep-link (#6): ?h=<id> scrolls to the heading once rendered.
+  // TOC card: once it sticks below the header there is more room under it than
+  // at scroll 0 (the toggle button and header are no longer above it). Track
+  // the stuck state so the card can use the full viewport height while sticky.
   useEffect(() => {
-    const h = new URLSearchParams(location.hash.split('?')[1] ?? '').get('h');
+    if (tocCollapsed) { setTocStuck(false); return; }
+    const wrap = tocWrapRef.current;
+    const card = wrap?.firstElementChild as HTMLElement | null;
+    if (!card) return;
+    // Sticky only exists on desktop (lg). On phones the drawer card is not
+    // sticky and can be hidden (rect 0×0), which must not count as stuck.
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const update = () => {
+      if (!mq.matches) { setTocStuck(false); return; }
+      const rect = card.getBoundingClientRect();
+      if (rect.height === 0) { setTocStuck(false); return; }
+      const stuckTop = parseFloat(getComputedStyle(card).top) || 0;
+      setTocStuck(rect.top <= stuckTop + 1);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    mq.addEventListener?.('change', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      mq.removeEventListener?.('change', update);
+    };
+  }, [tocCollapsed, page, slug, loading]);
+
+  // Page view counter (#10): one row per reader page open (draft previews
+  // and print-all fetches do not count).
+  useEffect(() => {
+    if (!slug || !page || isDraft) return;
+    if (viewedRef.current === slug) return;
+    viewedRef.current = slug;
+    void api(`/manual/sections/${encodeURIComponent(slug)}/view`, { method: 'POST' }).catch(() => undefined);
+  }, [slug, page, isDraft]);
+
+  // Heading deep-link (#6/#9): ?h=<id> (also legacy #...?h=<id>) scrolls to
+  // the heading once rendered.
+  useEffect(() => {
+    const h =
+      new URLSearchParams(location.search).get('h') ||
+      new URLSearchParams(location.hash.split('?')[1] ?? '').get('h');
     if (!h || !page) return;
-    const el = document.getElementById(h);
-    if (el) el.scrollIntoView({ block: 'start' });
+    const scroll = () => {
+      const el = document.getElementById(h);
+      if (el) el.scrollIntoView({ block: 'start' });
+    };
+    scroll();
+    // Images above the heading get their media tickets a moment later; when
+    // they load, the heading moves down, so repeat the jump after layout.
+    const timers = [150, 400, 900].map((ms) => window.setTimeout(scroll, ms));
+    const imgs = [...document.querySelectorAll('.rich-content img')];
+    imgs.forEach((img) => img.addEventListener('load', scroll));
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      imgs.forEach((img) => img.removeEventListener('load', scroll));
+    };
   }, [page, headings]);
 
   // Active heading highlight (#1): IntersectionObserver over the body headings.
@@ -378,10 +438,44 @@ export default function Manual() {
       setTocOpen(false);
       setQ('');
       setHits(null);
+      setSearchJump(null);
       navigate(`/manual/${next}`);
     },
     [navigate],
   );
+
+  // Open a search result and remember the term so the target page can
+  // highlight the matches and jump to the first one.
+  const openSearchHit = useCallback(
+    (hit: SearchHit) => {
+      const term = q.trim();
+      setTocOpen(false);
+      setQ('');
+      setHits(null);
+      setSearchJump({ slug: hit.slug, term });
+      navigate(`/manual/${hit.slug}`);
+    },
+    [navigate, q],
+  );
+
+  // Search result jump: after the page body is rendered and highlighted,
+  // scroll the first match clear of the sticky header. Title-only matches
+  // have no body mark, so they land on the page top instead.
+  useEffect(() => {
+    if (!searchJump || !page || searchJump.slug !== slug) return;
+    if (searchJump.term.trim().length < 2) return;
+    let cancelled = false;
+    const jump = () => {
+      if (cancelled) return;
+      const mark = contentRef.current?.querySelector('.manual-reader-card mark.manual-search-hit') as HTMLElement | null;
+      if (mark) mark.scrollIntoView({ block: 'start' });
+      else contentRef.current?.scrollIntoView({ block: 'start' });
+    };
+    jump();
+    // Re-run after fonts/layout settle so the sticky header height is final.
+    const t = window.setTimeout(jump, 120);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, [searchJump, page, slug, headings]);
 
   const flat = useMemo(() => flattenToc(toc), [toc]);
   const activePath = useMemo(() => (slug ? tocPath(toc, slug) : []), [toc, slug]);
@@ -420,6 +514,27 @@ export default function Manual() {
   }, [page, lightbox, editOpen, toggleTocCollapsed, open]);
 
   const pageIndex = slug ? flat.findIndex((s) => s.slug === slug) : -1;
+
+  // Related pages (#11): nearby pages in the same chapter, plus parent/child
+  // pages, so readers can continue without going back to the TOC. All from
+  // the tree; no extra API call.
+  const relatedPages = useMemo(() => {
+    if (!slug || !page) return [];
+    const out: TocItem[] = [];
+    const add = (item?: TocItem | null) => {
+      if (!item) return;
+      if (item.slug === slug || item.slug === page.prev?.slug || item.slug === page.next?.slug) return;
+      if (out.some((x) => x.slug === item.slug)) return;
+      out.push(item);
+    };
+    const current = flat.find((s) => s.slug === slug);
+    const parent = activePath.length > 1 ? activePath[activePath.length - 2] : null;
+    if (activeChapter && activeChapter.slug !== slug) add(activeChapter);
+    for (const child of current?.children ?? []) add(child);
+    const siblings = parent ? (parent.children ?? []) : toc;
+    for (const sib of siblings) add(sib);
+    return out.slice(0, 6);
+  }, [slug, page, flat, activePath, activeChapter, toc]);
 
   const renderTocBranch = (nodes: TocItem[], depth: number) => (
     <ul className={depth === 1 ? 'mt-0.5 ml-2 border-l border-gray-200 pl-2' : 'mt-0.5 ml-2 border-l border-gray-100 pl-2'}>
@@ -509,7 +624,7 @@ export default function Manual() {
       </div>
 
       <div className={`grid gap-4 ${tocCollapsed ? '' : 'lg:grid-cols-[260px_minmax(0,1fr)]'}`}>
-        <aside className={`print:hidden ${tocCollapsed ? 'lg:hidden' : ''}`}>
+        <aside className={`manual-toc-aside print:hidden lg:flex lg:flex-col ${tocCollapsed ? 'lg:hidden' : ''}`}>
           <button
             type="button"
             onClick={toggleTocCollapsed}
@@ -531,15 +646,19 @@ export default function Manual() {
             <span className="text-gray-400">{tocOpen ? '▲' : '▼'}</span>
           </button>
 
-          <div className={`${tocOpen ? 'block' : 'hidden'} lg:block lg:h-full`}>
+          <div ref={tocWrapRef} className={`${tocOpen ? 'block' : 'hidden'} lg:block lg:min-h-0 lg:flex-1`}>
             <Card
               className="p-2 lg:sticky lg:overflow-y-auto"
               style={{
                 top: 'calc(var(--ams-header-h, 69px) + 12px + var(--manual-sticky-h, 158px) + 12px)',
-                // Fit inside the viewport even before the card sticks (scroll 0):
-                // main top padding 24 + header margin 16 + TOC toggle button and
-                // margin 38 + 12px bottom gap, on top of the app bar and header.
-                maxHeight: 'calc(100vh - var(--ams-header-h, 69px) - var(--manual-sticky-h, 158px) - 24px - 16px - 38px - 12px)',
+                // Scroll 0: fit inside the viewport before the card sticks.
+                // Main top padding 24 + header margin 16 + TOC toggle button and
+                // margin 38 + 12px bottom gap, on top of app bar and header.
+                // Sticky: the toggle button and header scroll away, so only the
+                // app bar, header card, card top and 12px bottom gap count.
+                maxHeight: tocStuck
+                  ? 'calc(100vh - var(--ams-header-h, 69px) - 12px - var(--manual-sticky-h, 158px) - 12px - 12px)'
+                  : 'calc(100vh - var(--ams-header-h, 69px) - var(--manual-sticky-h, 158px) - 24px - 16px - 38px - 12px)',
               }}
             >
               {tocError ? (
@@ -616,7 +735,7 @@ export default function Manual() {
                 <ul className="divide-y divide-gray-100">
                   {hits.map((h) => (
                     <li key={h.slug}>
-                      <button type="button" onClick={() => open(h.slug)} className="w-full py-3 text-left hover:bg-gray-50">
+                      <button type="button" onClick={() => openSearchHit(h)} className="w-full py-3 text-left hover:bg-gray-50">
                         {h.chapter && (
                           <div className="text-xs font-medium uppercase tracking-wide text-gray-400">{h.chapter}</div>
                         )}
@@ -685,10 +804,16 @@ export default function Manual() {
                   )}
                 </div>
                 <h2 className="text-xl font-bold tracking-tight text-gray-900">
-                  {page.section.titleMm || page.section.titleEn}
+                  {searchJump && searchJump.slug === slug
+                    ? <Highlight text={page.section.titleMm || page.section.titleEn} term={searchJump.term} />
+                    : (page.section.titleMm || page.section.titleEn)}
                 </h2>
                 {page.section.titleMm && page.section.titleMm !== page.section.titleEn && (
-                  <div className="mt-0.5 text-sm text-gray-500">{page.section.titleEn}</div>
+                  <div className="mt-0.5 text-sm text-gray-500">
+                    {searchJump && searchJump.slug === slug
+                      ? <Highlight text={page.section.titleEn} term={searchJump.term} />
+                      : page.section.titleEn}
+                  </div>
                 )}
                 {headings.length > 1 && (
                   <>
@@ -719,11 +844,11 @@ export default function Manual() {
                     </nav>
                   </>
                 )}
-                <ManualBody html={page.section.bodyHtml} highlightTerm={q.trim().length >= 2 ? q : undefined} onHeadings={onHeadings} onImageClick={(src, alt) => void openLightbox(src, alt)} />
+                <ManualBody html={page.section.bodyHtml} highlightTerm={searchJump && searchJump.slug === slug ? searchJump.term : undefined} onHeadings={onHeadings} onImageClick={(src, alt) => void openLightbox(src, alt)} copyHeadingSlug={isDraft ? undefined : page.section.slug} />
                 <footer className="mt-8 clear-both border-t border-gray-200 pt-3 text-xs text-gray-400">
                   <span>နောက်ဆုံး ပြင်ဆင်ချိန် — {fmtDateTime(page.section.updatedAt)}</span>
                   {page.section.updatedByName ? <span> · {page.section.updatedByName}</span> : null}
-                  {page.section.lastCheckedAt ? <span> · စစ်ဆေးပြီး — {fmtDateTime(page.section.lastCheckedAt)}</span> : null}
+                  {page.section.lastCheckedAt ? <span> · စစ်ဆေးပြီး — {fmtDateTime(page.section.lastCheckedAt)}{page.section.lastCheckedByName ? ` · ${page.section.lastCheckedByName}` : ''}</span> : null}
                 </footer>
                 <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-gray-100 px-3 py-2 print:hidden">
                   <span className="text-xs text-gray-600">ဤစာမျက်နှာက အသုံးဝင်ပါသလား?</span>
@@ -761,6 +886,24 @@ export default function Manual() {
                   )}
                 </div>
               </Card>
+
+              {relatedPages.length > 0 && (
+                <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3 print:hidden">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">ဆက်စပ်စာမျက်နှာများ</div>
+                  <div className="flex flex-wrap gap-2">
+                    {relatedPages.map((rp) => (
+                      <button
+                        key={rp.id}
+                        type="button"
+                        onClick={() => open(rp.slug)}
+                        className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-left text-xs text-gray-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        {titleOf(rp)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="mt-3 flex items-center justify-between gap-2 print:hidden">
                 {page.prev ? (
@@ -817,8 +960,8 @@ export default function Manual() {
         </div>
       )}
 
-      {printAll && (
-        <div className="hidden print:block">
+      {printAll && createPortal(
+        <div className="manual-print-book hidden print:block">
           <div className="manual-print-cover">
             <div className="manual-print-cover-title">User Manual</div>
             <div className="manual-print-cover-sub">AMS အသုံးပြုနည်း လမ်းညွှန် · {printPages.length} မျက်နှာ</div>
@@ -829,7 +972,8 @@ export default function Manual() {
               <ManualBody html={pg.section.bodyHtml} />
             </div>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
 
       {editOpen && page && (

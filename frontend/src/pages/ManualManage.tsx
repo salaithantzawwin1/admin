@@ -29,6 +29,18 @@ interface FeedbackRow {
  * page ever disappears by accident.
  */
 
+interface Insights {
+  topViewed: { slug: string; titleEn: string; titleMm: string | null; views: number; status: string }[];
+  zeroResultSearches: { query: string; count: number }[];
+  searchesTotal: number;
+  feedback: {
+    helpful: number;
+    notHelpful: number;
+    comments: number;
+    issuePages: { slug: string; titleEn: string; titleMm: string | null; helpful: number; notHelpful: number; status: string }[];
+  };
+}
+
 interface Row {
   id: string;
   slug: string;
@@ -40,14 +52,19 @@ interface Row {
   updatedAt: string;
   updatedByName: string | null;
   lastCheckedAt?: string | null;
+  lastCheckedByName?: string | null;
   feedbackHelpful?: number;
   feedbackNotHelpful?: number;
 }
 
-function isStale(lastCheckedAt?: string | null): boolean {
-  if (!lastCheckedAt) return true;
+function isOld(lastCheckedAt?: string | null): boolean {
+  if (!lastCheckedAt) return false;
   const ms = Date.now() - new Date(lastCheckedAt).getTime();
   return Number.isFinite(ms) && ms > 180 * 24 * 60 * 60 * 1000;
+}
+
+function isStale(lastCheckedAt?: string | null): boolean {
+  return !lastCheckedAt || isOld(lastCheckedAt);
 }
 
 const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare(b.titleEn);
@@ -67,7 +84,12 @@ export default function ManualManage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale' | 'never' | 'old'>('all');
+  const [sortMode, setSortMode] = useState<'order' | 'oldest' | 'newest'>('order');
+  const [remindersOpen, setRemindersOpen] = useState(true);
+  const [insights, setInsights] = useState<Insights | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(true);
+  const [insightsOpen, setInsightsOpen] = useState(true);
   const [menu, setMenu] = useState<{ row: Row; siblings: Row[]; x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -104,7 +126,16 @@ export default function ManualManage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const loadInsights = useCallback(() => {
+    setInsightsLoading(true);
+    api<Insights>('/manual/manage/insights')
+      .then((res) => setInsights(res))
+      .catch(() => setInsights(null))
+      .finally(() => setInsightsLoading(false));
+  }, []);
+
   useEffect(load, [load]);
+  useEffect(loadInsights, [loadInsights]);
 
   useEffect(() => {
     if (!menu) return;
@@ -166,20 +197,35 @@ export default function ManualManage() {
     titleOf(r).toLowerCase().includes(query) ||
     r.titleEn.toLowerCase().includes(query) ||
     (r.titleMm ?? '').toLowerCase().includes(query);
-  const matchesStatus = (r: Row) =>
-    statusFilter === 'all' ||
-    (statusFilter === 'published' ? r.status === 'PUBLISHED' : isStale(r.lastCheckedAt));
+  const matchesStatus = (r: Row) => {
+    if (statusFilter === 'all') return true;
+    if (statusFilter === 'published') return r.status === 'PUBLISHED';
+    if (statusFilter === 'stale') return isStale(r.lastCheckedAt);
+    if (statusFilter === 'never') return !r.lastCheckedAt;
+    return isOld(r.lastCheckedAt);
+  };
+  const checkTime = (r: Row) => (r.lastCheckedAt ? new Date(r.lastCheckedAt).getTime() : -1);
+  const byReview = (a: Row, b: Row) => {
+    if (sortMode === 'oldest') return checkTime(a) - checkTime(b) || byOrder(a, b);
+    if (sortMode === 'newest') return checkTime(b) - checkTime(a) || byOrder(a, b);
+    return byOrder(a, b);
+  };
   const filtersActive = query.length > 0 || statusFilter !== 'all';
+  const neverChecked = rows.filter((r) => !r.lastCheckedAt);
+  const oldChecked = rows.filter((r) => isOld(r.lastCheckedAt));
+  const needReview = [...neverChecked, ...oldChecked].sort((a, b) => checkTime(a) - checkTime(b) || byOrder(a, b));
   type VisibleNode = { row: Row; children: VisibleNode[] };
   const visibleTree = (row: Row, inheritedTextMatch: boolean): VisibleNode | null => {
     const textMatch = inheritedTextMatch || matchesText(row);
-    const children = childrenOf(row.id)
+    const children = [...childrenOf(row.id)]
+      .sort(byReview)
       .map((child) => visibleTree(child, textMatch))
       .filter((child): child is VisibleNode => child !== null);
     if ((textMatch && matchesStatus(row)) || children.length > 0) return { row, children };
     return null;
   };
-  const visibleChapters = chapters
+  const visibleChapters = [...chapters]
+    .sort(byReview)
     .map((chapter) => ({ chapter, node: visibleTree(chapter, false) }))
     .filter((entry): entry is { chapter: Row; node: VisibleNode } => entry.node !== null);
   const addingParent = adding?.parentId ? rowById.get(adding.parentId) : undefined;
@@ -474,6 +520,13 @@ export default function ManualManage() {
             {isStale(page.lastCheckedAt) && (
               <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
             )}
+            {page.lastCheckedAt ? (
+              <span className="whitespace-nowrap text-xs text-gray-400" title="Last reviewed">
+                {page.lastCheckedByName ? `${page.lastCheckedByName} · ` : ''}{fmtDateTime(page.lastCheckedAt)}
+              </span>
+            ) : (
+              <span className="whitespace-nowrap text-xs font-medium text-amber-600">မစစ်ရသေးပါ</span>
+            )}
             {feedbackTotal(page) > 0 && (
               <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
             )}
@@ -539,8 +592,8 @@ export default function ManualManage() {
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg bg-gray-100 p-1 text-xs font-medium" role="group" aria-label="Filter by status">
-                {([['all', 'All'], ['published', 'Published'], ['stale', 'Stale']] as const).map(([value, label]) => (
+              <div className="inline-flex flex-wrap rounded-lg bg-gray-100 p-1 text-xs font-medium" role="group" aria-label="Filter by status">
+                {([['all', 'All'], ['published', 'Published'], ['stale', 'Stale'], ['never', 'မစစ်ရသေးပါ'], ['old', '၆ လကျော်']] as const).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
@@ -552,6 +605,19 @@ export default function ManualManage() {
                   </button>
                 ))}
               </div>
+              <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                <span>Sort</span>
+                <select
+                  aria-label="Sort pages by review date"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as 'order' | 'oldest' | 'newest')}
+                  className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-700"
+                >
+                  <option value="order">Tree order</option>
+                  <option value="oldest">Oldest check first</option>
+                  <option value="newest">Newest check first</option>
+                </select>
+              </label>
               {filtersActive && (
                 <button
                   type="button"
@@ -565,6 +631,193 @@ export default function ManualManage() {
           </div>
         </Card>
       )}
+
+      {!loading && chapters.length > 0 && (
+        <Card className="mb-3 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-gray-900">Review reminders</div>
+              <div className="text-xs text-gray-500">
+                မစစ်ရသေးပါ {neverChecked.length} · ၆ လကျော်ပြီ {oldChecked.length} — စုစုပေါင်း {needReview.length}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {needReview.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('stale')}
+                  className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                >
+                  စစ်ဆေးရန်လိုသောစာမျက်နှာများ
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={remindersOpen}
+                onClick={() => setRemindersOpen((v) => !v)}
+                className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                {remindersOpen ? '▲ ဖျောက်' : '▼ ကြည့်ရန်'}
+              </button>
+            </div>
+          </div>
+          {remindersOpen && (
+            needReview.length === 0 ? (
+              <div className="mt-2 text-xs text-gray-500">အားလုံး စစ်ဆေးပြီးပါပြီ။</div>
+            ) : (
+              <ul className="mt-2 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-100">
+                {needReview.map((row) => (
+                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-sm text-gray-800">
+                        {titleOf(row)}
+                        <span className="ml-2 text-xs text-gray-400">{rowPath(row)}</span>
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {row.lastCheckedAt
+                          ? `နောက်ဆုံး စစ်ဆေးချိန် — ${fmtDateTime(row.lastCheckedAt)}${isOld(row.lastCheckedAt) ? ' (၆ လ ကျော်ပြီ)' : ''}`
+                          : 'မစစ်ရသေးပါ'}
+                        {row.lastCheckedByName ? ` · ${row.lastCheckedByName}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditing(row.slug)}
+                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void markChecked(row)}
+                        className="min-h-[32px] rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        ✓ Mark reviewed
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+        </Card>
+      )}
+
+      <Card className="mb-3 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-gray-900">Manual insights</div>
+            <div className="text-xs text-gray-500">
+              အများဆုံးကြည့်တဲ့ စာမျက်နှာ · 0 result ရှာမှု · feedback status
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadInsights}
+              disabled={insightsLoading}
+              className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+            >
+              {insightsLoading ? 'Loading…' : '↻ Refresh'}
+            </button>
+            <button
+              type="button"
+              aria-expanded={insightsOpen}
+              onClick={() => setInsightsOpen((v) => !v)}
+              className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+            >
+              {insightsOpen ? '▲ ဖျောက်' : '▼ ကြည့်ရန်'}
+            </button>
+          </div>
+        </div>
+        {insightsOpen && (
+          insightsLoading && !insights ? (
+            <div className="mt-2 text-xs text-gray-400">Loading insights…</div>
+          ) : !insights ? (
+            <div className="mt-2 text-xs text-gray-400">Insights မရနိုင်ပါ။ Again စမ်းကြည့်ပါ။</div>
+          ) : (
+            <div className="mt-3 grid gap-3 lg:grid-cols-3">
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">အများဆုံးကြည့်တဲ့ စာမျက်နှာ</div>
+                {insights.topViewed.length === 0 ? (
+                  <div className="text-xs text-gray-400">No page views recorded yet.</div>
+                ) : (
+                  <ol className="space-y-1">
+                    {insights.topViewed.map((v, i) => (
+                      <li key={v.slug} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate">
+                          <span className="mr-1 text-gray-400">{i + 1}.</span>
+                          <Link to={`/manual/${v.slug}`} className="text-blue-700 hover:underline">
+                            {v.titleMm || v.titleEn}
+                          </Link>
+                          {v.status !== 'PUBLISHED' && <span className="ml-1 text-gray-400">(draft)</span>}
+                        </span>
+                        <span className="shrink-0 font-medium text-gray-600">{v.views}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">0 result ရှာမှုများ</div>
+                {insights.zeroResultSearches.length === 0 ? (
+                  <div className="text-xs text-gray-400">No zero-result searches yet.</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {insights.zeroResultSearches.map((s) => (
+                      <li key={s.query} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate text-gray-700">“{s.query}”</span>
+                        <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-700">× {s.count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-1.5 text-[11px] text-gray-400">Recent searches logged: {insights.searchesTotal}</div>
+              </div>
+              <div className="rounded-lg border border-gray-100 p-2.5">
+                <div className="mb-1.5 text-xs font-semibold text-gray-700">Feedback status</div>
+                <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+                  <span>👍 {insights.feedback.helpful}</span>
+                  <span>👎 {insights.feedback.notHelpful}</span>
+                  <span>💬 comments {insights.feedback.comments}</span>
+                </div>
+                {insights.feedback.issuePages.length === 0 ? (
+                  <div className="text-xs text-gray-400">No feedback on pages yet.</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {insights.feedback.issuePages.map((p) => {
+                      const row = rows.find((r) => r.slug === p.slug);
+                      const badgeClass =
+                        p.status === 'Needs attention'
+                          ? 'bg-red-50 text-red-700'
+                          : p.status === 'Helpful'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-gray-100 text-gray-600';
+                      return (
+                        <li key={p.slug} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate">
+                            {row ? (
+                              <button type="button" onClick={() => openFeedback(row)} className="text-left text-blue-700 hover:underline">
+                                {p.titleMm || p.titleEn}
+                              </button>
+                            ) : (
+                              <span className="text-gray-700">{p.titleMm || p.titleEn}</span>
+                            )}
+                            <span className="ml-1 text-gray-400">👍{p.helpful} 👎{p.notHelpful}</span>
+                          </span>
+                          <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeClass}`}>{p.status}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )
+        )}
+      </Card>
 
       {loading ? (
         <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
@@ -600,6 +853,13 @@ export default function ManualManage() {
                     </Badge>
                     {isStale(chapter.lastCheckedAt) && (
                       <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+                    )}
+                    {chapter.lastCheckedAt ? (
+                      <span className="whitespace-nowrap text-xs text-gray-400" title="Last reviewed">
+                        {chapter.lastCheckedByName ? `${chapter.lastCheckedByName} · ` : ''}{fmtDateTime(chapter.lastCheckedAt)}
+                      </span>
+                    ) : (
+                      <span className="whitespace-nowrap text-xs font-medium text-amber-600">မစစ်ရသေးပါ</span>
                     )}
                     {feedbackTotal(chapter) > 0 && (
                       <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {chapter.feedbackHelpful ?? 0} · 👎 {chapter.feedbackNotHelpful ?? 0}</span>

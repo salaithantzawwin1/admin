@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { mintReaderUrl } from './TicketedBody';
+import { toast } from './Toast';
 
 /**
  * Page body renderer shared by the Manual reader and the Manual editor's
@@ -32,11 +33,13 @@ function stripBareImgSrc(html: string): string {
   });
 }
 
-export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
+export function ManualBody({ html, highlightTerm, onHeadings, onImageClick, copyHeadingSlug }: {
   html: string;
   highlightTerm?: string;
   onHeadings?: (heads: HeadingEntry[]) => void;
   onImageClick?: (src: string, alt: string) => void;
+  /** Reader page slug: adds a "copy link to this heading" button to h2/h3. */
+  copyHeadingSlug?: string;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -96,6 +99,7 @@ export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
     // Heading anchors (#1/#6): give every h2/h3 a stable id and report them
     // to the page so the in-page TOC can highlight the visible heading.
     {
+      for (const oldBtn of [...root.querySelectorAll('.heading-copy-link')]) oldBtn.remove();
       const heads: HeadingEntry[] = [];
       const seen = new Map<string, number>();
       for (const h of [...root.querySelectorAll('h2, h3')]) {
@@ -108,6 +112,31 @@ export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
         if (n > 1) id = `${id}-${n}`;
         h.id = id;
         heads.push({ id, text, level: h.tagName === 'H2' ? 2 : 3 });
+        // P3 #9: share one exact step with a deep link.
+        if (copyHeadingSlug) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'heading-copy-link';
+          btn.title = 'Copy link to this heading';
+          btn.setAttribute('aria-label', `Copy link to this heading: ${text}`);
+          btn.textContent = '🔗';
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const url = `${location.origin}/manual/${encodeURIComponent(copyHeadingSlug)}?h=${encodeURIComponent(id)}`;
+            const done = () => {
+              toast('Link copied — ဒီအခန်းကို တိုက်ရိုက် ပေးပို့နိုင်ပါပြီ');
+              btn.textContent = '✓';
+              window.setTimeout(() => { btn.textContent = '🔗'; }, 1500);
+            };
+            if (navigator.clipboard?.writeText) {
+              navigator.clipboard.writeText(url).then(done).catch(() => window.prompt('Copy this link', url));
+            } else {
+              window.prompt('Copy this link', url);
+            }
+          });
+          h.append(btn);
+        }
       }
       onHeadings?.(heads);
     }
@@ -162,7 +191,7 @@ export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
     return () => {
       alive = false;
     };
-  }, [html, highlightTerm, onHeadings]);
+  }, [html, highlightTerm, onHeadings, copyHeadingSlug]);
 
   // Lightbox (#4): click a screenshot to view it full-size.
   useEffect(() => {
