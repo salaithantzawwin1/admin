@@ -477,3 +477,4 @@ All test attachments and files were removed; the test page is back to its baseli
 
 - Deployed to Testing `:8030` with deploy gate pass (ferry live E2E 36 passed). Production `:80` untouched (build `513aac2`).
 - All completed Manual work (sections 10–14: P2 stale workflow/print/dock, P3 heading link/insights/related/diff/compress, section 12.4 High-priority editor fixes, section 14 screenshot remove fixes, migration + plan doc) committed and pushed to `origin/main`; `frontend/tsconfig.tsbuildinfo` and pre-existing unrelated untracked docs/scripts were not committed. Testing build hash verified after deploy.
+- Main implementation commit: `ba09c2d feat(manual): complete P2/P3 manual work and editor top-bar fixes` (12 files, includes migration `20270101120000_manual_last_checked_by`). This section 14 record is in the follow-up docs commit on `origin/main`.
