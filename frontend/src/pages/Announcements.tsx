@@ -722,7 +722,7 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const copyTimer = useRef<number | null>(null);
   const [tab, setTab] = useState<'people' | 'departments'>('people');
-  const [peopleFilter, setPeopleFilter] = useState<'ALL' | 'UNREAD' | 'READ'>('ALL');
+  const [peopleFilter, setPeopleFilter] = useState<'ALL' | 'UNREAD' | 'READ' | 'NOT_ACKED'>('ALL');
   const [deptFilter, setDeptFilter] = useState<'ALL' | 'UNREAD' | 'READ'>('ALL');
   const [query, setQuery] = useState('');
   const [copied, setCopied] = useState(false);
@@ -741,7 +741,8 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
   const departments = stats?.departments ?? [];
   const q = query.trim().toLowerCase();
   const visiblePeople = people.filter((p) => {
-    const byStatus = peopleFilter === 'ALL' || (peopleFilter === 'UNREAD' ? !p.readAt : !!p.readAt);
+    const byStatus = peopleFilter === 'ALL'
+      || (peopleFilter === 'UNREAD' ? !p.readAt : peopleFilter === 'READ' ? !!p.readAt : !!p.readAt && !p.ackAt);
     const byQuery = !q
       || p.name.toLowerCase().includes(q)
       || (p.department ?? 'No department').toLowerCase().includes(q);
@@ -754,7 +755,9 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
     ALL: people.length,
     UNREAD: people.filter((p) => !p.readAt).length,
     READ: people.filter((p) => !!p.readAt).length,
+    NOT_ACKED: people.filter((p) => !!p.readAt && !p.ackAt).length,
   };
+  const peopleFilters = stats?.requiresAck ? (['ALL', 'UNREAD', 'READ', 'NOT_ACKED'] as const) : (['ALL', 'UNREAD', 'READ'] as const);
   const deptCount = {
     ALL: departments.length,
     UNREAD: departments.filter((d) => d.read === 0).length,
@@ -876,7 +879,7 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
                 <div key="people" role="tabpanel" id="rs-panel-people" aria-labelledby="rs-tab-people" className="read-stats-pane min-h-full">
                   <div className="mb-3 flex min-h-[36px] flex-wrap items-center gap-2">
                     <div className="flex flex-wrap gap-1 rounded-full bg-slate-100 p-1" role="group" aria-label="Filter people by read status">
-                      {(['ALL', 'UNREAD', 'READ'] as const).map((f) => (
+                      {peopleFilters.map((f) => (
                         <button
                           key={f}
                           type="button"
@@ -884,7 +887,7 @@ function ReadStatsModal({ announcement, stats, error, onClose, onRetry }: {
                           aria-pressed={peopleFilter === f}
                           className={filterPill(peopleFilter === f)}
                         >
-                          {f === 'ALL' ? `All (${peopleCount.ALL})` : f === 'UNREAD' ? `Unread (${peopleCount.UNREAD})` : `Read (${peopleCount.READ})`}
+                          {f === 'ALL' ? `All (${peopleCount.ALL})` : f === 'UNREAD' ? `Unread (${peopleCount.UNREAD})` : f === 'READ' ? `Read (${peopleCount.READ})` : `Not acked (${peopleCount.NOT_ACKED})`}
                         </button>
                       ))}
                     </div>
