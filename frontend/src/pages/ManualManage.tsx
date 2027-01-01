@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -560,8 +560,8 @@ export default function ManualManage() {
             <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
               {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
             </Badge>
-            {isStale(page.lastCheckedAt) && (
-              <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+            {isOld(page.lastCheckedAt) && (
+              <Badge color="yellow" title="Last checked more than 6 months ago">၆ လကျော်</Badge>
             )}
             {page.lastCheckedAt ? (
               <span className="whitespace-nowrap text-xs text-gray-400" title="Last reviewed">
@@ -667,16 +667,25 @@ export default function ManualManage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex flex-wrap rounded-lg bg-gray-100 p-1 text-xs font-medium" role="group" aria-label="Filter by status">
-                {([['all', 'All'], ['published', 'Published'], ['stale', 'Stale'], ['never', 'မစစ်ရသေးပါ'], ['old', '၆ လကျော်']] as const).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={statusFilter === value}
-                    onClick={() => setStatusFilter(value)}
-                    className={`min-h-[32px] rounded-md px-3 py-1 transition-colors ${statusFilter === value ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                  >
-                    {label}
-                  </button>
+                {([
+                  ['all', 'All', 'Show all chapters and pages'],
+                  ['published', 'Published', 'Published chapters and pages only'],
+                  ['stale', 'Needs review', 'Not checked yet, or last checked more than 6 months ago (both groups after the divider)'],
+                  ['never', 'မစစ်ရသေးပါ', 'Never checked'],
+                  ['old', '၆ လကျော်', 'Last checked more than 6 months ago'],
+                ] as const).map(([value, label, hint]) => (
+                  <Fragment key={value}>
+                    {value === 'never' && <span className="mx-1 hidden h-5 w-px self-center bg-gray-300 sm:block" aria-hidden="true" />}
+                    <button
+                      type="button"
+                      title={hint}
+                      aria-pressed={statusFilter === value}
+                      onClick={() => setStatusFilter(value)}
+                      className={`min-h-[32px] rounded-md px-3 py-1 transition-colors ${statusFilter === value ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+                    >
+                      {label}
+                    </button>
+                  </Fragment>
                 ))}
               </div>
               <label className="flex items-center gap-1.5 text-xs text-gray-600">
@@ -707,7 +716,7 @@ export default function ManualManage() {
       )}
 
       {!loading && chapters.length > 0 && (
-        <div className="mb-2 px-1 text-xs text-gray-500" aria-live="polite">
+        <div className="mb-2 px-3 text-xs text-gray-500" aria-live="polite">
           {filtersActive
             ? `Showing ${visibleChapters.length} of ${chapters.length} chapters · ${visiblePageCount} of ${totalPages} pages`
             : `${chapters.length} chapters · ${totalPages} pages`}
@@ -747,8 +756,8 @@ export default function ManualManage() {
                     <Badge color={chapter.status === 'PUBLISHED' ? 'green' : 'gray'}>
                       {chapter.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                     </Badge>
-                    {isStale(chapter.lastCheckedAt) && (
-                      <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+                    {isOld(chapter.lastCheckedAt) && (
+                      <Badge color="yellow" title="Last checked more than 6 months ago">၆ လကျော်</Badge>
                     )}
                     {!hasChildPages && <span className="text-xs text-gray-400">No pages yet</span>}
                     {chapter.lastCheckedAt ? (
@@ -781,12 +790,14 @@ export default function ManualManage() {
                   </div>
                 </div>
 
-                {!hasChildPages ? null : node.children.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
-                ) : (
-                  <ul className="divide-y divide-gray-50">
-                    {node.children.map((child) => renderPageNode(child, 1))}
-                  </ul>
+                {hasChildPages && (
+                  node.children.length === 0 ? (
+                    <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
+                  ) : (
+                    <ul className="divide-y divide-gray-50">
+                      {node.children.map((child) => renderPageNode(child, 1))}
+                    </ul>
+                  )
                 )}
               </Card>
             );
