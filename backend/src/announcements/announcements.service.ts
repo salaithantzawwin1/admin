@@ -340,6 +340,15 @@ export class AnnouncementsService {
       await this.reNotifyPriorityRaise(updated, a.priority, actor).catch((e) =>
         console.warn(`[announcements] priority re-notify failed for ${id}: ${(e as Error).message}`));
     }
+    // A live Normal notice that just turned acknowledgement ON needs the same
+    // prompt: everyone who has not acked gets the card with the Ack button once
+    // (without the album they already saw). A priority raise already re-sent it
+    // above, so skip that case to avoid a second card.
+    const ackTurnedOn = a.status === 'PUBLISHED' && !a.requiresAck && updated.requiresAck && !raised;
+    if (ackTurnedOn) {
+      await this.reNotifyAckRequired(updated, actor).catch((e) =>
+        console.warn(`[announcements] ack re-notify failed for ${id}: ${(e as Error).message}`));
+    }
     return updated;
   }
 
@@ -1100,6 +1109,47 @@ export class AnnouncementsService {
       action: 'ANNOUNCEMENT_RENOTIFIED', module: 'ANNOUNCEMENT', recordId: a.id,
       oldValue: { priority: oldPriority },
       newValue: { priority: a.priority, renotified: pending.length, alreadyAcked: acked.size },
+    });
+  }
+
+  /**
+   * Acknowledgement was turned ON for an already-published notice. Send the
+   * in-app notification and the ack-button card once to everyone who has not
+   * acked yet (including people who have not opened it); people who already
+   * acked are not disturbed. No photo album — they already got it at publish.
+   */
+  private async reNotifyAckRequired(
+    a: { id: string; code: string | null; title: string; content: string; priority: string; requiresAck: boolean },
+    actor: Actor,
+  ) {
+    const audience = [...new Set(await this.audienceIds(a.id))];
+    const acked = new Set(
+      (await this.prisma.announcementRead.findMany({
+        where: { announcementId: a.id, ackAt: { not: null } },
+        select: { userId: true },
+      })).map((r) => r.userId),
+    );
+    const pending = audience.filter((id) => !acked.has(id));
+    if (pending.length === 0) return;
+    const body = htmlToText(a.content).slice(0, 300) || a.title;
+    const annTpl = await resolveDriverTemplates(this.notifications);
+    await this.notifications.notifyMany(pending, {
+      type: 'ANNOUNCEMENT',
+      title: fillTemplate(annTpl.announcementNotifyTitle, {
+        p1: a.priority === 'NORMAL' ? annTpl.announcementDefaultLabel : a.priority,
+        p2: a.title,
+      }),
+      body,
+      link: '/announcements',
+      // the card below is the Telegram message (F9)
+      skipTelegram: true,
+    });
+    await this.sendPhotosToAudience(a.id, pending, a, body, { album: false });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ANNOUNCEMENT_RENOTIFIED', module: 'ANNOUNCEMENT', recordId: a.id,
+      oldValue: { requiresAck: false },
+      newValue: { requiresAck: true, reason: 'ack-enabled', renotified: pending.length, alreadyAcked: acked.size },
     });
   }
 

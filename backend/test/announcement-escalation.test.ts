@@ -225,6 +225,80 @@ async function main() {
     assert.strictEqual(updated.priority, 'URGENT', 'the edit is already saved');
   });
 
+  // ---------- ack turned ON for a live Normal notice ----------
+
+  await test('ack ON for a live NORMAL notice re-notifies only the un-acked audience', async () => {
+    const { svc, calls } = makeService({ acked: ['u-1'], bound: ['u-1', 'u-2', 'u-3'] });
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: false });
+    await svc.update(ANN, { priority: 'NORMAL', requiresAck: true }, { userId: 'admin', username: 'admin' });
+
+    assert.strictEqual(calls.notifyMany.length, 1, 'one re-notify batch');
+    const [{ userIds, data }] = calls.notifyMany;
+    assert.deepStrictEqual(userIds, ['u-2', 'u-3'], 'u-1 already acked');
+    assert.ok(/Water tank cleaning/.test(data.title), data.title);
+    assert.strictEqual(data.type, 'ANNOUNCEMENT');
+    assert.strictEqual(data.skipTelegram, true, 'the card is the Telegram message');
+    assert.deepStrictEqual(calls.cards.map((c: any) => c.chat), ['chat-u-2', 'chat-u-3']);
+    assert.strictEqual(calls.cards[0].requiresAck, true, 'card carries the ack button');
+    assert.strictEqual(calls.albums.length, 0, 'no second copy of the photos');
+
+    const entry = calls.audit.find((e: any) => e.action === 'ANNOUNCEMENT_RENOTIFIED');
+    assert.ok(entry, 'audit row written');
+    assert.strictEqual(entry.oldValue.requiresAck, false);
+    assert.strictEqual(entry.newValue.requiresAck, true);
+    assert.strictEqual(entry.newValue.reason, 'ack-enabled');
+    assert.strictEqual(entry.newValue.renotified, 2);
+    assert.strictEqual(entry.newValue.alreadyAcked, 1);
+  });
+
+  await test('ack ON: everyone already acked → no re-notify at all', async () => {
+    const { svc, calls } = makeService({ acked: ['u-1', 'u-2', 'u-3'] });
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: false });
+    await svc.update(ANN, { priority: 'NORMAL', requiresAck: true }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(calls.notifyMany.length, 0);
+    assert.strictEqual(calls.audit.filter((e: any) => e.action === 'ANNOUNCEMENT_RENOTIFIED').length, 0);
+  });
+
+  await test('ack ON: a DRAFT notice is not re-notified (publish will carry the ack)', async () => {
+    const { svc, calls } = makeService();
+    svc.prisma.announcement.findUnique = async () => row({ status: 'DRAFT', priority: 'NORMAL', requiresAck: false });
+    await svc.update(ANN, { priority: 'NORMAL', requiresAck: true }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(calls.notifyMany.length, 0);
+  });
+
+  await test('turning ack OFF on a live notice notifies nobody', async () => {
+    const { svc, calls } = makeService();
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: true });
+    await svc.update(ANN, { priority: 'NORMAL', requiresAck: false }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(calls.notifyMany.length, 0);
+  });
+
+  await test('ack ON: a title edit on an ack-required notice does not re-notify', async () => {
+    const { svc, calls } = makeService();
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: true });
+    await svc.update(ANN, { title: 'Water tank cleaning (moved)', priority: 'NORMAL' }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(calls.notifyMany.length, 0);
+  });
+
+  await test('ack ON with a priority raise sends one card per person, not two', async () => {
+    const { svc, calls } = makeService({ bound: ['u-1', 'u-2', 'u-3'] });
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: false });
+    await svc.update(ANN, { priority: 'URGENT', requiresAck: true }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(calls.notifyMany.length, 1, 'only the priority-raise re-notify runs');
+    assert.strictEqual(calls.cards.length, 3, 'one card per audience member');
+    assert.strictEqual(calls.audit.filter((e: any) => e.action === 'ANNOUNCEMENT_RENOTIFIED').length, 1);
+  });
+
+  await test('ack ON: a re-notify failure never fails the edit itself', async () => {
+    const { svc } = makeService();
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: false });
+    svc.notifications.notifyMany = async () => {
+      throw new Error('notifications down');
+    };
+    const updated = await svc.update(ANN, { priority: 'NORMAL', requiresAck: true }, { userId: 'admin', username: 'admin' });
+    assert.strictEqual(updated.requiresAck, true, 'the edit is already saved');
+  });
+
   // ---------- F9 ----------
 
   await test('F9: publish skips the Telegram mirror (the card replaces it)', async () => {
