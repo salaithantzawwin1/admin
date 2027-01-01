@@ -212,3 +212,23 @@ All fixes were built and verified on Testing `:8030`. Production `:80` stayed on
 - **Manual TOC card** (`Manual.tsx`): inline `top` = 251px, `max-height` = `100vh - 69 - 158 - 24 - 16 - 38 - 12` = 383px at 700px height. Rect y 305–688 at scroll 0 (before sticking) and y 251–634 once sticky, so it fits the viewport at all scroll positions. Internal scroll reaches the last TOC item (`scrollHeight 456 > clientHeight 381`); no horizontal overflow.
 - Sticky header card stays at y 81–239 below the app bar (y 0–69, z-30); the manual header uses z-20. The TOC card does not overlap the app bar or the header card.
 - `scroll-margin-top` is 251px (`app bar 69 + 12 + header card 158 + 12`) for `.manual-reader-content` and headings inside `.manual-reader-card` at ≥1024px.
+
+## 7. Next work for the Manual — prioritized backlog (2027-01-01)
+
+Priority rules: **P1** = high reader/editor value and low risk; **P2** = content quality or polish; **P3** = new ideas to test. All items go to Testing `:8030` first; Production `:80` is not touched.
+
+| Priority | Work | Why it helps |
+|---|---|---|
+| P1 | Content layout pass for `telegram-new-car-request` and `meeting-room-request` (stacked or centered screenshots; `clear: both` guard before headings; check other pages with adjacent floats) | Floated photos reflow neighbours on every width change, which makes editing jumpy. At reader width 591px, side-by-side floats leave too little room, and narrow screens wrap badly. A stacked layout is easier to read, edit and print, and stops float leaks into later headings. |
+| P1 | Search result direct jump: open the page and scroll to the first matching heading/snippet with the match highlighted | Search currently opens the page at the top, so the reader must scroll and look again. Jumping to the match saves time and makes search feel reliable. |
+| P1 | Mobile reader check and TOC drawer polish (375–430px wide): sticky header, TOC drawer scroll, search results, image lightbox | Only desktop widths were verified after the sticky changes. Manuals are often read on phones; checking now prevents broken header or hidden TOC on mobile. |
+| P1 | Image alt text and caption field in the editor (with alt prompt on upload) | Alt text helps screen readers, image search and low-bandwidth users. Captions keep the photo context after content is moved to another page. |
+| P2 | Small reader polish: fix the sidebar rail top 14px sliding behind the app bar at page bottom; revisit TOC card max-height so the sticky card can use more of the 66px free space at 700px height | Removes two visible rough edges from the recent sticky work. Low risk and quick to verify at 700px and 768px. |
+| P2 | Stale-page review workflow: Manage filter/sort by "stale / never reviewed / older than N months", show last reviewer, and add a reminder list | A manual loses trust when steps are out of date. A simple dashboard shows which pages need review first, and who checked them last. |
+| P2 | Print / PDF check and fix: page breaks, keep image with caption, repeat table headers, page numbers and footer | Print and PDF are main uses of a user manual. Small CSS print rules prevent broken photos, split tables and missing page numbers. |
+| P2 | Dock the Edit image panel as a side drawer/column on desktop, and close it on outside click | The floating panel can still cover nearby photos on crowded pages. Docking keeps all content visible while editing and avoids missed clicks. |
+| P3 | "Copy link to this heading" button (deep link per heading) | Readers can share one exact step instead of telling a colleague to scroll. Low effort if headings already have ids for the TOC jump. |
+| P3 | Manual insights in Manage: top viewed pages, top searches with 0 results, feedback with status | Shows real content gaps and pages that need better wording, so updating the manual is driven by reader needs, not guesswork. |
+| P3 | Previous / next page links and related pages at the bottom of a reader page | Helps readers continue to the next step instead of going back to the TOC. Uses existing tree order and needs no new data. |
+| P3 | Version diff view in History (highlight added / removed text between two versions) | Reviewers can see what changed between versions at a glance, which makes restore decisions safer. |
+| P3 | Check image upload size and auto-compress large screenshots | Large PNG screenshots slow down loading on office Wi-Fi and mobile. Compressing on upload keeps pages fast without changing the stored page text. |
