@@ -140,8 +140,9 @@ function makePng(width, height) {
     if (!trip) throw new Error('pick did not open a ferry trip');
     state.trips.push(trip.id);
 
-    const expectedAsk = 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ';
-    ok('pick message asks photo + number with the new wording', lastSay(CHAT) === expectedAsk, lastSay(CHAT));
+    const askTemplate = 'Vehicle {vehicleNo} ကို ရွေးလိုက်ပါပြီ။ Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ';
+    const expectedAsk = askTemplate.replace('{vehicleNo}', carRow.vehicleNo);
+    ok('pick message names the picked vehicle and asks photo + number', lastSay(CHAT) === expectedAsk, lastSay(CHAT));
 
     // 1) old photo + below-return number -> whole reading refused, photo kept as evidence
     const photoOld = makePng(962, 271);
@@ -186,7 +187,7 @@ function makePng(width, height) {
 
     const rej = await prisma.auditLog.findMany({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' }, orderBy: { createdAt: 'asc' } });
     ok('old-photo resend audited with the guard reason, no duplicate photo name', rej.length === 2 && rej[1].newValue?.reason === REJECTED_PHOTO_REASON && rej[1].newValue?.photoName === undefined, JSON.stringify(rej.map((r) => r.newValue)).slice(0, 220));
-    ok('default template updated for the next pick', DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto === expectedAsk);
+    ok('default template carries the {vehicleNo} pick line', DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto === askTemplate);
   } catch (e) {
     fatal = e;
   } finally {

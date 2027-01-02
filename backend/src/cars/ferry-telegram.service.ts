@@ -182,7 +182,9 @@ export class FerryTelegramService {
     // W2/P3: a new ferry trip must not be outranked by a dangling car capture
     // left on a stale/released assignment for this driver.
     await this.telegram.discardDanglingCarPendingForDriver?.(driver.id).catch(() => undefined);
-    await this.say(chatId, (await this.tpl()).ferryAskPhoto);
+    const tp = await this.tpl();
+    const started = await this.openTripOf(driver.id);
+    await this.say(chatId, fillTemplate(tp.ferryAskPhoto, { vehicleNo: escapeHtml(started?.vehicle?.vehicleNo ?? '—') }));
     return true;
   }
 
@@ -474,8 +476,16 @@ export class FerryTelegramService {
     return listFerryFreeCars(this.prisma);
   }
 
-  private async askNext(chatId: string, trip: { startOdoPhoto: string | null; startOdoKm: number | null }) {
-    await this.say(chatId, !trip.startOdoPhoto ? (await this.tpl()).ferryAskPhoto : (await this.tpl()).ferryAskNumber);
+  private async askNext(
+    chatId: string,
+    trip: { startOdoPhoto: string | null; startOdoKm: number | null; vehicle?: { vehicleNo?: string } | null },
+  ) {
+    const tpl = await this.tpl();
+    if (!trip.startOdoPhoto) {
+      await this.say(chatId, fillTemplate(tpl.ferryAskPhoto, { vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? '—') }));
+    } else {
+      await this.say(chatId, tpl.ferryAskNumber);
+    }
   }
 
   private async sayReturnNumber(chatId: string, vehicleNo: string) {

@@ -1192,7 +1192,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
-  ferryAskPhoto: "Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ",
+  ferryAskPhoto: "Vehicle {vehicleNo} ကို ရွေးလိုက်ပါပြီ။ Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ",
   ferryAskNumber: "🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်",
   ferryNumberSavedAskPhoto: "ဂဏန်း {km} မှတ်ပြီးပါပြီ — ဓာတ်ပုံအသစ် ရိုက်ပြီး ပို့ပါ",
   ferryAskReturnPhoto: "📷 {vehicleNo} ရဲ့ End Odometer ဓာတ်ပုံ/ဂဏန်း ပို့ပါ",
@@ -2150,7 +2150,11 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
   if (key === 'ferryAskReturnPhoto' && v === '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ') {
     return DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto;
   }
-  if (key === 'ferryAskPhoto' && v === '📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ') {
+  if (
+    key === 'ferryAskPhoto' &&
+    (v === '📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ' ||
+      v === 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ')
+  ) {
     return DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto;
   }
   if (key === 'nextTripBlockedToast' && /Back at Office အရင်လုပ်ပါ/.test(v) && !/အခြားခရီးစဉ်/.test(v)) {

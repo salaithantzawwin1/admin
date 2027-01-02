@@ -1167,7 +1167,7 @@ function AdminSettingsPage() {
         { sub: 'Start', fields: [
           ['ferryCommandWhileOdoPending', '/ferry while odometer pending', 1],
           ['ferryNotDriver', 'Not a driver', 1],
-          ['ferryAskPhoto', 'Ask photo + number (start)', 1],
+          ['ferryAskPhoto', 'Ask photo + number (start, uses {vehicleNo})', 2],
           ['ferryAskNumber', 'Ask number', 1],
           ['ferryNumberSavedAskPhoto', 'Number saved — ask new photo (uses {km})', 3],
           ['ferryPickCar', 'Pick a car', 1],

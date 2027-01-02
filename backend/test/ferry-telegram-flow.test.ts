@@ -430,7 +430,7 @@ async function main() {
     });
     await h.bot.handleCommand(CHAT);
     await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
-    assert.strictEqual(h.last().text, 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ');
+    assert.strictEqual(h.last().text, 'Vehicle CAR-1 ကို ရွေးလိုက်ပါပြီ။ Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ');
     const trip = () => h.db.trips[0];
     assert.strictEqual(trip().status, 'OPEN');
     assert.strictEqual(h.db.vehicles[0].status, 'IN_USE');

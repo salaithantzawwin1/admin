@@ -200,7 +200,10 @@ async function main() {
   });
 
   await test('defaults: ferry start asks photo + number, and tells the saved number before asking a new photo', () => {
-    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto, 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ');
+    assert.strictEqual(
+      fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto, { vehicleNo: 'YGN-1234' }),
+      'Vehicle YGN-1234 ကို ရွေးလိုက်ပါပြီ။ Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ',
+    );
     assert.strictEqual(
       fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryNumberSavedAskPhoto, { km: '341,945' }),
       'ဂဏန်း 341,945 မှတ်ပြီးပါပြီ — ဓာတ်ပုံအသစ် ရိုက်ပြီး ပို့ပါ',
@@ -208,6 +211,8 @@ async function main() {
     const n = normalizeDriverTemplates({ ferryNumberSavedAskPhoto: '  ', ferryAskPhoto: '📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ' });
     assert.strictEqual(n.ferryNumberSavedAskPhoto, DEFAULT_DRIVER_TEMPLATES.ferryNumberSavedAskPhoto);
     assert.strictEqual(n.ferryAskPhoto, DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto, 'old saved default wording upgrades');
+    const n2 = normalizeDriverTemplates({ ferryAskPhoto: 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ' });
+    assert.strictEqual(n2.ferryAskPhoto, DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto, 'previous default wording upgrades');
     assert.strictEqual(normalizeDriverTemplates({ ferryNumberSavedAskPhoto: 'CUSTOM {km}' }).ferryNumberSavedAskPhoto, 'CUSTOM {km}');
   });
 
