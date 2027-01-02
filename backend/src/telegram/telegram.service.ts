@@ -894,10 +894,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // tap-Back prompt, so an old closed ferry trip is still never asked.
         const silentPhoto = captionKm == null && auto.blocked === 'BACK_TAP_FIRST';
         if (!silentPhoto) {
-          const tpl = await this.driverTemplates();
-          const msg = this.autoBlockedMessage(tpl, auto);
           await this.markInbound(rec?.id, 'ODOMETER');
-          await this.call('sendMessage', { chat_id: chatId, text: msg });
+          await this.sendAutoBlockedReply(chatId, auto);
           return;
         }
       }
@@ -969,8 +967,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
         if (auto && 'blocked' in auto) {
           await this.markInbound(rec?.id, 'ODOMETER');
-          const msg = this.autoBlockedMessage(tpl, auto);
-          await this.call('sendMessage', { chat_id: chatId, text: msg });
+          await this.sendAutoBlockedReply(chatId, auto);
           return;
         }
         if (auto && 'stage' in auto) {
@@ -2741,6 +2738,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           recentNumber.inboundId,
           recentPhoto.inboundId,
         ]);
+        // The reused photo/number bubbles are driver inputs for this leg; clean
+        // them with the leg so the chat does not keep a second copy of the photo.
+        if (recentNumber.messageId != null) await this.trackDriverInput(chatId, assignmentId, stage, recentNumber.messageId);
+        if (recentPhoto.messageId != null) await this.trackDriverInput(chatId, assignmentId, stage, recentPhoto.messageId);
         const tpl = await this.driverTemplates();
         const baseText = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
         const text = stage === 'READY' ? `${baseText}\n${tpl.odoDepartNext}` : baseText;
@@ -2751,6 +2752,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     }
     await this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined, false, recentNumber ? [recentNumber.inboundId] : undefined);
+    if (recentNumber?.messageId != null) await this.trackDriverInput(chatId, assignmentId, stage, recentNumber.messageId);
     const tpl = await this.driverTemplates();
     const tplHead = fillTemplate(tpl.askReadyHead, { docNumber: a.request.docNumber });
     const head = stage === 'READY' ? tplHead : fillTemplate(tpl.askBackHead, { docNumber: a.request.docNumber });
@@ -3297,6 +3299,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
   }
 
+  /** Send a blocked-prompt reply; the tap-Back prompt is tracked so leg cleanup removes it. */
+  private async sendAutoBlockedReply(
+    chatId: string,
+    auto: { blocked: string; doc?: string; assignmentId?: string },
+  ): Promise<void> {
+    const tpl = await this.driverTemplates();
+    const msg = this.autoBlockedMessage(tpl, auto);
+    const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text: msg });
+    if (auto.blocked === 'BACK_TAP_FIRST' && auto.assignmentId && sent?.message_id) {
+      await this.trackTransientBot(chatId, auto.assignmentId, 'BACK', sent.message_id);
+    }
+  }
+
   private async resolveAutoOdoTrip(
     chatId: string,
   ): Promise<
@@ -3385,7 +3400,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // Departed with the return window still open and no Back tap yet: the
       // trip is live, but the driver must tap Back at Office before the reading
       // can be recorded. Say that instead of "no live trip found".
-      if (t.endOdoKm == null) return { blocked: 'BACK_TAP_FIRST', doc };
+      if (t.endOdoKm == null) return { blocked: 'BACK_TAP_FIRST', doc, assignmentId: t.id };
       return null;
     }
     // no unreleased live row: window-over gap on a released booking still open
@@ -3720,7 +3735,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async recentOdoNumber(
     chatId: string,
     a: { requestId?: string | null; assignedAt: Date | null; startOdoAt: Date | null; endOdoAt: Date | null },
-  ): Promise<{ km: number; inboundId: string | null } | null> {
+  ): Promise<{ km: number; inboundId: string | null; messageId: number | null } | null> {
     const floor = [
       a.assignedAt?.getTime() ?? 0,
       a.startOdoAt?.getTime() ?? 0,
@@ -3746,12 +3761,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           receivedAt: afterRejection ? { gt: cutoff! } : { gte: new Date(sinceMs) },
         },
         orderBy: { receivedAt: 'desc' },
-        select: { id: true, text: true },
+        select: { id: true, text: true, telegramMessageId: true },
       })
       .catch(() => null);
     // 4+ digits: a 1-3 digit stray is a quantity, not a dashboard reading
     const digits = (row?.text ?? '').replace(/[,\s]/g, '');
-    return /^\d{4,7}$/.test(digits) ? { km: Number(digits), inboundId: row?.id ?? null } : null;
+    if (!/^\d{4,7}$/.test(digits)) return null;
+    const msgId = row?.telegramMessageId != null ? Number(row.telegramMessageId) : null;
+    return { km: Number(digits), inboundId: row?.id ?? null, messageId: msgId != null && Number.isFinite(msgId) ? msgId : null };
   }
 
   /**
@@ -4620,7 +4637,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async recentOdoPhoto(
     chatId: string,
     assignmentId: string,
-  ): Promise<{ photo: { buffer: Buffer; size: number }; inboundId: string | null } | null> {
+  ): Promise<{ photo: { buffer: Buffer; size: number }; inboundId: string | null; messageId: number | null } | null> {
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
       select: { assignedAt: true, requestId: true },
@@ -4641,12 +4658,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         receivedAt: afterRejection ? { gt: cutoff! } : { gte: since },
       },
       orderBy: { receivedAt: 'desc' },
-      select: { id: true, photoFileId: true },
+      select: { id: true, photoFileId: true, telegramMessageId: true },
     });
     if (!row?.photoFileId) return null;
     const photo = await this.fetchPhoto(row.photoFileId).catch(() => null);
     if (!photo) return null;
-    return { photo: { buffer: photo.buffer, size: photo.size ?? photo.buffer.length }, inboundId: row.id ?? null };
+    const msgId = row.telegramMessageId != null ? Number(row.telegramMessageId) : null;
+    return {
+      photo: { buffer: photo.buffer, size: photo.size ?? photo.buffer.length },
+      inboundId: row.id ?? null,
+      messageId: msgId != null && Number.isFinite(msgId) ? msgId : null,
+    };
   }
 
   /** Driver sent text while a capture is armed: the number (or /cancel). true = consumed. */
@@ -4714,6 +4736,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           stage: pending.stage,
           attemptAt: new Date(pending.at),
         });
+        if (recent.messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, recent.messageId);
       }
       if (!photo) photo = (await this.pendingPhotoFromDb(pending.assignmentId)) ?? undefined;
       if (photo) this.pendingOdo.set(chatId, { ...pending, photo, at: Date.now() });
@@ -4862,6 +4885,35 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     } catch (e) {
       this.logger.warn(`track driver input failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Track a temporary bot prompt for one leg so the leg cleanup removes it. */
+  private async trackTransientBot(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    messageId?: number,
+  ): Promise<void> {
+    if (typeof messageId !== 'number' || !Number.isFinite(messageId) || messageId <= 0) return;
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.upsert) return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId, role: 'TRANSIENT' } },
+        update: { assignmentId, legStage: stage, kind: 'BOT', state: 'PENDING', cleanupStatus: null, lastError: null },
+        create: {
+          assignmentId,
+          legStage: stage,
+          role: 'TRANSIENT',
+          kind: 'BOT',
+          chatId,
+          messageId,
+          state: 'PENDING',
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`track transient bot message failed: ${(e as Error).message}`);
     }
   }
 

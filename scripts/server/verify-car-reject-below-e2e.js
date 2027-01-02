@@ -487,6 +487,8 @@ function fileOf(name) {
     // and the bot must ask the driver to tap Back at Office, never "no live trip".
     await sendPhotoUpdate(makePng(962, 271), '45260');
     const preBackText = callsOf('sendMessage').map((c) => String(c.payload.text || '')).join('\n');
+    const preBackCall = callsOf('sendMessage').find((c) => /Back at Office/.test(String(c.payload.text || '')));
+    const preBackPromptId = lastMsgIdOf(preBackCall);
     check(
       preBackText.includes(docNumber) && /Back at Office/.test(preBackText) && !/live trip တစ်ခုတည်း မတွေ့ပါ/.test(preBackText),
       'Before Back tap: photo+caption names the trip and asks to tap Back at Office',
@@ -550,6 +552,11 @@ function fileOf(name) {
       endInputCleanup.some((d) => d.id === rejectedEndPhotoId && d.ok) && endInputCleanup.some((d) => d.id === validEndPhotoId && d.ok),
       'End retry: rejected + accepted photo inputs deleted by real Bot API',
       JSON.stringify(endInputCleanup),
+    );
+    check(
+      !!preBackPromptId && endInputCleanup.some((d) => d.id === preBackPromptId && d.ok),
+      'End retry: tap-Back prompt cleaned after the End card saved',
+      `prompt=${preBackPromptId} deleted=${JSON.stringify(endInputCleanup.map((d) => d.id))}`,
     );
     check(docStatus === 'COMPLETED', 'End retry: request document COMPLETED', `doc=${docStatus}`);
   } catch (e) {

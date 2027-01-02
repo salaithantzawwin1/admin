@@ -582,6 +582,59 @@ async function main() {
     assert.ok(lastConfirmButton(w), 'recent-input confirm card carries the odo:ok button');
   });
 
+  await test('photo+caption before Back: tap-Back prompt and reused photo are cleaned when the End card saves', async () => {
+    const now = Date.now();
+    const w = createWorld({
+      seed: {
+        driverNotedAt: READY_AT,
+        driverArrivedAt: READY_AT,
+        startOdoKm: 341799,
+        startOdoAt: READY_AT,
+        departedAt: new Date(now - 10 * 60_000),
+      },
+      rejectKm: () => false,
+      apiOpts: { fileBytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]) },
+    });
+    w.row.request.status = 'IN_PROGRESS';
+    w.row.request.carRequest = w.row.carRequest;
+    w.row.carRequest.endDate = new Date(now + 2 * 3600_000);
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
+    w.prisma.driver.findFirst = async () => ({ id: 'drv-1' });
+    w.prisma.carAssignment.findMany = async (args: any) => (args?.where?.request?.id?.not ? [] : [w.row]);
+    const inbound = {
+      id: 'in-back-photo', photoFileId: 'file-back-pre', telegramMessageId: 9310, text: '341900',
+      kind: 'PHOTO', odoUse: 'NONE', receivedAt: new Date(now),
+    };
+    w.prisma.telegramInboundMessage.findFirst = async () => inbound;
+
+    // 8:57 PM shape: photo+caption while Back is not tapped and the window is open.
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-back-pre', '341900', { message_id: 9310 }));
+    await flush(70);
+    assert.strictEqual(w.row.endOdoKm, null, 'nothing recorded before the Back tap');
+    const prompt = w.tracker.find((r) => r.role === 'TRANSIENT' && r.legStage === 'BACK');
+    assert.ok(prompt, 'tap-Back prompt is tracked as a transient bot message');
+    assert.ok(
+      w.calls.some((c) => c.method === 'sendMessage' && /Back at Office/.test(String(c.payload.text || '')) && /CAR-202612-0082/.test(String(c.payload.text || ''))),
+      'prompt names the trip and Back at Office',
+    );
+
+    // Back tap reuses the already-sent photo+caption and opens the confirm card.
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-pre', 346));
+    await flush(70);
+    assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 9310), 'reused driver photo is tracked as INPUT');
+    const btn = lastConfirmButton(w);
+    assert.ok(btn, 'confirm card shown for the reused photo+number');
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, btn.data, 'cb-back-pre-ok', 346));
+    await flush(140);
+
+    assert.strictEqual(w.row.endOdoKm, 341900, 'End reading recorded');
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => Number(c.payload.message_id));
+    assert.ok(deleted.includes(prompt.messageId), 'tap-Back prompt is cleaned after the End card saves');
+    assert.ok(deleted.includes(9310), 'reused driver photo bubble is cleaned after the End card saves');
+    assert.strictEqual(w.tracker.find((r) => r.id === prompt.id).cleanupStatus, 'DELETED', 'prompt row marked DELETED');
+    assert.strictEqual(w.tracker.find((r) => r.role === 'INPUT' && r.messageId === 9310).cleanupStatus, 'DELETED', 'input row marked DELETED');
+  });
+
   await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {
     const w = createWorld({
       adminIds: ['adm-bound', 'adm-unbound'],
