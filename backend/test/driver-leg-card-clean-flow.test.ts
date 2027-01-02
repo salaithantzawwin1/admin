@@ -265,7 +265,7 @@ async function main() {
     );
   });
 
-  await test('Start leg card edits one message through ASK_VEHICLE → ASK_PHOTO → ASK_NUMBER → ERROR → SAVED, and deletes inputs', async () => {
+  await test('Start leg card edits one message through ASK_VEHICLE → ASK_PHOTO → ASK_NUMBER, moves ERROR below the rejected input, then SAVED, and deletes inputs', async () => {
     const w = createWorld({
       rejectKm: (km) => km < 341800,
       adminIds: ['adm-bound'],
@@ -300,9 +300,25 @@ async function main() {
     await dispatchUpdate(w.svc, messageUpdate(CHAT, '341000', { message_id: 7002 }));
     await flush(40);
     card = w.tracker.find((r) => r.id === card.id);
-    assert.strictEqual(card.state, 'ERROR', 'rejected number edits the active card to ERROR');
-    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'error adds no separate bot message');
-    assert.ok(w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === cardMsg && /341,000/.test(String(c.payload.text))));
+    assert.strictEqual(card.state, 'ERROR', 'rejected number moves the active card to ERROR');
+    const movedCardMsg = card.messageId;
+    assert.notStrictEqual(movedCardMsg, cardMsg, 'refusal card is a new message below the rejected input');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 2, 'error is sent as a separate bot message');
+    const rejectSend = w.calls.filter((c) => c.method === 'sendMessage').at(-1);
+    assert.ok(/341,000/.test(String(rejectSend.payload.text)), 'refusal message names the rejected number');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(cardMsg)),
+      'old card above the rejected input is cleaned',
+    );
+    assert.ok(
+      !w.calls.some(
+        (c) =>
+          c.method === 'editMessageText' &&
+          Number(c.payload.message_id) === Number(cardMsg) &&
+          /341,000/.test(String(c.payload.text)),
+      ),
+      'old card above the driver input is not edited with the refusal',
+    );
     assert.strictEqual(w.row.pendingOdoStage, null, 'P4: rejected capture is cleared');
     assert.strictEqual(w.row.pendingOdoPhoto, null, 'P4: rejected pending photo is cleared');
 
@@ -317,7 +333,11 @@ async function main() {
     await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-2', cardMsg));
     await flush(40);
     card = w.tracker.find((r) => r.id === card.id);
-    assert.strictEqual(card.state, 'ASK_PHOTO', 're-armed capture asks for a fresh photo on the same card');
+    assert.strictEqual(card.state, 'ASK_PHOTO', 're-armed capture asks for a fresh photo on the moved card');
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === movedCardMsg),
+      're-armed prompt edits the moved card',
+    );
     await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-10', undefined, { message_id: 7004 }));
     await flush(40);
     card = w.tracker.find((r) => r.id === card.id);
@@ -325,18 +345,71 @@ async function main() {
     await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7005 }));
     await flush(60);
     card = w.tracker.find((r) => r.id === card.id);
-    assert.strictEqual(card.state, 'SAVED', 'fresh photo + valid number edits the same card to SAVED');
+    assert.strictEqual(card.state, 'SAVED', 'fresh photo + valid number edits the moved card to SAVED');
     assert.strictEqual(w.row.startOdoKm, 341860);
     assert.ok(
-      w.calls.some((c) => c.method === 'editMessageMedia' && c.payload.message_id === cardMsg && /Start Odometer/.test(String(c.payload.media))),
-      'final card is photo+caption on the same message',
+      w.calls.some((c) => c.method === 'editMessageMedia' && c.payload.message_id === movedCardMsg && /Start Odometer/.test(String(c.payload.media))),
+      'final card is photo+caption on the moved message',
     );
-    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'no success message');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 2, 'no success message');
     const inputs = w.tracker.filter((r) => r.role === 'INPUT');
     assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7001, 7002, 7004, 7005]);
     assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED' && r.deletedAt), 'all driver inputs marked DELETED with deletedAt');
-    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => c.payload.message_id).sort((a, b) => a - b);
-    assert.deepStrictEqual(deleted, [7001, 7002, 7004, 7005]);
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => Number(c.payload.message_id));
+    for (const id of [7001, 7002, 7004, 7005, Number(cardMsg)]) {
+      assert.ok(deleted.includes(id), `deleted includes ${id}`);
+    }
+  });
+
+  await test('End odometer refusal from photo+caption posts the warning below the rejected photo and finalizes on the moved card', async () => {
+    const w = createWorld({
+      seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT },
+      rejectKm: (km) => km < 341800,
+    });
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-reject', 346));
+    await flush(40);
+    let card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK');
+    assert.ok(card && card.state === 'ASK_PHOTO', 'End card opens');
+    const oldCardMsg = card.messageId;
+    const sendsBefore = w.calls.filter((c) => c.method === 'sendMessage').length;
+
+    // Screenshot shape: dashboard photo + caption below the last return is rejected.
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-back-1', '341000', { message_id: 7501 }));
+    await flush(70);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ERROR', 'End card is ERROR after refusal');
+    assert.notStrictEqual(card.messageId, oldCardMsg, 'tracked End card moves to the new refusal message');
+    const sends = w.calls.filter((c) => c.method === 'sendMessage');
+    assert.strictEqual(sends.length, sendsBefore + 1, 'refusal is one new bot message below the rejected photo');
+    const rejectMsg = sends[sends.length - 1];
+    assert.ok(/341,000/.test(String(rejectMsg.payload.text)), 'refusal names the rejected caption number');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(oldCardMsg)),
+      'old card above the rejected photo is cleaned',
+    );
+    assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 7501), 'rejected photo tracked for cleanup');
+    assert.strictEqual(w.row.endOdoKm, null, 'rejected reading is not recorded');
+
+    // Tap Back at Office again, send a fresh photo + valid caption: the moved card finalizes.
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-rearm', 346));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_PHOTO', 're-armed End capture edits the moved card');
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-back-2', '341900', { message_id: 7502 }));
+    await flush(80);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'SAVED', 'fresh End photo + valid caption finalizes');
+    assert.strictEqual(w.row.endOdoKm, 341900);
+    assert.ok(
+      w.calls.some(
+        (c) =>
+          c.method === 'editMessageMedia' &&
+          Number(c.payload.message_id) === Number(card.messageId) &&
+          /End Odometer/.test(String(c.payload.media)),
+      ),
+      'final End card edits the moved message',
+    );
   });
 
   await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {

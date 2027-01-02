@@ -3583,7 +3583,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
       const rejectText = this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates());
       if (cleanMode) {
-        await this.editLegCardState(chatId, assignmentId, pending.stage, rejectText, 'ERROR');
+        await this.postLegCardBelow(chatId, assignmentId, pending.stage, rejectText, 'ERROR');
         return;
       }
       await this.call('sendMessage', {
@@ -3888,7 +3888,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
       await discardInbound();
       const text = (await this.driverTemplates()).photoTooBig;
-      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
+      if (cleanMode) await this.postLegCardBelow(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
       else await this.call('sendMessage', { chat_id: chatId, text });
       return;
     }
@@ -3896,7 +3896,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!photo) {
       await discardInbound();
       const text = (await this.driverTemplates()).photoGetFailed;
-      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
+      if (cleanMode) await this.postLegCardBelow(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
       else await this.call('sendMessage', { chat_id: chatId, text });
       return;
     }
@@ -5122,6 +5122,45 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.showLegCard(chatId, assignmentId, stage, text, state, keyboard);
   }
 
+  /**
+   * Refusal/error card + photo rule: the ⚠️ must sit BELOW the driver's rejected
+   * photo/number (Ferry shows it the same way), not edit the older leg card that
+   * sits above the photo the driver just sent. Send a new card message, move the
+   * tracked row to it, and clean up the superseded card.
+   */
+  private async postLegCardBelow(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    text: string,
+    state = 'ERROR',
+  ): Promise<void> {
+    const db = this.driverMessagesDb();
+    const row = await this.getLegCardRow(assignmentId, stage);
+    if (db && row && row.cleanupStatus == null && row.state !== 'SAVED') {
+      const oldMessageId = Number(row.messageId);
+      const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text });
+      if (sent?.message_id) {
+        try {
+          await db.update({
+            where: { id: row.id },
+            data: { chatId, messageId: sent.message_id, state, cleanupStatus: null, lastError: null },
+          });
+        } catch { /* row state is best-effort */ }
+        if (oldMessageId && oldMessageId !== sent.message_id) {
+          await this.cleanupDriverChatMessages(
+            chatId,
+            [{ messageId: oldMessageId, kind: 'BOT' }],
+            { maxAttempts: 1 },
+          ).catch(() => []);
+        }
+        this.logger.log(`leg card ${stage} ${state} msg=${sent.message_id} (below rejected input)`);
+        return;
+      }
+    }
+    await this.showLegCard(chatId, assignmentId, stage, text, state);
+  }
+
   /** Final Start/End Odometer card = the captured photo + km/time caption (in place). */
   private async finalizeLegCard(
     assignmentId: string,
@@ -5741,7 +5780,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
       const rejectText = this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates());
       if (cleanMode) {
-        await this.editLegCardState(chatId, pending.assignmentId, pending.stage, rejectText, 'ERROR');
+        await this.postLegCardBelow(chatId, pending.assignmentId, pending.stage, rejectText, 'ERROR');
         return;
       }
       await this.call('sendMessage', {
