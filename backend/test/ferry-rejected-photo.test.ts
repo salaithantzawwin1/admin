@@ -35,7 +35,8 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { FerryService } = require('../src/cars/ferry.service');
-const { OdometerCaptureService, SAME_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
+const { OdometerCaptureService, SAME_PHOTO_REASON, REJECTED_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
+const { driverReadingReason } = require('../src/settings/driver-error-messages');
 
 const ACTOR = { userId: 'u-admin', username: 'sysadmin' };
 const hourAgo = (h: number) => new Date(Date.now() - h * 3600_000);
@@ -448,6 +449,79 @@ async function main() {
       assert.strictEqual(rows.length, before + 1);
       assert.strictEqual(rows[rows.length - 1].newValue.km, null);
       assert.ok(/96×96 px/.test(rows[rows.length - 1].newValue.reason));
+    });
+
+    await test('re-sent refused departure photo is refused; the corrected number stays saved', async () => {
+      trip.status = 'OPEN';
+      trip.startOdoKm = 341945;
+      trip.startOdoPhoto = null;
+      trip.startOdoAt = null;
+      trip.endOdoKm = null;
+      trip.endOdoPhoto = null;
+      trip.endedAt = null;
+      trip.rejectedOdoStage = 'START';
+      trip.rejectedOdoKm = 341940;
+      trip.rejectedOdoReason = 'Departure reading (341,940 km) is below the last recorded return';
+      trip.rejectedOdoAt = new Date();
+      trip.rejectedOdoResolvedAt = null;
+      trip.rejectedNudgeAt = null;
+      const oldRejected = await capture.storeRejectedPhoto('ferry', { buffer: photoA });
+      trip.rejectedOdoPhoto = oldRejected;
+      const before = audit.filter((a) => a.action === 'FERRY_START_REJECTED').length;
+
+      await assert.rejects(
+        () => svc.attachStart(trip.id, { km: 341945, photo: { buffer: photoA } }, ACTOR),
+        (e: any) => e.message === REJECTED_PHOTO_REASON,
+      );
+      assert.strictEqual(trip.startOdoPhoto, null, 'the old refused photo is not accepted');
+      assert.strictEqual(trip.startOdoKm, 341945, 'the corrected number stays saved');
+      assert.strictEqual(trip.rejectedOdoPhoto, oldRejected, 'the kept evidence photo is not duplicated');
+      assert.strictEqual(trip.rejectedOdoReason, REJECTED_PHOTO_REASON);
+      assert.strictEqual(trip.rejectedOdoKm, 341945);
+      assert.ok(trip.rejectedOdoResolvedAt == null, 'refusal not resolved');
+      const rows = audit.filter((a) => a.action === 'FERRY_START_REJECTED');
+      assert.strictEqual(rows.length, before + 1, 'refusal audited');
+      assert.strictEqual(rows[rows.length - 1].newValue.reason, REJECTED_PHOTO_REASON);
+
+      // photo-only resend of the same old photo is refused too and keeps the rejected km
+      await assert.rejects(
+        () => svc.attachStart(trip.id, { photo: { buffer: photoA } }, ACTOR),
+        (e: any) => e.message === REJECTED_PHOTO_REASON,
+      );
+      assert.strictEqual(trip.startOdoPhoto, null);
+      assert.strictEqual(trip.rejectedOdoKm, 341945, 'the refused number stays on the record');
+      assert.strictEqual(trip.rejectedOdoPhoto, oldRejected);
+
+      // a new photo completes the start with the saved number
+      const ok = await svc.attachStart(trip.id, { photo: { buffer: photoB } }, ACTOR);
+      assert.ok(ok.complete, JSON.stringify(ok));
+      assert.strictEqual(ok.km, 341945, 'the earlier typed number is used');
+      assert.ok(trip.startOdoPhoto && trip.startOdoPhoto !== oldRejected, 'a new photo is stored');
+      assert.ok(trip.rejectedOdoResolvedAt instanceof Date, 'refusal resolved by the new photo');
+      assert.ok(driverReadingReason(REJECTED_PHOTO_REASON)?.includes('ဓာတ်ပုံဟောင်း'), 'driver gets a Burmese old-photo reason');
+    });
+
+    await test('re-sent refused return photo: a valid number closes on the number, photo stays refused', async () => {
+      trip.status = 'OPEN';
+      trip.startOdoKm = 341945;
+      trip.startOdoPhoto = null;
+      trip.endOdoKm = null;
+      trip.endOdoPhoto = null;
+      trip.endedAt = null;
+      trip.rejectedOdoStage = 'END';
+      trip.rejectedOdoKm = 340000;
+      trip.rejectedOdoReason = 'Return reading (340,000 km) cannot be less than the departure reading';
+      trip.rejectedOdoAt = new Date();
+      trip.rejectedOdoResolvedAt = null;
+      const oldRejected = await capture.storeRejectedPhoto('ferry', { buffer: photoA });
+      trip.rejectedOdoPhoto = oldRejected;
+      const r = await svc.attachEnd(trip.id, { km: 342010, photo: { buffer: photoA } }, ACTOR);
+      assert.ok(r.complete, 'the number closes the trip');
+      assert.strictEqual(trip.status, 'CLOSED');
+      assert.strictEqual(trip.endOdoKm, 342010);
+      assert.strictEqual(trip.endOdoPhoto, null, 'the old refused photo is never the return photo');
+      assert.strictEqual(trip.rejectedOdoReason, REJECTED_PHOTO_REASON);
+      assert.strictEqual(trip.rejectedOdoPhoto, oldRejected);
     });
 
     console.log(`\n${passed} passed, ${failures.length} failed`);

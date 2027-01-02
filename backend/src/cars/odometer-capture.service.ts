@@ -54,6 +54,8 @@ export interface OdoCaptureRequest {
 
 /** The refusal reason when the SAME picture is sent for both readings (CAR-0007/0012). */
 export const SAME_PHOTO_REASON = 'That is the same photo as the other reading — send a new dashboard photo for this reading';
+/** A refused photo sent again after the driver fixed the number. The old photo must never be accepted as the new reading. */
+export const REJECTED_PHOTO_REASON = 'That is the old refused photo — the old photo is not reused; send a new dashboard odometer photo for this reading';
 
 export interface OdoCaptureResult {
   stage: OdoStage;

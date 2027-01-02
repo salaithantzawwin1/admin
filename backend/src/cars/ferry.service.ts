@@ -7,7 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { OdometerCaptureService, SAME_PHOTO_REASON, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
+import { OdometerCaptureService, SAME_PHOTO_REASON, REJECTED_PHOTO_REASON, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { YANGON_OFFSET_MS } from '../util/yangon-time';
 import { resolveDriverTemplates } from '../settings/driver-templates';
@@ -657,6 +657,19 @@ export class FerryService {
       }
     }
 
+    // a photo the guards already refused on this trip must not come back in as
+    // the departure photo — even after the driver fixed the number. The old
+    // photo stays as rejected evidence and the reading is refused again.
+    if (
+      hasPhoto &&
+      trip.rejectedOdoStage === 'START' &&
+      trip.rejectedOdoPhoto &&
+      (await this.isSameAsOther(input.photo as { buffer: Buffer }, trip.rejectedOdoPhoto))
+    ) {
+      if (km != null) await this.recordRejected(trip.id, 'START', km, REJECTED_PHOTO_REASON, actor);
+      else await this.recordRejectedPhotoOnly(trip.id, 'START', REJECTED_PHOTO_REASON, actor, undefined, trip.rejectedOdoKm);
+      throw new BadRequestException(REJECTED_PHOTO_REASON);
+    }
     // a photo identical to the return leg's is the same picture twice (the
     // CAR-0007/0012 trap in ferry form) — keep it as rejected evidence, like
     // the car panel's pending photo, then refuse it
@@ -737,6 +750,22 @@ export class FerryService {
       throw new BadRequestException(reason);
     }
 
+    // an old photo already refused on this trip is never accepted as the
+    // return photo either: a valid number still closes the trip, without it the
+    // reading is refused
+    if (
+      hasPhoto &&
+      trip.rejectedOdoStage === 'END' &&
+      trip.rejectedOdoPhoto &&
+      (await this.isSameAsOther(input.photo as { buffer: Buffer }, trip.rejectedOdoPhoto))
+    ) {
+      if (nextKm != null) {
+        await this.recordRejected(trip.id, 'END', nextKm, REJECTED_PHOTO_REASON, actor);
+        return this.closeEndOnNumber(trip, nextKm, actor);
+      }
+      await this.recordRejectedPhotoOnly(trip.id, 'END', REJECTED_PHOTO_REASON, actor, undefined, trip.rejectedOdoKm);
+      throw new BadRequestException(REJECTED_PHOTO_REASON);
+    }
     // The departure picture sent again as the return (same photo twice) is NOT
     // used as the return photo — the guard stays. But the typed number is a
     // real reading, so with a km the trip closes on the number and the picture
@@ -1836,7 +1865,7 @@ export class FerryService {
   /** A photo-only arrival the same-photo guard refused: no number was sent, so
    *  the panel shows the picture and the reason but claims no kilo. Resolved
    *  when a real reading for that stage lands. */
-  private async recordRejectedPhotoOnly(tripId: string, stage: FerryStage, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
+  private async recordRejectedPhotoOnly(tripId: string, stage: FerryStage, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }, km?: number | null) {
     const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? await this.capture.storeRejectedPhoto('ferry', photo) : null;
     // RC-15: a photo the size guard refused cannot be kept as evidence, but the
     // refusal must still be recorded on the trip and in the audit trail.
@@ -1845,7 +1874,7 @@ export class FerryService {
         where: { id: tripId },
         data: {
           rejectedOdoStage: stage,
-          rejectedOdoKm: null,
+          rejectedOdoKm: km ?? null,
           rejectedOdoReason: reason,
           rejectedOdoAt: new Date(),
           rejectedOdoResolvedAt: null,

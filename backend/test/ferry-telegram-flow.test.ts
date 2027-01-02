@@ -430,7 +430,7 @@ async function main() {
     });
     await h.bot.handleCommand(CHAT);
     await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
-    assert.match(h.last().text, /odometer ဓာတ်ပုံ/);
+    assert.strictEqual(h.last().text, 'Ferry မထွက်ခွာမီ odometer 📷 ဓာတ်ပုံကို ရိုက်ပြီး ဂဏန်း နှင့် တွဲပြီး ပို့ပါ');
     const trip = () => h.db.trips[0];
     assert.strictEqual(trip().status, 'OPEN');
     assert.strictEqual(h.db.vehicles[0].status, 'IN_USE');
@@ -452,8 +452,12 @@ async function main() {
     await h2.bot.handleCommand(CHAT);
     await h2.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
     await h2.bot.handleText(CHAT, '7000');
-    assert.match(h2.last().text, /odometer ဓာတ်ပုံ/, 'the number is kept and the photo is asked for');
+    assert.strictEqual(h2.last().text, 'ဂဏန်း 7,000 မှတ်ပြီးပါပြီ — ဓာတ်ပုံအသစ် ရိုက်ပြီး ပို့ပါ', 'the number is kept and a new photo is asked for');
     assert.strictEqual(h2.db.trips[0].startOdoKm, 7000);
+    // a second bare number while the photo is still missing repeats the same message
+    await h2.bot.handleText(CHAT, '7000');
+    assert.strictEqual(h2.last().text, 'ဂဏန်း 7,000 မှတ်ပြီးပါပြီ — ဓာတ်ပုံအသစ် ရိုက်ပြီး ပို့ပါ');
+    assert.strictEqual(h2.db.trips[0].startOdoPhoto, null);
     await h2.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
     assert.match(h2.last().text, /မှတ်တမ်းတင်ပြီး/);
     assert.strictEqual(h2.db.trips[0].startOdoKm, 7000, 'the earlier number is not thrown away');

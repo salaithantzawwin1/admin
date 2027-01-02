@@ -67,6 +67,9 @@ export function driverReadingReason(reason: string): string | null {
     const start = m[1] ? ` (${m[1]} km)` : '';
     return `ပြန်ရောက် odometer ဂဏန်းသည် စထွက်ချိန် odometer ဂဏန်း${start} ထက် နည်းနေပါသည် — မှန်သော ပြန်ရောက် odometer ဂဏန်းကို ပြန်ပို့ပါ။`;
   }
+  if (/old refused photo/i.test(raw)) {
+    return `ဒီဓာတ်ပုံသည် ယခင်က ပယ်ခံရသော ဓာတ်ပုံဟောင်း ဖြစ်ပါသည် — ဓာတ်ပုံအဟောင်းကို ပြန်မသုံးပါ။ odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ဂဏန်းနှင့် တွဲပြီး ပို့ပါ။`;
+  }
   if (/same photo as the other reading/i.test(raw)) {
     return `ဒီဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဤအတွက် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပို့ပါ။`;
   }

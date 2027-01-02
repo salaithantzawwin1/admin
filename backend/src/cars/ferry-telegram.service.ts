@@ -268,7 +268,8 @@ export class FerryTelegramService {
     // The END leg is different now: a typed return number closes the trip by
     // itself, so it is never answered with "send the photo" here.
     if (!startDone && trip.startOdoKm != null) {
-      await this.say(chatId, (await this.tpl()).ferryAskPhoto);
+      const tp = await this.tpl();
+      await this.say(chatId, fillTemplate(tp.ferryNumberSavedAskPhoto, { km: trip.startOdoKm.toLocaleString() }));
       return true;
     }
 
@@ -277,7 +278,13 @@ export class FerryTelegramService {
         ? await this.ferry.attachEnd(trip.id, { km: digits }, DRIVER_ACTOR, driver.id)
         : await this.ferry.attachStart(trip.id, { km: digits }, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, (await this.tpl()).ferryAskPhoto);
+        if (startDone) {
+          await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
+        } else {
+          const tp = await this.tpl();
+          const km = result.km ?? Number(digits);
+          await this.say(chatId, fillTemplate(tp.ferryNumberSavedAskPhoto, { km: km.toLocaleString() }));
+        }
         return true;
       }
       if (startDone) await this.finishEnd(chatId, trip.id);
