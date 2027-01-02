@@ -1097,6 +1097,51 @@ async function main() {
     assert.match(h.last().text, /ထည့်သွင်းပြီး/);
   });
 
+  await test('END: a return photo identical to the start photo is refused with a clear resend-new-photo reply', async () => {
+    const { SAME_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-same-end', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'OPEN',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: null,
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-same-end-start.jpg',
+      endOdoKm: null, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    h.ferry.attachEnd = async () => { throw new Error(SAME_PHOTO_REASON); };
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ပြန်ရောက်ချိန်/);
+    assert.match(h.last().text, /တူနေပါသည်/);
+    assert.match(h.last().text, /ဓာတ်ပုံအသစ်/);
+    assert.match(h.last().text, /ပြန်ပို့ပါ/);
+    assert.ok(!/End Odometer ဂဏန်းကို ရိုက်ထည့်ပါ/.test(h.last().text), 'does not only ask for the number');
+  });
+
+  await test('END: closing on the number after a same-photo refusal names the vehicle and asks for a new return photo', async () => {
+    const { SAME_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-end-msg', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'OPEN',
+      startedAt: new Date(Date.now() - 120_000), endedAt: null,
+      startOdoKm: 12016, startOdoPhoto: '/uploads/ferry/trip-end-msg-start.jpg',
+      endOdoKm: null, endOdoPhoto: null, adminStartAt: new Date(),
+      rejectedOdoStage: 'END', rejectedOdoReason: SAME_PHOTO_REASON, rejectedOdoResolvedAt: null,
+    });
+    await h.bot.handleText(CHAT, '12019');
+    const trip = h.db.trips[0];
+    assert.strictEqual(trip.status, 'CLOSED');
+    assert.strictEqual(trip.endOdoPhoto, null, 'same photo is never the return photo');
+    assert.match(h.last().text, /✅ Vehicle CAR-1 Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — CAR-1 12,016 → 12,019 km \(3 km\)/);
+    assert.match(h.last().text, /အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ/);
+    assert.match(h.last().text, /ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ/);
+    assert.ok(!/Administration က နောက်မှ တောင်းနိုင်ပါသည်/.test(h.last().text), 'old vague suffix is gone');
+    assert.match(h.last().text, /ခရီးအသစ် စဖို့ \/ferry ရိုက်ပါ/);
+  });
+
   await test('W3: an old expired gap does not hide the newer photographed ALREADY reply', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);

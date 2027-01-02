@@ -216,6 +216,25 @@ async function main() {
     assert.strictEqual(normalizeDriverTemplates({ ferryNumberSavedAskPhoto: 'CUSTOM {km}' }).ferryNumberSavedAskPhoto, 'CUSTOM {km}');
   });
 
+  await test('defaults: ferry return done names the vehicle and a rejected return photo asks for a new photo', () => {
+    assert.strictEqual(
+      fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, { vehicleNo: 'YGN-1234', from: '341,945', to: '341,950', kmPart: ' (5 km)', timePart: '' }),
+      '✅ Vehicle YGN-1234 Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — YGN-1234 341,945 → 341,950 km (5 km)',
+    );
+    const n = normalizeDriverTemplates({ ferryReturnDone: '✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}' });
+    assert.strictEqual(n.ferryReturnDone, DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, 'previous default wording upgrades');
+    assert.strictEqual(normalizeDriverTemplates({ ferryReturnDone: 'CUSTOM {vehicleNo}' }).ferryReturnDone, 'CUSTOM {vehicleNo}');
+    assert.ok(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('အရင်ပုံ') && DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('ဓာတ်ပုံအသစ်'), 'same-photo suffix names the earlier photo and asks for a new photo');
+    assert.ok(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoOldRefused.includes('ပုံဟောင်း') && DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoOldRefused.includes('ဓာတ်ပုံအသစ်'), 'old-refused suffix asks for a new photo');
+    assert.ok(/ဓာတ်ပုံအသစ်/.test(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing), 'missing-photo suffix asks for a new photo');
+    const n2 = normalizeDriverTemplates({ ferryReturnPhotoMissing: '(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — Administration က နောက်မှ တောင်းနိုင်ပါသည်)' });
+    assert.strictEqual(n2.ferryReturnPhotoMissing, DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing, 'old missing-photo wording upgrades');
+    assert.strictEqual(normalizeDriverTemplates({ ferryReturnPhotoMissing: 'CUSTOM' }).ferryReturnPhotoMissing, 'CUSTOM');
+    const legacySame = '⚠️ {stage} — ပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည်။\nစထွက်ချိန်ဖြစ်လျှင် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန်ဖြစ်လျှင် မှန်သော ပြန်ရောက် odometer ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး ဓာတ်ပုံကို Administration က နောက်မှ စစ်ဆေးပါမည်။';
+    assert.strictEqual(normalizeDriverTemplates({ rejectSamePhotoFerry: legacySame }).rejectSamePhotoFerry, DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry, 'old same-photo ferry wording upgrades');
+    assert.strictEqual(normalizeDriverTemplates({ rejectSamePhotoFerry: 'CUSTOM {stage}' }).rejectSamePhotoFerry, 'CUSTOM {stage}');
+  });
+
   await test('normalize: ferryRejectedOdoNudge override wins, blank falls back', () => {
     assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: 'CUSTOM-NUDGE' }).ferryRejectedOdoNudge, 'CUSTOM-NUDGE');
     assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: '   ' }).ferryRejectedOdoNudge, DEFAULT_DRIVER_TEMPLATES.ferryRejectedOdoNudge);

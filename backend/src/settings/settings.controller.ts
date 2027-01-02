@@ -319,6 +319,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryRejectedReasonFallback?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferrySummaryFooter?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryReturnPhotoMissing?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnPhotoSamePhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnPhotoOldRefused?: string;
   @IsOptional() @IsString() @MaxLength(2000) unitMinutes?: string;
   @IsOptional() @IsString() @MaxLength(2000) unitHours?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderOdoReady?: string;

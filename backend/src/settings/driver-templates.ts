@@ -319,6 +319,8 @@ export interface DriverTemplates {
   ferryRejectedReasonFallback: string;
   ferrySummaryFooter: string;
   ferryReturnPhotoMissing: string;
+  ferryReturnPhotoSamePhoto: string;
+  ferryReturnPhotoOldRefused: string;
   unitMinutes: string;
   unitHours: string;
   reminderOdoReady: string;
@@ -1070,7 +1072,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   rejectGeneric: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ — {reason}\nမှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel",
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်းအသစ် + odometer ဓာတ်ပုံအသစ် ပြန်ပို့ပါ သို့မဟုတ် ပယ်ဖျက်ရန် /cancel",
   rejectSamePhotoCar: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပြီး ဂဏန်းနှင့်အတူ ပို့ပါ။\n(ပယ်ဖျက်ရန် /cancel)",
-  rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည်။\nစထွက်ချိန်ဖြစ်လျှင် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန်ဖြစ်လျှင် မှန်သော ပြန်ရောက် odometer ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး ဓာတ်ပုံကို Administration က နောက်မှ စစ်ဆေးပါမည်။",
+  rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည်။\nodometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ဂဏန်းနှင့် တွဲပြီး ပြန်ပို့ပါ။",
   gateNotedFirstToast: "📝 Ready မလုပ်မီ \"✓ Noted\" ကို အရင်နှိပ်ပါ",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) ကို auto-accept ဖြင့် အရင်ပြီးပါ — ပြီးမှ Depart / Back at Office",
   gateDepartFirstToast: "🚗 Ready ပြီးရင် Depart ကို အရင်နှိပ်ပါ — ပြီးမှ Back at Office",
@@ -1205,7 +1207,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryCancelled: "🚫 ဖယ်ရီ ခရီးစဉ် ပယ်ဖျက်ပြီး — {vehicleNo}",
   ferryReturnHead: "🏁 ရုံးပြန်ရောက် — {vehicleNo}",
   ferryLongOpen: "⏱ {hours} နာရီကြာ ထွက်ခွာနေသည်",
-  ferryReturnDone: "✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}",
+  ferryReturnDone: "✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}",
   ferryReturnNewTrip: "ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ",
   ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
   ferryError: "⛔ {reason}",
@@ -1304,7 +1306,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryWhatPhotoAndNumber: "odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်",
   ferryRejectedReasonFallback: "ဂဏန်း မမှန်ပါ",
   ferrySummaryFooter: "<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>",
-  ferryReturnPhotoMissing: "(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — Administration က နောက်မှ တောင်းနိုင်ပါသည်)",
+  ferryReturnPhotoMissing: "(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
+  ferryReturnPhotoSamePhoto: "(ပြန်ရောက် odometer ဓာတ်ပုံသည် အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
+  ferryReturnPhotoOldRefused: "(ပို့လိုက်သော ဓာတ်ပုံသည် ယခင်က ပယ်ခံရသော ပုံဟောင်းဖြစ်သဖြင့် လက်မခံပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
   unitMinutes: "မိနစ်",
   unitHours: "နာရီ",
   reminderOdoReady: "⏳ <b>သတိပေးချက် — {doc}</b>\nodometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။\nဒါကြောင့် <b>\"🚦 Ready\"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။\n\nodometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
@@ -2140,12 +2144,19 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
     if (/Kilo/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoCar;
   }
   if (key === 'rejectSamePhotoFerry') {
-    if (/Kilo|\{stage\} Kilo/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry;
+    if (/Kilo|\{stage\} Kilo/.test(v) || /ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry;
   }
   if (key === 'odoStageStart' && v === 'Start (ထွက်ခွာ)') return DEFAULT_DRIVER_TEMPLATES.odoStageStart;
   if (key === 'odoStageEnd' && v === 'End (ရုံးပြန်ရောက်)') return DEFAULT_DRIVER_TEMPLATES.odoStageEnd;
-  if (key === 'ferryReturnPhotoMissing' && v.startsWith('(return photo not on file')) {
+  if (
+    key === 'ferryReturnPhotoMissing' &&
+    (v.startsWith('(return photo not on file') ||
+      v === '(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — Administration က နောက်မှ တောင်းနိုင်ပါသည်)')
+  ) {
     return DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing;
+  }
+  if (key === 'ferryReturnDone' && v === '✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}') {
+    return DEFAULT_DRIVER_TEMPLATES.ferryReturnDone;
   }
   if (key === 'ferryAskReturnPhoto' && v === '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ') {
     return DEFAULT_DRIVER_TEMPLATES.ferryAskReturnPhoto;

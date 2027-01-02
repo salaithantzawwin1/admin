@@ -7,7 +7,11 @@
  * a START reading below that return -> refused, photo kept as rejected evidence;
  * the driver sends the corrected number alone -> number saved + "send a new
  * photo" message; the driver re-sends the OLD refused photo -> refused (guard),
- * number stays, no photo stored; a new photo completes the start.
+ * number stays, no photo stored; a new photo completes the start. Then the
+ * return leg: the same start photo + return number closes the trip on the
+ * number; the driver message names the vehicle and says the photo is the same
+ * as the earlier photo, asking for a new return photo; a new late return photo
+ * attaches to the closed trip.
  * Restores all fixtures (trips, audits, notifications, photos, statuses).
  *
  * Run: docker cp scripts/server/verify-old-photo-guard-e2e.js ams-test-backend-1:/tmp/ &&
@@ -27,7 +31,7 @@ const { FerryService } = require(`${DIST}/cars/ferry.service`);
 const { FerryTelegramService } = require(`${DIST}/cars/ferry-telegram.service`);
 const { listFerryFreeCars } = require(`${DIST}/cars/ferry-availability.util`);
 const { lastVehicleReading } = require(`${DIST}/cars/vehicle-reading.util`);
-const { REJECTED_PHOTO_REASON } = require(`${DIST}/cars/odometer-capture.service`);
+const { REJECTED_PHOTO_REASON, SAME_PHOTO_REASON } = require(`${DIST}/cars/odometer-capture.service`);
 const { DEFAULT_DRIVER_TEMPLATES } = require(`${DIST}/settings/driver-templates`);
 
 const UPLOAD_PATH = process.env.UPLOAD_PATH || '/app/uploads';
@@ -185,9 +189,28 @@ function makePng(width, height) {
     ok('new photo completes the start with the saved number', afterNewPhoto.startOdoKm === fixedKm && !!afterNewPhoto.startOdoPhoto && afterNewPhoto.startOdoPhoto !== afterNewPhoto.rejectedOdoPhoto && afterNewPhoto.startOdoAt != null, JSON.stringify(afterNewPhoto));
     ok('refusal resolved by the new photo', afterNewPhoto.rejectedOdoResolvedAt != null);
 
+    // 5) the departure photo re-sent with the return number -> number closes the trip; message names the vehicle and says the photo is the same as the earlier photo
+    const endKm = fixedKm + 17;
+    await bot.handlePhoto(CHAT, { buffer: photoNew, size: photoNew.length }, endKm);
+    const afterEndClose = await prisma.ferryTrip.findUnique({
+      where: { id: trip.id },
+      select: { status: true, endOdoKm: true, endOdoPhoto: true, rejectedOdoStage: true, rejectedOdoReason: true, rejectedOdoResolvedAt: true },
+    });
+    ok('same photo + return number closes the trip on the number without a return photo', afterEndClose.status === 'CLOSED' && afterEndClose.endOdoKm === endKm && afterEndClose.endOdoPhoto === null && afterEndClose.rejectedOdoReason === SAME_PHOTO_REASON && afterEndClose.rejectedOdoResolvedAt != null, JSON.stringify(afterEndClose));
+    const expectedDone = `✅ Vehicle ${carRow.vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — ${carRow.vehicleNo} ${fmt(fixedKm)} → ${fmt(endKm)} km (17 km)`;
+    ok('driver message names the vehicle and the trip numbers', lastSay(CHAT).includes(expectedDone), lastSay(CHAT));
+    ok('driver message says the photo was the same as the earlier photo and asks to resend a new return photo', /အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ/.test(lastSay(CHAT)) && /ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ/.test(lastSay(CHAT)) && !/Administration က နောက်မှ တောင်းနိုင်ပါသည်/.test(lastSay(CHAT)), lastSay(CHAT));
+
+    // 6) a new return photo (late photo) attaches to the closed trip
+    const photoReturn = makePng(962, 273);
+    await bot.handleLatePhoto(CHAT, { buffer: photoReturn, size: photoReturn.length });
+    const afterLate = await prisma.ferryTrip.findUnique({ where: { id: trip.id }, select: { endOdoPhoto: true, endOdoKm: true } });
+    ok('a new return photo attaches after the number-only close', !!afterLate.endOdoPhoto && afterLate.endOdoKm === endKm, JSON.stringify(afterLate));
+
     const rej = await prisma.auditLog.findMany({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' }, orderBy: { createdAt: 'asc' } });
     ok('old-photo resend audited with the guard reason, no duplicate photo name', rej.length === 2 && rej[1].newValue?.reason === REJECTED_PHOTO_REASON && rej[1].newValue?.photoName === undefined, JSON.stringify(rej.map((r) => r.newValue)).slice(0, 220));
     ok('default template carries the {vehicleNo} pick line', DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto === askTemplate);
+    ok('default return-done template names the vehicle', DEFAULT_DRIVER_TEMPLATES.ferryReturnDone.startsWith('✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး'));
   } catch (e) {
     fatal = e;
   } finally {

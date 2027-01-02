@@ -862,6 +862,25 @@ export function FerryTripsPanel({
                   const trip = opened;
                   const hist = trip.rejectedHistory?.length ? trip.rejectedHistory : null;
                   const entryResolved = hist ? h.resolved : !!trip.rejectedOdoResolvedAt;
+                  const stageLabel = h.stage === 'START' ? 'departure' : 'return';
+                  const reasonText = h.reason ?? '';
+                  const samePhoto = /same photo as the other reading/i.test(reasonText);
+                  const oldRefused = /old refused photo/i.test(reasonText);
+                  const photoWhy = samePhoto ? 'same photo as the other reading' : oldRefused ? 'old refused photo' : null;
+                  const kmText = h.km != null ? `${h.km.toLocaleString()} km` : null;
+                  const rejectionDetail = photoWhy
+                    ? kmText && h.stage === 'END'
+                      ? `kilo ${kmText} ${entryResolved ? 'was recorded on the number (no return photo on file)' : 'not recorded'}`
+                      : kmText
+                        ? `kilo ${kmText} ${entryResolved ? 'was recorded later with a new photo' : 'not recorded'}`
+                        : entryResolved
+                          ? 'a new photo was recorded later'
+                          : 'not recorded'
+                    : kmText
+                      ? `kilo ${kmText} ${entryResolved ? 'recorded later' : 'not recorded'}`
+                      : entryResolved
+                        ? 'a valid reading was recorded later'
+                        : 'not recorded';
                   return (
               <div
                 key={h.auditId || `${h.at}-${h.stage ?? ''}-${h.km ?? ''}-${i}`}
@@ -874,14 +893,9 @@ export function FerryTripsPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
                   <span className="font-medium">
-                    {h.km != null ? (
-                      <>
-                        Driver's {h.stage === 'START' ? 'departure' : 'return'} kilo{' '}
-                        {h.km.toLocaleString()} km was rejected — not recorded
-                      </>
-                    ) : (
-                      <>Driver's {h.stage === 'START' ? 'departure' : 'return'} photo was rejected — not recorded</>
-                    )}
+                    {photoWhy
+                      ? <>Driver's {stageLabel} photo was rejected ({photoWhy}) — {rejectionDetail}</>
+                      : <>Driver's {stageLabel} {(kmText && 'kilo') || 'photo'} was rejected — {rejectionDetail}</>}
                   </span>
                   <Badge color={entryResolved ? 'green' : 'red'}>
                     {entryResolved ? 'resolved' : 'rejected'}

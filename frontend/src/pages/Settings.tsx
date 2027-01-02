@@ -1180,7 +1180,7 @@ function AdminSettingsPage() {
           ['ferryStartNumberMissing', 'Start number missing', 2],
           ['ferryReturnHead', 'Return head', 1],
           ['ferryLongOpen', 'Long-open note', 1],
-          ['ferryReturnDone', 'Return done', 2],
+          ['ferryReturnDone', 'Return done (uses {vehicleNo} {from} {to} {kmPart})', 2],
           ['ferryReturnNewTrip', 'New trip hint', 1],
         ] },
         { sub: 'Done & errors', fields: [
@@ -1402,6 +1402,8 @@ function AdminSettingsPage() {
           ['ferryRejectedReasonFallback', 'Rejected reason fallback', 1],
           ['ferrySummaryFooter', 'Summary footer', 2],
           ['ferryReturnPhotoMissing', 'Return photo missing', 1],
+          ['ferryReturnPhotoSamePhoto', 'Return photo rejected: same as earlier photo', 2],
+          ['ferryReturnPhotoOldRefused', 'Return photo rejected: old refused photo', 2],
           ['unitMinutes', 'Unit: minutes', 1],
           ['unitHours', 'Unit: hours', 1],
         ] },

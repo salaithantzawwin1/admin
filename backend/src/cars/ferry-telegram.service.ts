@@ -9,7 +9,7 @@ import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
-import { SAME_PHOTO_REASON } from './odometer-capture.service';
+import { SAME_PHOTO_REASON, REJECTED_PHOTO_REASON } from './odometer-capture.service';
 import { driverHasOpenReturnLeg, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { driverFerryReason, driverOdoRejectReason } from '../settings/driver-error-messages';
 
@@ -228,12 +228,6 @@ export class FerryTelegramService {
       return true;
     } catch (e) {
       const msg = (e as Error).message;
-      if (msg === SAME_PHOTO_REASON && startDone) {
-        // END leg with no number: the picture cannot close anything — ask for
-        // the number, which is what closes the return leg now
-        await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
-        return true;
-      }
       if (msg === SAME_PHOTO_REASON) {
         const tp = await this.tpl();
         const stageWord = startDone ? tp.odoStageEnd : tp.odoStageStart;
@@ -536,7 +530,16 @@ export class FerryTelegramService {
     const parts = [fillTemplate(tpl.ferryReturnDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), from, to, kmPart, timePart: '' })];
 
     if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' ' + tpl.unitMinutes : Math.round(hours) + ' ' + tpl.unitHours}`);
-    if (!trip.endOdoPhoto) parts.push(tpl.ferryReturnPhotoMissing);
+    if (!trip.endOdoPhoto) {
+      const why = trip.rejectedOdoStage === 'END' ? trip.rejectedOdoReason ?? '' : '';
+      parts.push(
+        why === SAME_PHOTO_REASON
+          ? tpl.ferryReturnPhotoSamePhoto
+          : why === REJECTED_PHOTO_REASON
+            ? tpl.ferryReturnPhotoOldRefused
+            : tpl.ferryReturnPhotoMissing,
+      );
+    }
     await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
 
