@@ -2,8 +2,8 @@
 
 Date: 2027-01-01 (UTC)
 Environment implemented and verified: **Testing `:8030`** (`http://192.168.100.117:8030`), then **Production `:80`** (`http://192.168.100.117/`) on 2027-01-01.
-Production `:80`: **deployed from commit `1eb341b`** (build includes `41fe0f2`; see Section 5.4); no schema, DB or config change.
-Status: Code committed and pushed to `origin main` through `41fe0f2` (docs through `7c6ebf8`). Testing `:8030` runs the uncommitted follow-up working tree (image stamp `7c6ebf8`, Section 5.5); Production `:80` remains `1eb341b`. The follow-up is not committed, pushed or deployed to Production; all Section 4 recommendations are now handled (Section 3.8).
+Production `:80`: **deployed from commit `cdb24bd`** (follow-up included; see Section 5.6); no schema, DB or config change.
+Status: All code committed and pushed to `origin main` through `cdb24bd` (includes the follow-up: ack-off guard, percent clamp, modal focus, tests, plan record). Testing `:8030` runs image stamp `7c6ebf8` built from the same source tree before commit (Section 5.5); Production `:80` runs `cdb24bd` (Section 5.6), rollback target `1eb341b`. All Section 4 recommendations are handled (Section 3.8).
 
 ## 1. Request / Scope
 
@@ -188,7 +188,7 @@ Fixture: `TEMP UI Read stats verification`, id `e9932022-7834-43d1-8632-396c1b90
   - Employee view (fin2, `ANN-202701-0001`) showed `acknowledgement needed`, `Acknowledge…` and modal `I acknowledge this notice`; the read row created by opening the detail modal was deleted and the sysadmin session restored.
   - Read stats one-row fixture (`ANN-202701-9993`, requiresAck true, 3 reads) showed `All (9)`, `Unread (6)`, `Read (3)`, `Not acked (2)` on one row with search and `Copy list`; fixture rows and audit entry deleted; Testing DB back to 2 announcements.
 
-### 3.8 Follow-up verification — remaining low items and ack-off guard (uncommitted, Testing `:8030` image `7c6ebf8`, 2027-01-02)
+### 3.8 Follow-up verification — remaining low items and ack-off guard (committed as `cdb24bd`, Testing `:8030` image `7c6ebf8`, 2027-01-02)
 
 - **Small nonzero department reads no longer show 0%:** `pct` now uses `Math.min(100, Math.max(1, Math.round((d.read / d.target) * 100)))` when `d.read > 0`, so both the label and bar get at least 1%.
   - Browser check with a fetch-stubbed read-stats response (no DB writes): `Big Department 1/300 read · 0 acked 1%`; bar inline style `width: 1%` (`1.05px` inside a `106px` track). Fallback fetch restored afterwards.
@@ -200,7 +200,8 @@ Fixture: `TEMP UI Read stats verification`, id `e9932022-7834-43d1-8632-396c1b90
   - Live API guard check: `PATCH /api/announcements/bb34d042-a40c-4595-a837-19f5e47dc29c` with `{"priority":"NORMAL","requiresAck":false}` returned HTTP 409 with the message above. DB stayed `NORMAL | requiresAck=true`; Testing announcements stayed 2; `ANNOUNCEMENT_UPDATED` audit rows for that record remained 0.
 - **Checks:** backend build `EXIT=0`; `announcement-escalation.test.ts` `25 passed, 0 failed` (2 new); `announcement-duplicate-ack.test.ts` `3 passed, 0 failed`; frontend build `EXIT=0`; `npx tsc --noEmit` `EXIT=0`.
 - **Testing deploy:** `NO_PULL=1 bash scripts/server/deploy-testing.sh` → `EXIT=0`; image stamp `7c6ebf8` (built from the dirty working tree with these changes), `/api/build` startedAt `2027-01-02T03:34:38.301Z`; gates `run-all 172 / 172 suites passed`, Ferry `36 passed, 0 failed`. Production `:80` not touched (`1eb341b`).
-- **Uncommitted files:** `backend/src/announcements/announcements.service.ts`, `backend/test/announcement-escalation.test.ts`, `frontend/src/components/Modal.tsx`, `frontend/src/pages/Announcements.tsx`, this plan doc. No temporary fixtures were added; Testing DB unchanged (2 announcements).
+- **Files:** `backend/src/announcements/announcements.service.ts`, `backend/test/announcement-escalation.test.ts`, `frontend/src/components/Modal.tsx`, `frontend/src/pages/Announcements.tsx`, this plan doc. No temporary fixtures were added; Testing DB unchanged (2 announcements).
+- **Release:** committed and pushed to `origin main` as `cdb24bd`; Production `:80` deployed `cdb24bd` (Section 5.6).
 
 ## 4. Announcements Review — Additional Recommendations
 
@@ -209,14 +210,14 @@ These were identified while reviewing the Announcements module after the request
 | Priority | Finding / recommendation | Evidence / notes |
 |---|---|---|
 | High | **FIXED in `44f98c8` (regression test `announcement-duplicate-ack.test.ts`, suite registered in `06c8ae4`)** — **Duplicate/template loses Normal acknowledgement choice.** `AnnouncementsService.duplicate()` calls `create()` without forwarding `requiresAck`, so duplicating a Normal notice that requires acknowledgement produces a draft with `requiresAck = false`. Pass `requiresAck: a.requiresAck` in `duplicate()` and add a regression test. | `backend/src/announcements/announcements.service.ts`, `duplicate()` around the `this.create({...})` call. |
-| Medium | **FIXED in `823829b` (Option A chosen: re-notify unacked audience; tests in `announcement-escalation.test.ts`) + follow-up guard (uncommitted, 2027-01-02, Section 3.8)** — **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. **Follow-up:** turning it OFF is now refused (409) when acks exist, and the edit checkbox is locked on. | `announcements.service.ts` `update(); Announcements.tsx` edit form. |
+| Medium | **FIXED in `823829b` (Option A chosen: re-notify unacked audience; tests in `announcement-escalation.test.ts`) + follow-up guard in `cdb24bd` (Section 3.8)** — **Turning acknowledgement ON for an already-live Normal notice is silent.** Editing a published notice from `requiresAck false → true` changes the flag but sends no new in-app/Telegram notification; only priority raises call `reNotifyPriorityRaise()`. Either lock `requiresAck` after publish or notify unacked subscribers when it turns on. Turning it OFF also leaves historical `ackAt` rows; document that ack history is kept, or guard the toggle for live notices. **Follow-up:** turning it OFF is now refused (409) when acks exist, and the edit checkbox is locked on. | `announcements.service.ts` `update(); Announcements.tsx` edit form. |
 | Medium | **FIXED in `0b05b68` (conditional `Not acked (N)` pill, shown only when `requiresAck`)** — **No `Not acked` filter in Read stats.** The mock specifies only All/Unread/Read and the old `Not acked` pill was removed. For `requiresAck` notices with many readers, admins can see the Acked total but cannot filter the chase list to "read but not acked"; backend sorts unacked first, which helps only partially. Suggest adding a conditional `Not acked (N)` pill (only when `stats.requiresAck`) without changing the mock's default look, and/or honoring it in Copy list. | `ReadStatsModal` filter arrays in `Announcements.tsx`. |
 | Medium | **FIXED in `41fe0f2`** — **Department rows hide acked counts for acknowledgement notices.** Department rows now show an optional muted `· n acked` suffix when `stats.requiresAck`, keeping the flat 3-column layout. | `ReadStatsModal` department row markup. |
-| Low | **FIXED (uncommitted follow-up, 2027-01-02, Section 3.8)** — **Small nonzero department reads can round to 0%.** `pct` now clamps nonzero reads to `Math.min(100, Math.max(1, Math.round(read/target*100)))`; verified 1/300 shows `1%` and bar `width: 1%`. | `ReadStatsModal` `pct` calculation. |
+| Low | **FIXED in `cdb24bd` (Section 3.8, deployed to Production `:80`)** — **Small nonzero department reads can round to 0%.** `pct` now clamps nonzero reads to `Math.min(100, Math.max(1, Math.round(read/target*100)))`; verified 1/300 shows `1%` and bar `width: 1%`. | `ReadStatsModal` `pct` calculation. |
 | Low | **FIXED in `41fe0f2`** — **Read stats is a snapshot while open.** A small refresh button in the Read stats header reloads counts while keeping old numbers and filters; disabled and spinning while fetching. | `showStats()` loads once; modal has no refresh action besides Retry on error. |
 | Low | **FIXED in `41fe0f2`** — **Label / comment consistency.** Form label, help text and comments now use "Acknowledge button" and `requiresAck notices — Normal opted in, or IMPORTANT/URGENT/EMERGENCY`; employee labels unchanged. | `Announcements.tsx` interface comment and form checkbox label. |
-| Low | **FIXED (uncommitted follow-up, 2027-01-02, Section 3.8)** — **Focus on modal open.** Read stats now focuses the dialog heading (`h2#rs-title`, `tabIndex={-1}`, `outline-none`) instead of the close `×`; no visible ring on open, and Tab/Shift+Tab still enter and cycle inside the modal. | `ReadStatsModal` uses `useFocusTrap` with `initialFocusRef` (`Modal.tsx`). |
-| Release | **FIXED — committed, pushed and deployed through `41fe0f2`; follow-up uncommitted on Testing only.** Working tree committed in `e3f014d`, `44f98c8` / `06c8ae4`, `0b05b68`, `823829b`, and `41fe0f2`, with docs records updated through `7c6ebf8`. Testing `:8030` runs the uncommitted follow-up working tree (image stamp `7c6ebf8`, Section 5.5); Production `:80` runs `1eb341b` (includes `41fe0f2`; deployed 2027-01-01 16:08 UTC, rollback target `823829b`, see Section 5.4) and does not include the follow-up. | `git status` shows 5 modified files; `/api/build` Testing `7c6ebf8` (dirty tree), Production `1eb341b`. |
+| Low | **FIXED in `cdb24bd` (Section 3.8, deployed to Production `:80`)** — **Focus on modal open.** Read stats now focuses the dialog heading (`h2#rs-title`, `tabIndex={-1}`, `outline-none`) instead of the close `×`; no visible ring on open, and Tab/Shift+Tab still enter and cycle inside the modal. | `ReadStatsModal` uses `useFocusTrap` with `initialFocusRef` (`Modal.tsx`). |
+| Release | **FIXED — committed, pushed and deployed through `cdb24bd`.** Working tree committed in `e3f014d`, `44f98c8` / `06c8ae4`, `0b05b68`, `823829b`, `41fe0f2`, and `cdb24bd` (follow-up guard/clamp/focus/tests), with docs records updated through this plan update. Testing `:8030` runs image stamp `7c6ebf8` built from the same source tree as `cdb24bd` (Section 5.5); Production `:80` runs `cdb24bd` (deployed 2027-01-02 03:51 UTC, rollback target `1eb341b`, Section 5.6). | `git status` clean; `/api/build` Production `cdb24bd`, Testing `7c6ebf8` (same source). |
 
 ## 5. Deploy Record
 
@@ -306,7 +307,24 @@ These were identified while reviewing the Announcements module after the request
 | Build stamps | backend `7c6ebf8`, frontend `7c6ebf8` (`/api/build` env `testing`, startedAt `2027-01-02T03:34:38.301Z`; built from dirty working tree with follow-up changes) |
 | Gates | Night-clock 03:00 Yangon: `run-all` 172 / 172 suites passed; uploads mount, odoStatus parity, SSE auth and Ferry live E2E `36 passed, 0 failed` PASS |
 | Logs | `/tmp/ann-low-deploy.log` on server |
-| Production `:80` | Not touched; remains `1eb341b` (`/api/build` checked 2027-01-02T03:36:20Z) |
+| Production `:80` | Not touched by this step; remained `1eb341b` until Section 5.6 |
+
+### 5.6 Production Deploy Record — 2027-01-02 03:47–03:52 UTC
+
+| Field | Value |
+|---|---|
+| Changes deployed | `cdb24bd` (ack-off guard with existing acknowledgements + locked edit checkbox, 1% min department read clamp, Read stats heading focus + focus-trap support, 2 regression tests, plan update) |
+| Commits pushed | `7c6ebf8..cdb24bd` pushed to `origin main` |
+| Pre-deploy backup | `bash scripts/server/backup-db.sh` → `/opt/admin/backups/ams-prod_2027-01-02_034711.sql.gz` (127 tables, 1.5M; integrity OK) |
+| Command | `cd /opt/admin && ROLLBACK_COMMIT=1eb341b bash scripts/server/deploy-prod.sh > /tmp/ann-prod-deploy4.log 2>&1` |
+| Result | `EXIT=0` — images rebuilt, stack restarted, health ok, all deploy gates PASS |
+| Build stamps | backend `cdb24bd`, frontend `cdb24bd` (`/api/build` env `production`, startedAt `2027-01-02T03:51:19.933Z`; both images match checkout) |
+| Gates | Night-clock 03:00 Yangon: `run-all` 172 / 172 suites passed; uploads mount, odoStatus active-leg SQL parity + leg history, SSE auth gates PASS |
+| Health | `status ok`, `db up`, uploads `ok` (mounted, writable; 435 files, 173 DB refs) |
+| Rollback | `ROLLBACK_COMMIT=1eb341b` (previous Production build) |
+| Data | No schema/migration/config change. Production announcements remains 5 rows (1 with `requiresAck`), unchanged after deploy. |
+| Logs | `/tmp/ann-prod-deploy4.log` on server; backup log `/tmp/ann-prod-backup4.log` |
+| Testing `:8030` | Not redeployed by this step; remains image stamp `7c6ebf8` (source matches `cdb24bd`) |
 
 ## 6. Change Summary
 
@@ -324,10 +342,10 @@ Commits on `main` (pushed to `origin main`):
 | `41fe0f2` | Feat/fix: department `acked` suffix for `requiresAck` notices, Read stats refresh button, wording/comment alignment with employee Acknowledge buttons, one-row people filter pills + search + Copy list (`Announcements.tsx`, backend comments, test comment). |
 | `1eb341b` | Docs: Testing deploy `41fe0f2` record, follow-up verification and recommendation statuses. |
 | `7c6ebf8` | Docs: Production deploy `1eb341b` record and recommendation statuses. |
-| uncommitted working tree (2027-01-02) | Fix: clamp nonzero department read % to 1% min, focus Read stats heading on open, guard `requiresAck` OFF with existing acks (409 + locked checkbox) + 2 tests (`Announcements.tsx`, `Modal.tsx`, `announcements.service.ts`, `announcement-escalation.test.ts`). |
-| uncommitted plan update | Docs: Section 3.8 / 5.5 record and recommendation statuses (this change). |
+| `cdb24bd` | Fix: clamp nonzero department read % to 1% min, focus Read stats heading on open, guard `requiresAck` OFF with existing acks (409 + locked checkbox) + 2 tests, plus plan update (`Announcements.tsx`, `Modal.tsx`, `announcements.service.ts`, `announcement-escalation.test.ts`, plan doc). |
+| latest docs commit | Docs: Section 5.6 Production deploy `cdb24bd` record and final statuses (this change). |
 
 Deployed state:
-- Production `:80`: build `1eb341b` (contains `41fe0f2`; deployed 2027-01-01 16:08 UTC; previous build `823829b` is the rollback target). The uncommitted follow-up is not in Production.
-- Testing `:8030`: image stamp `7c6ebf8` built from the dirty working tree with the uncommitted follow-up (deployed 2027-01-02 03:34 UTC; gates `run-all 172 / 172`).
+- Production `:80`: build `cdb24bd` (deployed 2027-01-02 03:51 UTC; previous build `1eb341b` is the rollback target).
+- Testing `:8030`: image stamp `7c6ebf8` built from the dirty working tree with the same source as `cdb24bd` (deployed 2027-01-02 03:34 UTC; gates `run-all 172 / 172`).
 - No schema/migration change. No DB data or config change. Temporary verification fixtures were deleted; Testing has 2 announcements, Production has 5 announcements.
