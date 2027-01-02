@@ -460,14 +460,14 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - Car path smoke inside `ams-test-backend-1`: compiled `odoRejectedText('READY', 235211, below-return reason)` returns the same new wording with `Vehicle ABC-123`; a saved `{last}` template returns the custom text.
 - At that time Production `:80` was still the RC-18 build; it was later deployed through `d11ab82` (section 3.1.13) and is now at `a71de7d` (sections 3.1.26, 3.1.27).
 
-### 3.1.12 Watermark plan — photo metadata date/time and Administration backfill (not implemented yet)
+### 3.1.12 Watermark plan — photo metadata date/time and Administration backfill (DEFERRED — later work, not scheduled)
 
 **Question:** can the watermark use the Date and time in photo metadata? Does it affect Administration backfill?
 
 - The server does not parse EXIF today, and `backend/src/assets/photo-metadata.ts` strips metadata before storage: JPEG APP1 (EXIF/XMP), PNG text/eXIf/tIME chunks, WebP EXIF/XMP. Telegram standard photos are also recompressed and normally carry no EXIF. A device clock and timezone can be wrong.
 - Therefore metadata date/time is not reliable as the “system current date and time”. Recommended: watermark the **server receive time** in Yangon time (UTC+6:30), read before metadata stripping. If product insists on metadata time, read it before stripping and fall back to receive time; do not treat it as official time. Record the time source in the audit trail.
 - **Administration backfill:** database readings and backfill are independent of photo pixels. Backfill (desk entering a missing/changed reading without a photo) is not blocked; old stored photos are not changed retroactively. Same-photo detection must compare photo hashes **before** watermarking. If a device/metadata time is printed on the photo, it can disagree with the recorded trip time after a desk correction/backfill; receive time avoids that disagreement.
-- **Status:** watermark is not implemented. Open choices: bitmap font (no new dependency; JPEG/PNG) vs `sharp` (JPEG/PNG/WebP), and the time format.
+- **Status (2027-01-02): DEFERRED by product — will do later; not scheduled yet.** The watermark is not implemented. When it is picked up, the open choices are: server receive time in Yangon (UTC+6:30) vs metadata time, bitmap font (no new dependency; JPEG/PNG) vs `sharp` (JPEG/PNG/WebP), and the time format. No code change is pending for this item now.
 
 ### 3.1.13 Production deploy for the shared below-return message — 2027-01-02 (code `b0b15df`, checkout/docs `d11ab82`)
 
