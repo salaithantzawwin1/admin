@@ -438,6 +438,37 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - No migration and no production data change; no live E2E was run on production.
 - After the deploy, production `:80` serves the RC-18 code. The fixed panel line and the upgraded `rejectSamePhotoFerry` text were not re-viewed in the production browser after the deploy; they were verified on testing `:8030` (unit tests and section 3.1.9 E2E) before the deploy.
 
+### 3.1.11 Car + Ferry below-last-return message shared in Settings → Driver Messages — 2027-01-02 (commits `c073373`, `b0b15df`; testing `:8030` only)
+
+**Decision recorded (product choice):** when a START reading is below the last recorded return, Car and Ferry use one shared Settings → Driver Messages template, `rejectBelowLastReturn`, with the Vehicle Number. Ferry no longer replies with the generic `ferryError` wrapper and the hard-coded reason for this case. Placeholders: `{vehicleNo}`, `{km}` (refused reading), `{lastReturnKm}` (alias `{last}`), `{lastReturnDate}`, `{stage}`, `{reason}`. Default wording:
+
+```
+⚠️ နောက်ဆုံး Odometer ဂဏန်းက {lastReturnKm} ဖြစ်ပါသည်။
+🚗 Vehicle {vehicleNo}
+အခု ပို့ထားတာက {km} ဖြစ်ပြီး {lastReturnKm} ထက် နည်းနေပါသည်။
+ဒီဟာကို မှန်လား အရင် စစ်ပေးပါ။ ပြီးရင် လက်ရှိ Odometer Photo ကို ပို့ပေးပါ။
+```
+
+- `backend/src/settings/driver-templates.ts`: new `rejectBelowLastReturn` default; old saved default shape (`⚠️ စထွက်ချိန် odometer ဂဏန်း … ကားရဲ့ နောက်ဆုံး …`) upgrades automatically at read time; genuine custom wording is preserved.
+- `backend/src/cars/ferry-telegram.service.ts`: `sayBelowLastReturn()` used by `handlePhoto` and `handleText`; sends the filled template directly (not wrapped in `ferryError`).
+- `backend/src/telegram/telegram.service.ts`: `odoRejectedText()` captures the vehicle number from the guard reason and fills `{vehicleNo}` and `{last}`.
+- `backend/src/settings/odo-reject-templates.ts`: legacy view default aligned with the shared template.
+- `frontend/src/pages/Settings.tsx`: field label says “Car & Ferry”, placeholder hint adds `{last}`.
+- Tests: `telegram-odo-reject-templates` 11/11, `ferry-telegram-flow` 47/47, `car-odometer-pending-photo` 10/10, `telegram-driver-messages-templates` 30/30, `ferry-rejected-photo` 19/19, `odo-below-return-recovery` 7/7.
+- First testing deploy (`c073373`) stopped at the night-clock gate (03:00 Yangon) because `car-odometer-pending-photo` still asserted the old wording; fixed in `b0b15df`. Second deploy passed all gates (`/tmp/deploy-driver-msg2.log`).
+- Live E2E on testing `:8030` (`verify-rc9-below-return-e2e.js`, 13/13): Ferry START below the last return sends the new message with Vehicle Number and both numbers; one `FERRY_START_REJECTED` audit row; admin alert; changing the `telegram.driver.templates` row changes the next driver message (`E2E CUSTOM {vehicleNo}: {last} > {km} ({lastReturnDate})`); override records the reading; fixtures restored.
+- Car path smoke inside `ams-test-backend-1`: compiled `odoRejectedText('READY', 235211, below-return reason)` returns the same new wording with `Vehicle ABC-123`; a saved `{last}` template returns the custom text.
+- Production `:80` was not deployed or changed (still RC-18 build).
+
+### 3.1.12 Watermark plan — photo metadata date/time and Administration backfill (not implemented yet)
+
+**Question:** can the watermark use the Date and time in photo metadata? Does it affect Administration backfill?
+
+- The server does not parse EXIF today, and `backend/src/assets/photo-metadata.ts` strips metadata before storage: JPEG APP1 (EXIF/XMP), PNG text/eXIf/tIME chunks, WebP EXIF/XMP. Telegram standard photos are also recompressed and normally carry no EXIF. A device clock and timezone can be wrong.
+- Therefore metadata date/time is not reliable as the “system current date and time”. Recommended: watermark the **server receive time** in Yangon time (UTC+6:30), read before metadata stripping. If product insists on metadata time, read it before stripping and fall back to receive time; do not treat it as official time. Record the time source in the audit trail.
+- **Administration backfill:** database readings and backfill are independent of photo pixels. Backfill (desk entering a missing/changed reading without a photo) is not blocked; old stored photos are not changed retroactively. Same-photo detection must compare photo hashes **before** watermarking. If a device/metadata time is printed on the photo, it can disagree with the recorded trip time after a desk correction/backfill; receive time avoids that disagreement.
+- **Status:** watermark is not implemented. Open choices: bitmap font (no new dependency; JPEG/PNG) vs `sharp` (JPEG/PNG/WebP), and the time format.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
@@ -464,7 +495,7 @@ Ferry trip `5374a279…` (2026-12-31) showed the worst impact:
 3. Sent `343,173` → rejected because it was 1 km below `343,174`.
 4. No capture accepted; trip stayed open; auto-release ran at 05:00 next day; admin completed manually next morning with no photos.
 
-The guard stays in place (`ferry.service.ts` `attachStart()`; `lastReading()`), and the driver template still tells the driver to contact Administration if the earlier record must be corrected. The missing desk recovery is now fixed in `3335868`:
+The guard stays in place (`ferry.service.ts` `attachStart()`; `lastReading()`); its driver wording was later replaced by the shared Settings template with Vehicle Number (section 3.1.11). The missing desk recovery is now fixed in `3335868`:
 
 - **Admin alert:** a below-last-return refusal records the earlier reading details on the rejection audit row (`belowLastReturn`, `lastReturnKm`, `lastReturnRefId`, `lastReturnDate`, `lastReturnSource`) and raises an in-app admin notification with the trip link.
 - **One-click override:** the Ferry Trips panel and the car odometer panel show **Approve this reading (override)** for a below-last-return refusal. The desk must give a short note (`POST /cars/ferry/:id/override-start`, `POST /cars/assignments/:id/odometer/override`). The refused reading and its kept photo are recorded, the refusal is resolved, `FERRY_START_OVERRIDE` (or the car override audit row) carries the note and old/new values, and the driver is told the reading was recorded. A second override on the same refusal is refused.
@@ -601,9 +632,9 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 |---|---|---|
 | `backend/src/cars/odometer-capture.service.ts` | Old 400×400 rule at `d1ff4a2`; **fixed in `97cfe43`** (message constant cleanup `d64a5b5`): short edge ≥ 200 px, total pixels ≥ 80,000, clearer message | None for RC-1 |
 | `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265) | None required for RC-2/3/4/8; add photo-specific template only if desired |
-| `backend/src/settings/driver-templates.ts` | `rejectGeneric` asks for new number + new photo; `rejectBelowLastReturn`; `odoDocumentAsPhoto`; RC-17 ferry return/same-photo templates; RC-18 fix (`6211e84`): old production saved `rejectSamePhotoFerry` wording (`စထွက်ချိန် (Start) … ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်`) now upgrades to the new default | Optional `rejectPhoto` template; RC-18 fix deployed to production `:80` at `6211e84` |
+| `backend/src/settings/driver-templates.ts` | `rejectGeneric` asks for new number + new photo; `rejectBelowLastReturn` now shared Car + Ferry wording with `{vehicleNo}` / `{last}` (`c073373`; old saved default upgrades); `odoDocumentAsPhoto`; RC-17 ferry return/same-photo templates; RC-18 fix (`6211e84`): old production saved `rejectSamePhotoFerry` wording now upgrades to the new default | Optional `rejectPhoto` template; `rejectBelowLastReturn` change on testing `:8030` only (`c073373`/`b0b15df`) |
 | `backend/src/cars/ferry.service.ts` | 200 km START/END guards; `FERRY_END_PHOTO_LATE`; below-last-return guard, `belowLastReturn` audit shape, admin alert, `overrideStart` (`FERRY_START_OVERRIDE`); RC-18 fix (`6211e84`): snapshot refusal reads resolved from `rejectedOdoResolvedAt` and earlier rows compare the leg stamp with a 2 s tolerance | RC-9 desk-recovery hook done (`3335868`); RC-18 fix deployed to production `:80` at `6211e84` (section 3.1.10) |
-| `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184 | None for cross-flow |
+| `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184; `sayBelowLastReturn()` uses the shared `rejectBelowLastReturn` template with Vehicle Number (`c073373`) | None; deployed to testing `:8030` only |
 | `backend/src/cars/cars.service.ts` | `CAR_ODOMETER_PENDING_CLEARED`; correction paths; RC-9 car below-return alert + `POST /cars/assignments/:id/odometer/override` (`3335868`) | None for RC-9; confirm backfill action (RC-11) |
 | `frontend/src/components/FerryTripsPanel.tsx`, `CarPanel.tsx` | RC-17 clearer rejection line; RC-9 “Approve this reading (override)” dialog; RC-18 fix (`6211e84`): resolved END line checks `endOdoPhoto` before saying “no return photo on file” | RC-18 fix deployed to production `:80` at `6211e84` |
 | `backend/test/odometer-evidence-guard.test.ts` | **Updated in `97cfe43`**: new size assertions, 962×271 / 408×248 / 200×400 accepted, 199×500 / 250×300 / 96×96 refused; 12/12 pass | None for RC-1 |
