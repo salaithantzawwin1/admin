@@ -766,53 +766,58 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 **Acceptance:** Either keep the clear resend instruction (current HEAD) or accept image documents directly by product decision.
 
-### Phase 7 — Verification and rollout (0.5 day)
+### Phase 7 — Verification and rollout (0.5 day) — aligned to current production build `a71de7d` (2027-01-02)
 
-1. Run focused tests after any remaining change:
-   - `cd backend && node -r ts-node/register/transpile-only test/odometer-evidence-guard.test.ts`
-   - `... test/telegram-odo-reject-templates.test.ts`
-   - `... test/car-odometer-pending-photo.test.ts`
-   - `... test/telegram-odometer-pending.test.ts`
-   - `... test/ferry-history.test.ts`
-   - `... test/ferry-corrections.test.ts`
-   - `... test/telegram-odo-auto-accept.test.ts`
-   - `... test/ferry-telegram-flow.test.ts`
-2. Deploy to testing (`8030`) first. Test with a Telegram test driver:
-   - normal photo + number on Car READY/BACK;
-   - 962×271 and 408×248 crops accepted; — done via real HTTP upload E2E on testing `:8030` (section 3.1.2); Telegram driver test still open;
-   - photo too small → driver told to send a new photo; number-only retry does not loop;
-   - stale car pending + ferry photo/number → ferry receives it;
-   - ferry START 1 km below last return → desk alert and same-day recovery; — done via `scripts/server/verify-rc9-below-return-e2e.js` on testing `:8030` (section 3.3);
-   - photo sent as file/document → clear send-as-Photo reply.
-3. Check audit rows: `CAR_ODOMETER_REJECTED` reason/photoName, `CAR_ODOMETER_RECORDED`, `FERRY_START_REJECTED`, `FERRY_END_REJECTED`, `FERRY_END_PHOTO_LATE`.
-4. Deploy to production and watch audit log for 48 hours. — Photo size rule fix (`694576d`) and RC-14/RC-15 fix (`dda85e0`, section 3.1.5) deployed to production on 2027-01-02; 48-hour audit watch remains open.
+1. **Focused tests — done for all shipped fixes.** Run again after any future change:
+   - `cd backend && node -r ts-node/register/transpile-only test/odometer-evidence-guard.test.ts` (12/12)
+   - `... test/telegram-odo-reject-templates.test.ts` (11/11)
+   - `... test/car-odometer-pending-photo.test.ts` (10/10)
+   - `... test/telegram-odometer-pending.test.ts` (7/7)
+   - `... test/ferry-history.test.ts` (pass)
+   - `... test/ferry-corrections.test.ts` (pass)
+   - `... test/telegram-odo-auto-accept.test.ts` (17/17)
+   - `... test/ferry-telegram-flow.test.ts` (50/50)
+   - `... test/driver-leg-card-clean-flow.test.ts` (36/36); `test/telegram-driver-messages-templates.test.ts` (30 passed)
+2. **Testing `:8030` verification — done for the shipped fixes; production is now at `a71de7d`.**
+   - normal photo + number on Car READY/BACK — unit + focused E2E on testing `:8030` (`TG_DRY_RUN=1`, sections 3.1.16–3.1.26);
+   - 962×271 and 408×248 crops accepted — done via real HTTP upload E2E on testing `:8030` (section 3.1.2); 96×96 refused; real Telegram driver test for these crops still open;
+   - photo too small → driver told to send a new photo; number-only retry does not loop — covered by unit tests (`telegram-odo-reject-templates` 11/11, `odometer-evidence-guard` 12/12);
+   - stale car pending + ferry photo/number → ferry receives it — covered by `telegram-odo-auto-accept` 17/17 and `ferry-telegram-flow` 50/50;
+   - ferry START 1 km below last return → desk alert and same-day recovery — done via `scripts/server/verify-rc9-below-return-e2e.js` on testing `:8030` (section 3.3);
+   - photo sent as file/document → clear send-as-Photo reply — covered by `ferry-telegram-flow` tests;
+   - Car photo+caption before Noted/Ready/Depart/Back, reused photo/number cleanup, and prompt buttons (Noted / Depart / Back at Office) — unit `driver-leg-card-clean-flow` 36/36 and focused E2E `verify-car-reject-below-e2e.js` 40/40 on testing `:8030` (sections 3.1.21–3.1.25);
+   - Ferry return-done wording with bold Start/End and kilo numbers — `ferry-telegram-flow` 50/50 and `telegram-driver-messages-templates` 30 passed; real production bot check confirmed 4 bold entities (section 3.1.27).
+3. **Audit rows — checked in the E2E suites:** `CAR_ODOMETER_REJECTED` reason/photoName, `CAR_ODOMETER_RECORDED`, `FERRY_START_REJECTED`, `FERRY_END_REJECTED`, `FERRY_END_PHOTO_LATE`, `FERRY_START_OVERRIDE`; fixtures restored after each run.
+4. **Production rollout — done through `a71de7d` on 2027-01-02.** Production deploys: `694576d` (photo size rule, section 3.1.1), `dda85e0` (RC-14/RC-15, section 3.1.5), `6a0e7ed` (RC-16/RC-17, section 3.1.8), `6211e84` (RC-18, section 3.1.10), `d11ab82` (shared below-return message, section 3.1.13), `fee8ed5` (Ferry cleanup, section 3.1.15), `56d411a` (Car reject-below-photo, section 3.1.17), `8591dfd` (Car confirm-below-photo + End retry, section 3.1.20), `e25614d` (photo-before-Back prompt + reused-photo cleanup, section 3.1.23), `3f999c2` (prompt buttons + cleanup, section 3.1.26), `a71de7d` (Ferry return-done wording + bold, section 3.1.27).
+   - **Still open:** 48-hour production audit-log watch; real Telegram driver test for the 962×271 / 408×248 crops; real Telegram tap check for the Car Noted/Depart/Back prompt buttons; production data was not changed by these deploys.
 
 ---
 
-## 5. Files to Change / Current State in Server HEAD
+## 5. Files to Change / Current State at Production Build `a71de7d`
 
-| File | Current state at `d1ff4a2` | Remaining change |
+| File | Current state at production `a71de7d` | Remaining change |
 |---|---|---|
-| `backend/src/cars/odometer-capture.service.ts` | Old 400×400 rule at `d1ff4a2`; **fixed in `97cfe43`** (message constant cleanup `d64a5b5`): short edge ≥ 200 px, total pixels ≥ 80,000, clearer message | None for RC-1 |
-| `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265); Car Start/End refusal cards posted below the rejected input via `showLegCard(..., { forceNew: true })` / `postLegCardBelow()` (`f84cba8`, cleanup `56d411a`, section 3.1.16) | None required for RC-2/3/4/8; Car rejection placement deployed to testing `:8030` and production `:80` (`56d411a`, section 3.1.17) |
-| `backend/src/settings/driver-templates.ts` | `rejectGeneric` asks for new number + new photo; `rejectBelowLastReturn` now shared Car + Ferry wording with `{vehicleNo}` / `{last}` (`c073373`; old saved default upgrades); `odoDocumentAsPhoto`; RC-17 ferry return/same-photo templates; RC-18 fix (`6211e84`): old production saved `rejectSamePhotoFerry` wording now upgrades to the new default | Optional `rejectPhoto` template; `rejectBelowLastReturn` change (`c073373`/`b0b15df`) is deployed to production (current build `a71de7d`) |
-| `backend/src/cars/ferry.service.ts` | 200 km START/END guards; `FERRY_END_PHOTO_LATE`; below-last-return guard, `belowLastReturn` audit shape, admin alert, `overrideStart` (`FERRY_START_OVERRIDE`); RC-18 fix (`6211e84`): snapshot refusal reads resolved from `rejectedOdoResolvedAt` and earlier rows compare the leg stamp with a 2 s tolerance | RC-9 desk-recovery hook done (`3335868`); RC-18 fix deployed to production `:80` at `6211e84` (section 3.1.10) |
-| `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184; `sayBelowLastReturn()` uses the shared `rejectBelowLastReturn` template with Vehicle Number (`c073373`); ferry chat cleanup tracking + `cleanupFerryChat()` added in `5065f10`/`77c0fef` (section 3.1.14) | Deployed to testing `:8030` (`1bdf777`) and production `:80` (`fee8ed5`, section 3.1.15) |
+| `backend/src/cars/odometer-capture.service.ts` | **Fixed in `97cfe43`** (message constant cleanup `d64a5b5`): short edge ≥ 200 px, total pixels ≥ 80,000, clearer message; deployed to production since `694576d` and present in `a71de7d` | None for RC-1 |
+| `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply; Car Start/End refusal cards below the rejected input (`f84cba8`, cleanup `56d411a`); photo-before-Back prompt + reused-photo cleanup (`a711f98`, `c44dfa0`); prompt buttons with `TRANSIENT` cleanup — Back (`8f879df`), Noted and Depart (`012159f`); all deployed to production and in `a71de7d` | None required for RC-2/3/4/8; watermark deferred (section 3.1.12) |
+| `backend/src/settings/driver-templates.ts` | `rejectGeneric` asks for new number + new photo; `rejectBelowLastReturn` shared Car + Ferry wording with `{vehicleNo}` / `{last}` (`c073373`; old saved default upgrades); `odoDocumentAsPhoto`; RC-17 ferry return/same-photo templates; RC-18 fix (`6211e84`); Ferry return-done wording with `<b>Start</b>` / `<b>End</b>` and bold kilo numbers (`a71de7d`, old saved default upgrades); all in production `a71de7d` | Optional `rejectPhoto` template; watermark deferred (section 3.1.12) |
+| `backend/src/cars/ferry.service.ts` | 200 km START/END guards; `FERRY_END_PHOTO_LATE`; below-last-return guard, `belowLastReturn` audit shape, admin alert, `overrideStart` (`FERRY_START_OVERRIDE`); RC-18 fix (`6211e84`); all in production `a71de7d` | RC-9 desk-recovery hook done (`3335868`); RC-9 sub-items 3–4 still open (section 3.3) |
+| `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver`; `sayBelowLastReturn()` uses shared `rejectBelowLastReturn` with Vehicle Number (`c073373`); ferry chat cleanup tracking + `cleanupFerryChat()` (`5065f10`/`77c0fef`); return-done message no longer appends the new-trip hint and uses bold Start/End wording (`a71de7d`); all in production `a71de7d` | None for shipped fixes; watermark deferred (section 3.1.12) |
 | `backend/src/cars/cars.service.ts` | `CAR_ODOMETER_PENDING_CLEARED`; correction paths; RC-9 car below-return alert + `POST /cars/assignments/:id/odometer/override` (`3335868`) | None for RC-9; confirm backfill action (RC-11) |
-| `frontend/src/components/FerryTripsPanel.tsx`, `CarPanel.tsx` | RC-17 clearer rejection line; RC-9 “Approve this reading (override)” dialog; RC-18 fix (`6211e84`): resolved END line checks `endOdoPhoto` before saying “no return photo on file” | RC-18 fix deployed to production `:80` at `6211e84` |
+| `frontend/src/components/FerryTripsPanel.tsx`, `CarPanel.tsx` | RC-17 clearer rejection line; RC-9 “Approve this reading (override)” dialog; RC-18 fix (`6211e84`): resolved END line checks `endOdoPhoto` before saying “no return photo on file”; all in production `a71de7d` | None known |
 | `backend/test/odometer-evidence-guard.test.ts` | **Updated in `97cfe43`**: new size assertions, 962×271 / 408×248 / 200×400 accepted, 199×500 / 250×300 / 96×96 refused; 12/12 pass | None for RC-1 |
 | `backend/test/telegram-odo-reject-templates.test.ts` | Lines 69, 134, 171 already expect new-photo wording and assert no “photo saved” | Optional photo-error-specific template test |
 | `backend/test/car-odometer-pending-photo.test.ts`, `telegram-odometer-pending.test.ts` | Existing pending/rejection tests | Add any new desk-recovery tests |
 | `backend/test/ferry-corrections.test.ts` | 200 km START/END boundary tests lines 614–715 | Keep passing |
-| `backend/test/telegram-odo-auto-accept.test.ts`, `ferry-telegram-flow.test.ts` | W2 cross-flow tests lines 419–483, 403–410, 779–829; document reply tests lines 967–1015 | Add production-shaped 6P5997/180,749 regression if missing |
-| Backfill action source (`CAR_ODOMETER_START_BACKFILLED`) | Not found in HEAD src/test | Locate/document or add source + tests with audit shape |
+| `backend/test/telegram-odo-auto-accept.test.ts`, `ferry-telegram-flow.test.ts` | `telegram-odo-auto-accept` 17/17 (incl. open-window prompts); `ferry-telegram-flow` 50/50 (incl. W2 cross-flow, document reply, Ferry return-done cause + bold text); `driver-leg-card-clean-flow` 36/36 (prompt buttons + cleanup); `telegram-driver-messages-templates` 30 passed | Add production-shaped 6P5997/180,749 regression if missing |
+| Backfill action source (`CAR_ODOMETER_START_BACKFILLED`) | Not found in HEAD src/test | Still open: locate/document or add source + tests with audit shape (RC-11) |
+| Photo watermark (section 3.1.12) | Not implemented | **Deferred by product** — later work, not scheduled; choices to settle when picked up (Yangon receive time vs metadata time, bitmap font vs sharp, time format) |
 | `scripts/server/verify-odo-photo-size-e2e.sh` | **Added 2027-01-02**: real HTTP upload E2E for the photo size rule on testing `:8030`; creates and restores its own fixture | Keep for regression runs |
 | `scripts/server/verify-ferry-odo-size-e2e.js` | **Added 2027-01-02**: Telegram bot flow E2E (ferry `/ferry` handlers) for the photo size rule on testing `:8030`; restores all fixtures | Keep for regression runs |
-| `scripts/server/verify-old-photo-guard-e2e.js` | **Added 2027-01-02 (RC-16), extended for RC-17 and RC-18**: live E2E for the old refused photo guard, ferry start wording, return-leg wording and resolved panel history on testing `:8030` (19 checks); restores all fixtures | Keep for regression runs |
+| `scripts/server/verify-old-photo-guard-e2e.js` | **Added 2027-01-02 (RC-16), extended for RC-17 and RC-18**: live E2E for the old refused photo guard, ferry start wording, return-leg wording and resolved panel history on testing `:8030` (19 checks); default-text check updated for `a71de7d`; restores all fixtures | Keep for regression runs |
 | `scripts/server/verify-rc9-below-return-e2e.js` | **Added 2027-01-02 (`2f5e609`)**: live E2E for RC-9 below-last-return refusal, admin alert, one-click override on testing `:8030`; restores all fixtures; `sendRawReturningId` stub added in `1bdf777` | Keep for regression runs |
 | `scripts/server/verify-ferry-cleanup-e2e.js` | **Added 2027-01-02 (`1bdf777`)**: live E2E for Ferry START/END chat cleanup on testing `:8030` (22 checks); restores all fixtures | Keep for regression runs |
 | `scripts/server/verify-ferry-cleanup-prod-telegram.js` | **Added 2027-01-02**: real Telegram Bot API verification of Ferry chat cleanup on production (chat `1501493695`, 18 checks); leaves the final END success bubble as evidence and restores all DB/file fixtures | Keep for production checks; run only intentionally |
-| `scripts/server/verify-car-reject-below-e2e.js` | **Added 2027-01-02 (`5d33e54`)**: focused E2E for Car Start/End refusal messages below the rejected photo/number; supports `TG_DRY_RUN=1` stub or real Bot API; **32/32** on testing `:8030` (section 3.1.16 and `56d411a` re-check in section 3.1.17); restores all fixtures | Keep for regression runs |
+| `scripts/server/verify-car-reject-below-e2e.js` | **Added 2027-01-02 (`5d33e54`)**: focused E2E for Car Start/End refusal messages below the rejected photo/number; extended for Before Depart/Before Back prompts, prompt buttons and prompt cleanup; supports `TG_DRY_RUN=1` stub or real Bot API; **40/40** on testing `:8030` at production build `a71de7d` (sections 3.1.16–3.1.25); restores all fixtures | Keep for regression runs |
 
 ---
 
