@@ -2503,8 +2503,13 @@ export class CarsService {
       otherPhoto: stage === 'READY' ? a.endOdoPhoto : a.startOdoPhoto,
       }));
     } catch (e) {
-      if ((e as Error)?.message === SAME_PHOTO_REASON) {
+      const reason = (e as Error)?.message ?? '';
+      if (reason === SAME_PHOTO_REASON) {
         await this.recordRejectedCar(a, stage, km, SAME_PHOTO_REASON, actor, photo ?? pendingPhoto);
+      } else if (/^(That image is too small|The odometer photo|Photo too large)/.test(reason)) {
+        // RC-14: a refused photo upload stays on the record too — the panel and
+        // the audit trail must show why the admin's photo was not accepted.
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo ?? pendingPhoto);
       }
       throw e;
     }

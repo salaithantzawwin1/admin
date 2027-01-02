@@ -35,6 +35,22 @@ const ASSIGNMENT_ID = '22222222-2222-2222-2222-222222222222';
 const REQUEST_ID = '33333333-3333-3333-3333-333333333333';
 const VEHICLE_ID = '44444444-4444-4444-4444-444444444444';
 
+/** Header-only PNG padded past the 10 KB file floor, with the given pixel size. */
+function smallPng(width = 96, height = 96, padTo = 20 * 1024): Buffer {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0);
+  ihdr.write('IHDR', 4, 'ascii');
+  ihdr.writeUInt32BE(width, 8);
+  ihdr.writeUInt32BE(height, 12);
+  ihdr[16] = 8;
+  ihdr[17] = 2;
+  const iend = Buffer.alloc(12);
+  iend.writeUInt32BE(0, 0);
+  iend.write('IEND', 4, 'ascii');
+  const head = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, iend]);
+  return padTo > head.length ? Buffer.concat([head, Buffer.alloc(padTo - head.length)]) : head;
+}
+
 function assignment(over: Record<string, unknown> = {}) {
   return {
     id: ASSIGNMENT_ID,
@@ -128,6 +144,21 @@ async function main() {
       () => svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, { buffer: Buffer.from('not an image at all') }, ACTOR),
       /JPEG, PNG or WebP/,
     );
+  });
+
+  await test('captureOdometer: a too-small photo is refused and audited (RC-14)', async () => {
+    const { svc, audits } = build();
+    await assert.rejects(
+      () => svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, { buffer: smallPng(96, 96) }, ACTOR),
+      /too small \(this one is 96×96 px\).*200 px on the short edge and 80,000 total pixels/,
+    );
+    const hit = audits.find((x) => x.action === 'CAR_ODOMETER_REJECTED');
+    assert.ok(hit, 'photoguard refusal writes CAR_ODOMETER_REJECTED');
+    assert.strictEqual(hit.recordId, REQUEST_ID);
+    assert.strictEqual(hit.newValue.stage, 'READY');
+    assert.strictEqual(hit.newValue.km, 45210);
+    assert.strictEqual(hit.newValue.via, 'web');
+    assert.ok(/96×96 px/.test(hit.newValue.reason), 'audit reason carries the actual size');
   });
 
   await test('captureOdometer: unknown stage and non-integer km are refused', async () => {

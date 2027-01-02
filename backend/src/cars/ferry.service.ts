@@ -640,7 +640,17 @@ export class FerryService {
       else await this.recordRejectedPhotoOnly(trip.id, 'START', SAME_PHOTO_REASON, actor, input.photo);
       throw new BadRequestException(SAME_PHOTO_REASON);
     }
-    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto, trip.endOdoPhoto) : trip.startOdoPhoto;
+    let stored: string | null;
+    try {
+      stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto, trip.endOdoPhoto) : trip.startOdoPhoto;
+    } catch (e) {
+      const reason = (e as Error)?.message ?? '';
+      if (this.isPhotoGuardReason(reason)) {
+        if (nextKm != null) await this.recordRejected(trip.id, 'START', nextKm, reason, actor, input.photo);
+        else await this.recordRejectedPhotoOnly(trip.id, 'START', reason, actor, input.photo);
+      }
+      throw e;
+    }
     const complete = nextKm != null && !!stored;
     const now = new Date();
     await this.prisma.ferryTrip.update({
@@ -715,7 +725,17 @@ export class FerryService {
       await this.recordRejectedPhotoOnly(trip.id, 'END', SAME_PHOTO_REASON, actor, input.photo);
       throw new BadRequestException(SAME_PHOTO_REASON);
     }
-    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto, trip.startOdoPhoto) : trip.endOdoPhoto;
+    let stored: string | null;
+    try {
+      stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto, trip.startOdoPhoto) : trip.endOdoPhoto;
+    } catch (e) {
+      const reason = (e as Error)?.message ?? '';
+      if (this.isPhotoGuardReason(reason)) {
+        if (nextKm != null) await this.recordRejected(trip.id, 'END', nextKm, reason, actor, input.photo);
+        else await this.recordRejectedPhotoOnly(trip.id, 'END', reason, actor, input.photo);
+      }
+      throw e;
+    }
 
     // number alone closes the return leg (text sent first, photo to follow);
     // a photo alone (no km yet) still keeps the trip open waiting for its number
@@ -1691,7 +1711,8 @@ export class FerryService {
    *  when a real reading for that stage lands. */
   private async recordRejectedPhotoOnly(tripId: string, stage: FerryStage, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
     const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? await this.capture.storeRejectedPhoto('ferry', photo) : null;
-    if (!rejectedPhoto) return;
+    // RC-15: a photo the size guard refused cannot be kept as evidence, but the
+    // refusal must still be recorded on the trip and in the audit trail.
     await this.prisma.ferryTrip
       .update({
         where: { id: tripId },
@@ -1702,7 +1723,7 @@ export class FerryService {
           rejectedOdoAt: new Date(),
           rejectedOdoResolvedAt: null,
           rejectedNudgeAt: null,
-          rejectedOdoPhoto: rejectedPhoto,
+          ...(rejectedPhoto ? { rejectedOdoPhoto: rejectedPhoto } : {}),
         },
       })
       .catch(() => undefined);
@@ -1713,9 +1734,14 @@ export class FerryService {
         action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
         module: 'CARS',
         recordId: tripId,
-        newValue: { stage, km: null, reason, photo: true, ...(rejectedPhoto ? { photoName: rejectedPhoto } : {}) },
+        newValue: { stage, km: null, reason, ...(rejectedPhoto ? { photo: true, photoName: rejectedPhoto } : {}) },
       })
       .catch(() => undefined);
+  }
+
+  /** Photo guard refusals from the capture engine (size, format, unreadable). */
+  private isPhotoGuardReason(reason: string): boolean {
+    return /^(That image is too small|The odometer photo|Photo too large)/.test(reason);
   }
 
   private stageOf(stage: string): FerryStage {

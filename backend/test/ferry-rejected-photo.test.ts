@@ -57,6 +57,22 @@ function fakeJpeg(pad: number) {
   return Buffer.concat([base, seg(0xfe, Buffer.alloc(room - 4, pad)), Buffer.from([0xff, 0xd9])]);
 }
 
+/** Header-only PNG padded past the 10 KB file floor, with the given pixel size. */
+function smallPng(width = 96, height = 96, padTo = 20 * 1024): Buffer {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0);
+  ihdr.write('IHDR', 4, 'ascii');
+  ihdr.writeUInt32BE(width, 8);
+  ihdr.writeUInt32BE(height, 12);
+  ihdr[16] = 8;
+  ihdr[17] = 2;
+  const iend = Buffer.alloc(12);
+  iend.writeUInt32BE(0, 0);
+  iend.write('IEND', 4, 'ascii');
+  const head = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, iend]);
+  return padTo > head.length ? Buffer.concat([head, Buffer.alloc(padTo - head.length)]) : head;
+}
+
 function matches(row: any, where: any): boolean {
   for (const [key, cond] of Object.entries(where ?? {})) {
     if (key === 'OR') {
@@ -381,6 +397,57 @@ async function main() {
       );
       assert.strictEqual(trip.rejectedOdoKm, 9000);
       assert.ok(trip.rejectedOdoPhoto, 'below-departure photo kept');
+    });
+
+    await test('RC-15: a too-small departure photo is refused, audited and leaves no reading (with km)', async () => {
+      trip.status = 'OPEN';
+      trip.startOdoKm = null;
+      trip.startOdoPhoto = null;
+      trip.startOdoAt = null;
+      trip.endOdoKm = null;
+      trip.endOdoPhoto = null;
+      trip.endedAt = null;
+      trip.rejectedOdoStage = null;
+      trip.rejectedOdoKm = null;
+      trip.rejectedOdoReason = null;
+      trip.rejectedOdoPhoto = null;
+      const before = audit.filter((a) => a.action === 'FERRY_START_REJECTED').length;
+      await assert.rejects(
+        () => svc.attachStart(trip.id, { km: 10010, photo: { buffer: smallPng(96, 96) } }, ACTOR),
+        /too small \(this one is 96×96 px\).*200 px on the short edge and 80,000 total pixels/,
+      );
+      assert.strictEqual(trip.startOdoKm, null, 'no departure reading stored');
+      assert.strictEqual(trip.startOdoPhoto, null, 'no photo stored');
+      assert.strictEqual(trip.rejectedOdoStage, 'START');
+      assert.strictEqual(trip.rejectedOdoKm, 10010);
+      assert.ok(/96×96 px/.test(trip.rejectedOdoReason), 'trip keeps the refusal reason');
+      const rows = audit.filter((a) => a.action === 'FERRY_START_REJECTED');
+      assert.strictEqual(rows.length, before + 1, 'one FERRY_START_REJECTED audit row');
+      const hit = rows[rows.length - 1];
+      assert.strictEqual(hit.recordId, trip.id);
+      assert.strictEqual(hit.newValue.stage, 'START');
+      assert.strictEqual(hit.newValue.km, 10010);
+      assert.ok(/96×96 px/.test(hit.newValue.reason), 'audit reason carries the rule');
+    });
+
+    await test('RC-15: a photo-only too-small departure photo is audited without inventing a km', async () => {
+      trip.rejectedOdoStage = null;
+      trip.rejectedOdoKm = null;
+      trip.rejectedOdoReason = null;
+      trip.rejectedOdoPhoto = null;
+      const before = audit.filter((a) => a.action === 'FERRY_START_REJECTED').length;
+      await assert.rejects(
+        () => svc.attachStart(trip.id, { photo: { buffer: smallPng(96, 96) } }, ACTOR),
+        /too small \(this one is 96×96 px\)/,
+      );
+      assert.strictEqual(trip.startOdoKm, null);
+      assert.strictEqual(trip.startOdoPhoto, null);
+      assert.strictEqual(trip.rejectedOdoStage, 'START');
+      assert.strictEqual(trip.rejectedOdoKm, null);
+      const rows = audit.filter((a) => a.action === 'FERRY_START_REJECTED');
+      assert.strictEqual(rows.length, before + 1);
+      assert.strictEqual(rows[rows.length - 1].newValue.km, null);
+      assert.ok(/96×96 px/.test(rows[rows.length - 1].newValue.reason));
     });
 
     console.log(`\n${passed} passed, ${failures.length} failed`);

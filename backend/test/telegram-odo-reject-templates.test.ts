@@ -35,6 +35,7 @@ const {
   fillTemplate,
 } = require('../src/settings/odo-reject-templates');
 const { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates } = require('../src/settings/driver-templates');
+const { driverFerryReason, driverOdoRejectReason } = require('../src/settings/driver-error-messages');
 
 const BACK_REASON = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
 const READY_REASON = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';
@@ -217,6 +218,18 @@ Start Kilo က "{startKm} km" ဖြစ်ပြီး END Kilo က "{km} km" �
     assert.ok(tg.includes('await this.driverTemplates()'), 'reply path loads saved driver templates');
     assert.ok(tg.includes('rejectBelowDeparture'), 'reply path reads refusal wording from driver templates');
     assert.ok(!tg.includes('odoRejectTemplates()'), 'dead legacy loader removed');
+  });
+
+  await test('RC-15: photo size refusal shows the actual size and the 200 px / 80,000 px rule', async () => {
+    const reason = 'The odometer photo is too small (this one is 96×96 px) — it must be at least 200 px on the short edge and 80,000 total pixels';
+    for (const fn of [driverFerryReason, driverOdoRejectReason]) {
+      const t = fn(reason);
+      assert.ok(t.includes('96×96 px'), 'shows actual size: ' + t);
+      assert.ok(t.includes('200 px') && t.includes('80,000'), 'shows the rule: ' + t);
+      assert.ok(t.includes('ဓာတ်ပုံအသစ်'), 'asks for a new photo');
+    }
+    const tiny = driverFerryReason('That image is too small to be an odometer photo (3 KB) — send the dashboard picture itself, not a thumbnail or a test image');
+    assert.ok(tiny.includes('3 KB') && tiny.includes('10 KB') && tiny.includes('200 px') && tiny.includes('80,000'), tiny);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

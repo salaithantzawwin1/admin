@@ -85,6 +85,14 @@ export function driverReadingReason(reason: string): string | null {
   if (/^Photo too large \(max 5 MB\)/i.test(raw)) {
     return `ဓာတ်ပုံ ကြီးလွန်းပါသည် (အများဆုံး 5 MB) — ပိုသေးသော ဓာတ်ပုံ ပို့ပါ။`;
   }
+  const smallPixels = /^The odometer photo is too small \(this one is (\d+)×(\d+) px\)/i.exec(raw);
+  if (smallPixels) {
+    return `odometer ဓာတ်ပုံက သေးငယ်လွန်းပါသည် (ဤပုံမှာ ${smallPixels[1]}×${smallPixels[2]} px) — အနည်းဆုံး အတိုဘက် 200 px နှင့် စုစုပေါင်း 80,000 pixels ရှိရပါမည်။ မှန်သော odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။`;
+  }
+  const smallFile = /^That image is too small to be an odometer photo \((\d+) KB\)/i.exec(raw);
+  if (smallFile) {
+    return `odometer ဓာတ်ပုံဖိုင် သေးငယ်လွန်းပါသည် (${smallFile[1]} KB) — အနည်းဆုံး 10 KB နှင့် အတိုဘက် 200 px / စုစုပေါင်း 80,000 pixels ရှိသော ဓာတ်ပုံ ပို့ပါ။`;
+  }
   if (/^The odometer photo must be a JPEG, PNG or WebP image/i.test(raw)) {
     return `odometer ဓာတ်ပုံသည် JPEG, PNG သို့မဟုတ် WebP ဖြစ်ရပါမည်။`;
   }
