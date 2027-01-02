@@ -120,10 +120,10 @@ function panelSrc(rel: string): string {
     const svc = Object.create(TelegramService.prototype);
     const reason = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';
     const t = svc.odoRejectedText('READY', 235211, reason);
-    assert.ok(t.includes('253,195 km'), t);
-    assert.ok(t.includes(BURMESE_START), t);
-    assert.ok(t.includes(NEW_PHOTO_REQUIRED), t);
-    assert.ok(t.includes(OLD_PHOTO_UNUSED), t);
+    assert.ok(t.includes('နောက်ဆုံး Odometer ဂဏန်းက 253,195 ဖြစ်ပါသည်'), t);
+    assert.ok(t.includes('Vehicle ABC-123'), t);
+    assert.ok(t.includes('အခု ပို့ထားတာက 235,211 ဖြစ်ပြီး 253,195 ထက် နည်းနေပါသည်'), t);
+    assert.ok(t.includes('လက်ရှိ Odometer Photo'), t);
     assert.ok(!t.includes('Departure reading'), t);
   });
 
