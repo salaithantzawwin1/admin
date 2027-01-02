@@ -1025,6 +1025,19 @@ export function CarPanel({
     (status === 'COMPLETED' || assignment.startOdoKm != null || assignment.startOdoPhoto || assignment.endOdoKm != null || assignment.endOdoPhoto || assignment.pendingOdoPhoto)
     ? assignment
     : null);
+  const belowReturnRejection = (() => {
+    const rows = (car.tripLog ?? []).filter(
+      (e) =>
+        e.action === 'CAR_ODOMETER_REJECTED' &&
+        e.stage === 'READY' &&
+        e.km != null &&
+        !e.resolved &&
+        typeof e.reason === 'string' &&
+        /below the last recorded return/i.test(e.reason),
+    );
+    const last = rows[rows.length - 1];
+    return last && last.km != null ? { km: last.km, reason: last.reason ?? null } : null;
+  })();
   const showAssign = canPickCarOrDriver && status === 'APPROVED' && !liveAssignment;
   const liveShareCandidate = shareCandidates.find((c) => c.requestId === shareWithRequestId) ?? null;
   const assignBody = () => ({
@@ -1392,7 +1405,7 @@ export function CarPanel({
           {/* 🛣️ car kilo at Ready / Back at office — the trip's distance and the
               evidence photo; Administration records it here when the driver phoned */}
           {odoAssignment && (
-            <OdometerBox assignment={odoAssignment} canManage={canManageOdometer} canAssign={canAssign} requestId={requestId} onSaved={() => load()} />
+            <OdometerBox assignment={odoAssignment} canManage={canManageOdometer} canAssign={canAssign} requestId={requestId} belowReturnRejection={belowReturnRejection} onSaved={() => load()} />
           )}
           {/* a corrected kilo names the old number, the new one, who and when right
               here: "2,351,107 → 235,107" is the whole story */}

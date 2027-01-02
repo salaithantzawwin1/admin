@@ -2360,6 +2360,7 @@ export class CarsService {
     data: { stage?: string; km?: number | string },
     photo: { buffer: Buffer; size?: number } | undefined,
     actor: { userId?: string; username: string },
+    opts?: { overrideNote?: string },
   ) {
     const stage = data.stage === 'READY' ? 'READY' : data.stage === 'BACK' ? 'BACK' : null;
     if (!stage) throw new BadRequestException('stage must be READY (departure) or BACK (return)');
@@ -2445,10 +2446,17 @@ export class CarsService {
         before: tripStart,
       });
       const lastReturn = reading ? { endOdoKm: reading.km, endOdoAt: reading.at } : null;
-      if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm) {
+      if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm && !opts?.overrideNote) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
         const reason = `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`;
-        await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo, {
+          belowLastReturn: true,
+          lastReturnKm: lastReturn.endOdoKm,
+          lastReturnDate: on,
+          lastReturnSource: reading?.source,
+          lastReturnRefId: reading?.refId ?? null,
+          vehicleNo: a.vehicle.vehicleNo,
+        });
         throw new BadRequestException(reason);
       }
       if (lastReturn?.endOdoKm != null && km > lastReturn.endOdoKm + CarsService.MAX_TRIP_KM) {
@@ -2664,6 +2672,24 @@ export class CarsService {
         photo: !!stored, replaced: existing === stored ? undefined : existing ?? undefined, stamped, docNumber: a.request.docNumber,
       },
     });
+    if (opts?.overrideNote) {
+      await this.audit.log({
+        ...who,
+        action: 'CAR_ODOMETER_OVERRIDE',
+        module: 'CARS',
+        recordId: a.requestId,
+        severity: 'WARNING',
+        newValue: { stage, km, note: opts.overrideNote, belowLastReturn: true, photo: !!stored },
+      } as never).catch(() => undefined);
+      const driver = await this.prisma.driver
+        .findUnique({ where: { id: a.driverId ?? '' }, select: { telegramChatId: true } })
+        .catch(() => null);
+      if (driver?.telegramChatId && typeof (this.telegram as any)?.sendRaw === 'function') {
+        await (this.telegram as any)
+          .sendRaw(driver.telegramChatId, `✅ Administration က သင့် စထွက် odometer ဂဏန်း ${km.toLocaleString()} km ကို မှတ်တမ်းတင်လိုက်ပါပြီ — ${opts.overrideNote}`)
+          .catch(() => undefined);
+      }
+    }
 
     // 🛣️ OCR shadow check (docs/ODOMETER_OCR_PLAN.md): the reader never decides,
     // but the audit trail now says whether the typed number matched the photo.
@@ -2714,6 +2740,14 @@ export class CarsService {
     reason: string,
     actor: { userId?: string; username: string },
     photo: { buffer: Buffer; size?: number } | undefined,
+    meta?: {
+      belowLastReturn?: boolean;
+      lastReturnKm?: number;
+      lastReturnDate?: string;
+      lastReturnSource?: string;
+      lastReturnRefId?: string | null;
+      vehicleNo?: string;
+    },
   ) {
     try {
       const existingPending =
@@ -2741,12 +2775,82 @@ export class CarsService {
           module: 'CARS',
           recordId: a.requestId,
           severity: 'WARNING',
-          newValue: { stage, km, reason, via: 'web', ...(photoName ? { photoName } : {}) },
+          newValue: { stage, km, reason, via: 'web', ...(meta ?? {}), ...(photoName ? { photoName } : {}) },
         } as never).catch(() => undefined);
       }
     } catch {
       /* the refusal itself already has the driver's attention */
     }
+    if (meta?.belowLastReturn) {
+      await this.alertAdminsBelowReturn(a.requestId, stage, km, reason, meta).catch(() => undefined);
+    }
+  }
+
+  /** RC-9: alert Administration when a departure reading is refused below the last return. */
+  private async alertAdminsBelowReturn(
+    requestId: string,
+    stage: 'READY' | 'BACK',
+    km: number,
+    reason: string,
+    meta: { lastReturnKm?: number; lastReturnDate?: string; vehicleNo?: string },
+  ) {
+    if (!this.notifications || !this.permissions || typeof this.permissions.usersWithPermissions !== 'function') return;
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (!adminIds.length) return;
+    const car = await this.prisma.carAssignment
+      .findFirst({
+        where: { requestId },
+        orderBy: { assignedAt: 'desc' },
+        select: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+      })
+      .catch(() => null);
+    const vehicleNo = meta.vehicleNo ?? car?.vehicle?.vehicleNo ?? '-';
+    const driver = car?.driver?.name ?? 'Driver';
+    await this.notifications.notifyMany(adminIds, {
+      type: 'CAR_ODO_SUPERSEDED',
+      title: `Odometer refused — ${stage === 'READY' ? 'departure' : 'return'} ${km.toLocaleString()} km is below last return (${vehicleNo})`,
+      body:
+        `${driver} · ${vehicleNo}: ${reason}. ` +
+        `Last return: ${meta.lastReturnKm != null ? meta.lastReturnKm.toLocaleString() + ' km' : '-'} on ${meta.lastReturnDate ?? '-'}. ` +
+        'Open the request to correct the earlier return or override this reading. The driver can send a corrected number at any time.',
+      link: `/requests/${requestId}`,
+      requestId,
+    }).catch(() => undefined);
+  }
+
+  /**
+   * RC-9 one-click desk recovery: accept the refused departure reading when the
+   * earlier return was the mistake. Requires a note; only bypasses the
+   * below-last-return guard and writes CAR_ODOMETER_OVERRIDE.
+   */
+  async overrideOdometer(
+    assignmentId: string,
+    data: { stage?: string; note?: string },
+    actor: { userId?: string; username: string },
+  ) {
+    const stage = data.stage === 'READY' ? 'READY' : data.stage === 'BACK' ? 'BACK' : null;
+    if (stage !== 'READY') throw new BadRequestException('Only a refused departure (READY) reading can be overridden');
+    const note = (data.note ?? '').trim();
+    if (note.length < 2) throw new BadRequestException('An override needs a short note');
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: { id: true, requestId: true, startOdoKm: true, pendingOdoStage: true, pendingOdoKm: true, pendingOdoPhoto: true },
+    });
+    if (!a) throw new NotFoundException('Assignment not found');
+    if (a.startOdoKm != null) throw new ConflictException('A departure reading is already recorded');
+    const rej = await this.prisma.auditLog.findFirst({
+      where: { recordId: a.requestId, action: 'CAR_ODOMETER_REJECTED' },
+      orderBy: { createdAt: 'desc' },
+      select: { newValue: true, createdAt: true },
+    });
+    const v = (rej?.newValue ?? {}) as { stage?: unknown; km?: unknown; reason?: unknown };
+    if (!rej || v.stage !== 'READY' || typeof v.km !== 'number' || !/below the last recorded return/i.test(String(v.reason ?? ''))) {
+      throw new BadRequestException('This trip has no below-last-return departure refusal to override');
+    }
+    let km = v.km;
+    if (a.pendingOdoStage === 'READY' && a.pendingOdoKm != null) km = a.pendingOdoKm;
+    const result = await this.captureOdometer(assignmentId, { stage: 'READY', km }, undefined, actor, { overrideNote: note });
+    return result;
   }
 
   /** The odometer photo of one stage — same access rule as the request panel. */

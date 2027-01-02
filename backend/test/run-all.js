@@ -147,6 +147,7 @@ const SUITES = [
   'ferry-auto-release',
   'ferry-manual',
   'ferry-rejected-photo',
+  'odo-below-return-recovery',
   'odometer-same-photo',
   'rfq-attachments',
   'rfq-decision-paper',

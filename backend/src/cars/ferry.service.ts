@@ -335,6 +335,11 @@ export class FerryService {
     at: string;
     by: string | null;
     resolved: boolean;
+    belowLastReturn?: boolean;
+    lastReturnKm?: number | null;
+    lastReturnDate?: string | null;
+    lastReturnSource?: string | null;
+    lastReturnRefId?: string | null;
   }>> {
     try {
       const rows = await this.prisma.auditLog.findMany({
@@ -348,7 +353,11 @@ export class FerryService {
         select: { id: true, username: true, createdAt: true, newValue: true },
       });
       return rows.map((r) => {
-        const v = (r.newValue ?? {}) as { stage?: unknown; km?: unknown; reason?: unknown; photoName?: unknown };
+        const v = (r.newValue ?? {}) as {
+          stage?: unknown; km?: unknown; reason?: unknown; photoName?: unknown;
+          belowLastReturn?: unknown; lastReturnKm?: unknown; lastReturnDate?: unknown;
+          lastReturnSource?: unknown; lastReturnRefId?: unknown;
+        };
         const stage = typeof v.stage === 'string' ? v.stage : null;
         const km = typeof v.km === 'number' ? v.km : null;
         const at = r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt as unknown as string);
@@ -387,6 +396,15 @@ export class FerryService {
           at: at.toISOString(),
           by,
           resolved,
+          ...(v.belowLastReturn === true
+            ? {
+                belowLastReturn: true,
+                lastReturnKm: typeof v.lastReturnKm === 'number' ? v.lastReturnKm : null,
+                lastReturnDate: typeof v.lastReturnDate === 'string' ? v.lastReturnDate : null,
+                lastReturnSource: typeof v.lastReturnSource === 'string' ? v.lastReturnSource : null,
+                lastReturnRefId: typeof v.lastReturnRefId === 'string' ? v.lastReturnRefId : null,
+              }
+            : {}),
         };
       });
     } catch {
@@ -611,7 +629,14 @@ export class FerryService {
           ' km on ' +
           last.at.toISOString().slice(0, 10) +
           ') — check the number, or correct that earlier entry first';
-        await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo);
+        await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo, {
+          belowLastReturn: true,
+          lastReturnKm: last.km,
+          lastReturnDate: last.at.toISOString().slice(0, 10),
+          lastReturnSource: last.source,
+          lastReturnRefId: last.refId,
+          vehicleNo: trip.vehicle.vehicleNo,
+        });
         throw new BadRequestException(reason);
       }
       if (last != null && km > last.km + MAX_TRIP_KM) {
@@ -1406,6 +1431,60 @@ export class FerryService {
     return this.getOne(trip.id);
   }
 
+  /**
+   * RC-9 one-click desk recovery: accept the driver's refused START reading
+   * when the earlier return is the mistake. Only bypasses the below-last-return
+   * guard; a note is mandatory and the decision is audited.
+   */
+  async overrideStart(tripId: string, input: { note: string }, actor: FerryActor) {
+    const note = (input.note ?? '').trim();
+    if (note.length < 2) throw new BadRequestException('An override needs a short note');
+    const trip = await this.findTrip(tripId);
+    if (trip.status === 'CANCELLED') throw new ConflictException('A cancelled ferry trip cannot be overridden');
+    if (trip.status !== 'OPEN') throw new ConflictException('Only an open ferry trip departure reading can be overridden');
+    if (trip.rejectedOdoStage !== 'START' || trip.rejectedOdoKm == null) {
+      throw new BadRequestException('This trip has no refused departure reading to override');
+    }
+    if (trip.rejectedOdoResolvedAt) throw new ConflictException('This refused reading is already resolved');
+    if (!/below the last recorded return/i.test(trip.rejectedOdoReason ?? '')) {
+      throw new BadRequestException('Only a below-last-return refusal can be overridden here');
+    }
+    const km = trip.rejectedOdoKm;
+    if (trip.endOdoKm != null && km > trip.endOdoKm) {
+      throw new BadRequestException('Departure reading cannot be above the return reading already recorded');
+    }
+    const photo = trip.startOdoPhoto ?? trip.rejectedOdoPhoto ?? null;
+    const now = new Date();
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: {
+        startOdoKm: km,
+        startOdoPhoto: photo,
+        startOdoAt: trip.startOdoAt ?? now,
+        lastActivityAt: now,
+        rejectedOdoResolvedAt: now,
+        rejectedNudgeAt: null,
+        correctedById: actor.userId ?? null,
+        correctedAt: now,
+      },
+    });
+    await this.recomputeMileage(trip.vehicleId);
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_START_OVERRIDE',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { startOdoKm: trip.startOdoKm, rejectedOdoKm: trip.rejectedOdoKm, rejectedReason: trip.rejectedOdoReason },
+      newValue: { startOdoKm: km, startOdoPhoto: photo, note, belowLastReturn: true, photo: !!photo },
+    });
+    await this.notifyDriver(
+      trip.driverId,
+      `✅ Administration က သင့် စထွက် odometer ဂဏန်း ${km.toLocaleString()} km ကို မှတ်တမ်းတင်လိုက်ပါပြီ — ${note}`,
+    );
+    return this.getOne(trip.id);
+  }
+
   // ---------- §13 auto-release / complete missing end ----------
 
   /**
@@ -1676,7 +1755,22 @@ export class FerryService {
    * so the trip panel shows what the driver sent and why it was not used. The
    * row itself is otherwise untouched: no photo is written and no mileage moves.
    */
-  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
+  private async recordRejected(
+    tripId: string,
+    stage: FerryStage,
+    km: number,
+    reason: string,
+    actor: FerryActor,
+    photo?: { buffer: Buffer; size?: number },
+    meta?: {
+      belowLastReturn?: boolean;
+      lastReturnKm?: number;
+      lastReturnDate?: string;
+      lastReturnSource?: string;
+      lastReturnRefId?: string | null;
+      vehicleNo?: string;
+    },
+  ) {
     const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? await this.capture.storeRejectedPhoto('ferry', photo) : null;
     await this.prisma.ferryTrip
       .update({
@@ -1701,9 +1795,42 @@ export class FerryService {
         action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
         module: 'CARS',
         recordId: tripId,
-        newValue: { stage, km, reason, ...(rejectedPhoto ? { photo: true, photoName: rejectedPhoto } : {}) },
+        newValue: { stage, km, reason, ...(meta ?? {}), ...(rejectedPhoto ? { photo: true, photoName: rejectedPhoto } : {}) },
       })
       .catch(() => undefined);
+    if (meta?.belowLastReturn) {
+      await this.alertAdminsBelowReturn(tripId, stage, km, reason, meta).catch(() => undefined);
+    }
+  }
+
+  /** RC-9: one in-app + Telegram alert to Administration when a START is refused for being below the last return. */
+  private async alertAdminsBelowReturn(
+    tripId: string,
+    stage: FerryStage,
+    km: number,
+    reason: string,
+    meta: { lastReturnKm?: number; lastReturnDate?: string; vehicleNo?: string },
+  ) {
+    if (!this.notifications || !this.permissions || typeof this.permissions.usersWithPermissions !== 'function') return;
+    const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']).catch(() => [] as string[]);
+    if (!adminIds.length) return;
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id: tripId },
+      select: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+    }).catch(() => null);
+    const vehicleNo = meta.vehicleNo ?? trip?.vehicle?.vehicleNo ?? '-';
+    const driver = trip?.driver?.name ?? 'Driver';
+    const title = `Odometer refused — ferry ${stage} ${km.toLocaleString()} km is below last return (${vehicleNo})`;
+    const body =
+      `${driver} · ${vehicleNo}: ${reason}. ` +
+      `Last return: ${meta.lastReturnKm != null ? meta.lastReturnKm.toLocaleString() + ' km' : '-'} on ${meta.lastReturnDate ?? '-'}. ` +
+      'Open the trip to correct the earlier return or override this reading. The driver can send a corrected number at any time.';
+    await this.notifications.notifyMany(adminIds, {
+      type: 'FERRY_START_STALLED',
+      title,
+      body,
+      link: `/fleet?tab=ferry&openTrip=${tripId}`,
+    }).catch(() => undefined);
   }
 
   /** A photo-only arrival the same-photo guard refused: no number was sent, so
@@ -1804,9 +1931,9 @@ export class FerryService {
   }
 
   /** The newest reading the car already had before `before` (default: any time) — one rule for both flows (R26, B-C6). */
-  private async lastReading(vehicleId: string, excludeTripId?: string, before?: Date): Promise<{ km: number; at: Date } | null> {
+  private async lastReading(vehicleId: string, excludeTripId?: string, before?: Date): Promise<{ km: number; at: Date; source?: string; refId?: string | null } | null> {
     const reading = await lastVehicleReading(this.prisma, vehicleId, { excludeTripId, before });
-    return reading ? { km: reading.km, at: reading.at ?? new Date(0) } : null;
+    return reading ? { km: reading.km, at: reading.at ?? new Date(0), source: reading.source, refId: reading.refId } : null;
   }
 
   /**

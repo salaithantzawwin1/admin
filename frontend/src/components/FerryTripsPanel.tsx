@@ -49,6 +49,11 @@ interface FerryTrip {
     at: string;
     by: string | null;
     resolved: boolean;
+    belowLastReturn?: boolean;
+    lastReturnKm?: number | null;
+    lastReturnDate?: string | null;
+    lastReturnSource?: string | null;
+    lastReturnRefId?: string | null;
   }>;
   rejectedByAt?: string | null;
   driver?: { id: string; name: string } | null;
@@ -261,7 +266,7 @@ export function FerryTripsPanel({
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | 'manual' | 'complete' | null>(null);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | 'manual' | 'complete' | 'override' | null>(null);
   const [searchParams] = useSearchParams();
   const [autoOnly, setAutoOnly] = useState(() => searchParams.get('autoReleased') === '1');
   const [cStartKm, setCStartKm] = useState('');
@@ -334,6 +339,8 @@ export function FerryTripsPanel({
   // the panel on the auto-released filter.
   useEffect(() => {
     if (searchParams.get('autoReleased') === '1') { setAutoOnly(true); setStatus(''); }
+    const openTrip = searchParams.get('openTrip');
+    if (openTrip) setOpenId(openTrip);
   }, [searchParams]);
 
   useEffect(() => {
@@ -472,6 +479,15 @@ export function FerryTripsPanel({
     } finally {
       setPhotoBusy(false);
     }
+  };
+
+  /** RC-9: accept the refused departure reading when the earlier return is wrong. */
+  const saveOverrideStart = async (note: string) => {
+    if (!opened) return;
+    const saved = await api<FerryTrip>(`/cars/ferry/${opened.id}/override-start`, { method: 'POST', body: { note } });
+    toast('Departure reading accepted — override recorded in the audit trail');
+    setDialog(null);
+    replaceTrip(saved);
   };
 
   const endTrip = async (note: string) => {
@@ -885,6 +901,27 @@ export function FerryTripsPanel({
                     : fmtDateTime(h.at)}
                   {entryResolved && !hist && trip.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(trip.rejectedOdoResolvedAt)}`}
                 </div>
+                {h.belowLastReturn && h.lastReturnKm != null && (
+                  <div className="mt-1 text-xs">
+                    Last return: <b>{h.lastReturnKm.toLocaleString()} km</b>
+                    {h.lastReturnDate ? ` on ${h.lastReturnDate}` : ''}
+                    {h.lastReturnSource === 'ferry' && h.lastReturnRefId ? (
+                      <>
+                        {' · '}
+                        <a className="underline" href={`/fleet?tab=ferry&openTrip=${h.lastReturnRefId}`}>Open earlier ferry trip</a>
+                      </>
+                    ) : h.lastReturnSource === 'assignment' && h.lastReturnRefId ? (
+                      <span> · earlier car trip (correct it from Car Requests)</span>
+                    ) : null}
+                  </div>
+                )}
+                {!entryResolved && h.stage === 'START' && h.belowLastReturn && trip.status === 'OPEN' && (
+                  <div className="mt-2">
+                    <Button variant="ghost" onClick={() => setDialog('override')}>
+                      Approve this reading (override)
+                    </Button>
+                  </div>
+                )}
               </div>
                   );
                 })}
@@ -1023,6 +1060,19 @@ export function FerryTripsPanel({
             <p className="text-[11px] text-gray-400">This trip was closed without a return reading — enter the return km here.</p>
           )}
         </ConfirmDialog>
+      )}
+
+      {dialog === 'override' && opened && (
+        <ConfirmDialog
+          title="Approve the refused departure reading?"
+          description={`Accept ${opened.rejectedOdoKm != null ? opened.rejectedOdoKm.toLocaleString() + ' km' : 'the refused reading'} even though it is below the last recorded return. A note is required; the override is audited and the driver is told. Use this when the earlier return was the mistake and the driver's reading is right.`}
+          confirmLabel="Approve reading"
+          withNote
+          noteRequired
+          notePlaceholder="Why this reading is accepted (required — goes into the audit trail)"
+          onConfirm={saveOverrideStart}
+          onClose={() => setDialog(null)}
+        />
       )}
 
       {dialog === 'photo' && opened && (

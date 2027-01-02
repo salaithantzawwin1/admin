@@ -92,6 +92,18 @@ export class ClearPendingOdometerDto {
   comment!: string;
 }
 
+/** RC-9: accept a refused departure reading (below-last-return) — note required. */
+export class OverrideOdometerDto {
+  @IsOptional()
+  @IsString()
+  stage?: string;
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(2)
+  @MaxLength(300)
+  note!: string;
+}
+
 /** Administration close of an overdue ride: the return km is required, a reason
  *  only when the number is an estimate (OVERDUE_RETURN_GUARD_PLAN.md, Step 5). */
 class CloseTripDto {
@@ -265,6 +277,17 @@ export class CarsController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.cars.captureOdometer(assignmentId, body, file, this.actor(req));
+  }
+
+  /** RC-9: override a refused below-last-return departure reading (note required, audited). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('assignments/:assignmentId/odometer/override')
+  overrideOdometer(
+    @Req() req,
+    @Param('assignmentId') assignmentId: string,
+    @Body() dto: OverrideOdometerDto,
+  ) {
+    return this.cars.overrideOdometer(assignmentId, dto, this.actor(req));
   }
 
   /** Clear a driver's pending READY capture after admin confirms the car did not leave. */

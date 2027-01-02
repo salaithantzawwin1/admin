@@ -54,6 +54,10 @@ class FerryCancelDto {
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
 }
 
+class FerryOverrideStartDto {
+  @IsString() @MinLength(2) @MaxLength(300) note!: string;
+}
+
 class FerryCompleteDto {
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
   @Transform(({ value }) => toKmNumber(value))
@@ -176,6 +180,13 @@ export class FerryController {
   ) {
     const photo = file?.buffer?.length ? { buffer: file.buffer, size: file.size } : undefined;
     return this.ferry.correct(id, { ...dto, photo, endOdoPhoto: dto.endOdoPhoto }, this.actor(req));
+  }
+
+  /** RC-9: accept the refused START reading when the earlier return is wrong. Note required. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Post(':id/override-start')
+  overrideStart(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryOverrideStartDto) {
+    return this.ferry.overrideStart(id, dto, this.actor(req));
   }
 
   /** A mis-started / duplicated trip is cancelled, never deleted (D5, P5.3). */

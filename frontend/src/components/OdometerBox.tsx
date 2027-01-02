@@ -200,6 +200,7 @@ export function OdometerBox({
   canAssign = false,
   requestId,
   onSaved,
+  belowReturnRejection,
 }: {
   assignment?: OdometerAssignment | null;
   canManage: boolean;
@@ -207,8 +208,11 @@ export function OdometerBox({
   canAssign?: boolean;
   requestId?: string;
   onSaved?: () => void;
+  /** RC-9: latest refused departure reading below the car's last return */
+  belowReturnRejection?: { km: number; reason?: string | null } | null;
 }) {
   const [stage, setStage] = useState<Stage | null>(null);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const [km, setKm] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -273,6 +277,20 @@ export function OdometerBox({
     }
   };
 
+  const overrideReading = async (note: string) => {
+    const res = await api<{ usageKm?: number | null }>(`/cars/assignments/${assignment.id}/odometer/override`, {
+      method: 'POST',
+      body: { stage: 'READY', note },
+    });
+    setOverrideOpen(false);
+    toast(
+      res?.usageKm != null
+        ? `Departure reading accepted — override recorded (${Number(res.usageKm).toLocaleString()} km used)`
+        : 'Departure reading accepted — override recorded in the audit trail',
+    );
+    onSaved?.();
+  };
+
   return (
     <div className="mt-2 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-600">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -293,6 +311,16 @@ export function OdometerBox({
             </button>
           )}
         </span>
+        {start == null && canManage && belowReturnRejection && (
+          <button
+            type="button"
+            className="text-amber-700 hover:underline font-medium"
+            onClick={() => setOverrideOpen(true)}
+            title={belowReturnRejection.reason ?? undefined}
+          >
+            Approve refused reading ({belowReturnRejection.km.toLocaleString()} km below last return)
+          </button>
+        )}
         {assignment.pendingOdoStage === 'READY' && !assignment.pendingOdoPhoto && (
           <span className="flex items-center gap-1 text-amber-700">
             🚦 Driver tapped Ready — waiting for odometer photo/number
@@ -335,6 +363,19 @@ export function OdometerBox({
           </span>
         )}
       </div>
+
+      {overrideOpen && belowReturnRejection && (
+        <ConfirmDialog
+          title="Approve the refused departure reading?"
+          description={`Accept ${belowReturnRejection.km.toLocaleString()} km even though it is below the last recorded return. A note is required; the override is audited and the driver is told.`}
+          confirmLabel="Approve reading"
+          withNote
+          noteRequired
+          notePlaceholder="Why this reading is accepted (required — goes into the audit trail)"
+          onConfirm={overrideReading}
+          onClose={() => setOverrideOpen(false)}
+        />
+      )}
 
       {stage && (
         <Modal title={`${STAGE_LABEL[stage]} — odometer`} onClose={() => setStage(null)}>

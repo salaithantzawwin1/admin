@@ -7,6 +7,9 @@
 export interface VehicleReading {
   km: number;
   at: Date | null;
+  /** where this reading lives — lets a desk recovery open the earlier trip */
+  source?: 'assignment' | 'ferry' | 'car_trip';
+  refId?: string | null;
 }
 
 export async function lastVehicleReading(
@@ -30,7 +33,7 @@ export async function lastVehicleReading(
           : {}),
       },
       orderBy: { endOdoAt: 'desc' },
-      select: { endOdoKm: true, endOdoAt: true },
+      select: { id: true, endOdoKm: true, endOdoAt: true },
     }),
     query(prisma.ferryTrip, {
       where: {
@@ -41,7 +44,7 @@ export async function lastVehicleReading(
         ...(before ? { endedAt: { lt: before } } : {}),
       },
       orderBy: { endedAt: 'desc' },
-      select: { endOdoKm: true, endedAt: true },
+      select: { id: true, endOdoKm: true, endedAt: true },
     }),
     query(prisma.carTrip, {
       where: {
@@ -52,14 +55,14 @@ export async function lastVehicleReading(
           : {}),
       },
       orderBy: { completedAt: 'desc' },
-      select: { endMileage: true, completedAt: true, startedAt: true },
+      select: { id: true, endMileage: true, completedAt: true, startedAt: true },
     }),
   ]);
   const rows: VehicleReading[] = [];
-  if (assignment?.endOdoKm != null) rows.push({ km: assignment.endOdoKm, at: assignment.endOdoAt ?? null });
-  if (ferry?.endOdoKm != null) rows.push({ km: ferry.endOdoKm, at: ferry.endedAt ?? null });
+  if (assignment?.endOdoKm != null) rows.push({ km: assignment.endOdoKm, at: assignment.endOdoAt ?? null, source: 'assignment', refId: assignment.id ?? null });
+  if (ferry?.endOdoKm != null) rows.push({ km: ferry.endOdoKm, at: ferry.endedAt ?? null, source: 'ferry', refId: ferry.id ?? null });
   if (carTrip?.endMileage != null) {
-    rows.push({ km: carTrip.endMileage, at: carTrip.completedAt ?? carTrip.startedAt ?? null });
+    rows.push({ km: carTrip.endMileage, at: carTrip.completedAt ?? carTrip.startedAt ?? null, source: 'car_trip', refId: carTrip.id ?? null });
   }
   if (!rows.length) return null;
   return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0))[0];
