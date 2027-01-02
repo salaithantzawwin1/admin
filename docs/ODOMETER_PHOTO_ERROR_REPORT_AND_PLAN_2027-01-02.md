@@ -596,6 +596,14 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - No migration was added; only backend code (plus docs) changed. No real Telegram network E2E was run on production; flows were verified on testing `:8030` with `TG_DRY_RUN=1` (sections 3.1.21, 3.1.22). Production data was not changed by this deploy.
 - Rollback: restore backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `8591dfd` is the recorded rollback target.
 
+### 3.1.24 Back at Office button on the Car tap-Back prompt — 2027-01-02 (commit `8f879df`; testing `:8030` only)
+
+- Requested by product with a screenshot of `CAR-202701-0008`: when the driver sends the odometer photo + number before tapping Back, the `carBackTapFirst` prompt should carry a Back at Office button for that trip, so the driver can tap it right there.
+- Fix (`8f879df`, `backend/src/telegram/telegram.service.ts`): `sendAutoBlockedReply()` sends the `BACK_TAP_FIRST` prompt with an inline keyboard row `[{ text: btnBackAtOffice, callback_data: "backtap:<assignmentId>" }]`. `handleCallback()` treats `backtap:` as `returned:` after the driver-binding check, and skips the stale-card guard for it because the prompt is a separate message from the assignment card. The prompt stays tracked as `TRANSIENT` and is still cleaned when the leg saves.
+- Unit test (`backend/test/driver-leg-card-clean-flow.test.ts`, **34 passed / 0 failed**): the reused-photo test now checks the prompt button payload and taps `backtap:<assignmentId>` on the prompt message (not the assignment card) to open the confirm card. Related suites green: `telegram-odo-auto-accept` 17/17, `ferry-telegram-flow` 50/50, `odometer-pending-hardening` 13/13, `telegram-odo-reject-templates` 11/11. `tsc --noEmit`: only the 6 pre-existing `manual.service.ts` errors.
+- Testing deploy: build `8f879df` live on `:8030`, all gates passed. Focused E2E (`verify-car-reject-below-e2e.js`, `TG_DRY_RUN=1`): new check for the prompt button and the Back flow starts from tapping the prompt button — **38/38 passed**, cleanup OK (deltas 0, activeLive 0).
+- Limitation: `TG_DRY_RUN=1` (Bot API stub), no real Telegram send. Real Telegram button display and tap should be checked by the driver on the testing bot. Production `:80` was not touched and stays at build `e25614d`. Commit `8f879df` and this docs commit are on `/opt/admin` `main`, not pushed to origin yet.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
