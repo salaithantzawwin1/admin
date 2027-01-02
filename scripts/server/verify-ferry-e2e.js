@@ -71,9 +71,14 @@ const ok = (name, cond, extra) => {
 
   /** what the bot would have sent to the chat */
   const said = [];
+  let fakeMsgId = 900000;
   tg.sendRaw = async (chat, text) => {
     said.push({ chat, text });
     return true;
+  };
+  tg.sendRawReturningId = async (chat, text) => {
+    said.push({ chat, text });
+    return ++fakeMsgId;
   };
   const lastSay = (chat) => [...said].reverse().find((m) => m.chat === chat)?.text ?? '';
 
