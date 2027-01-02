@@ -553,6 +553,15 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - Focused E2E (`verify-car-reject-below-e2e.js`, updated in `5fefe93`): the End retry section no longer re-taps Back; it sends the corrected photo+caption while `endDate` is still in the future and checks no false “no live trip” reply — **32/32 passed**, cleanup OK. Re-run of `verify-car-confirm-below-e2e.js`: **27/27 passed**, cleanup OK.
 - Limitation: same as sections 3.1.16/3.1.18 — `TG_DRY_RUN=1` used because the shared test chat is bound to real driver testing; no real Telegram network send. Existing testing trip `CAR-202701-0005` data was not changed; the fix was verified with temporary fixtures only. Production `:80` was not touched (still `56d411a`).
 
+### 3.1.20 Production deploy of Car confirm-below-photo and End reject retry fixes — 2027-01-02 (checkout/build `8591dfd`; rollback target `56d411a`)
+
+- Pre-deploy backups: `backups/ams-prod_2027-01-02_140351.sql.gz` (128 tables, 1.4M) and `backups/ams-uploads_2027-01-02_140351.tgz` (435 files, 59M), both OK.
+- Deploy command: `ROLLBACK_COMMIT=56d411a NO_PULL=1 bash scripts/server/deploy-prod.sh` (exit 0, log `/tmp/deploy-prod-car-confirm-retry.log`). Previous production build stamp: `56d411a`; rollback target `56d411a` (`56d411adb5f318fcd1283b04bc34add7036abec6`). New build stamp: `8591dfd` (contains confirm fix `b54d6f7`, confirm E2E `29f581b`, End retry fix `5fefe93`, docs `8591dfd`).
+- Gates passed: night-clock test gate at 03:00 Yangon 173/173 suites passed plus phase1-leg-sync 8 passed; uploads volume guard OK; build provenance OK for backend and frontend (`8591dfd`); odoStatus active-leg parity PASS; SSE auth gate PASS.
+- Post-deploy check: `/api/build` returns `backend: 8591dfd`, `env: production`; health `db: up`, `uploads: ok` (435 files, mounted, writable); production UI `:80` HTTP 200.
+- No migration was added by this change; only backend code changed. No real Telegram network E2E was run on production; the flows were verified on testing `:8030` with `TG_DRY_RUN=1` (sections 3.1.18, 3.1.19). Production data was not changed by this deploy.
+- Rollback: restore the backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `56d411a` is the recorded rollback target.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
