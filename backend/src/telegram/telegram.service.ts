@@ -270,11 +270,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ferryRef?: {
     handleCommand(chatId: string): Promise<boolean>;
     handleCallback(data: string, chatId: string): Promise<boolean>;
-    handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean>;
-    handleText(chatId: string, text: string): Promise<boolean>;
+    handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null, messageId?: number): Promise<boolean>;
+    handleText(chatId: string, text: string, messageId?: number): Promise<boolean>;
     handleCancel(chatId: string): Promise<boolean>;
     hasOpenTrip(chatId: string): Promise<boolean>;
-    handleLatePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean>;
+    handleLatePhoto(chatId: string, photo: { buffer: Buffer; size: number }, messageId?: number): Promise<boolean>;
     hasLatePhoto(chatId: string): Promise<boolean>;
   };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
@@ -918,7 +918,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // W3: last owner for a photo with no live car/ferry capture/draft — a
       // late return dashboard photo after a number-first ferry close. It never
       // re-arms a closed car trip.
-      const lateFerry = await this.handleLateFerryPhoto(chatId, u.message.photo, rec?.id).catch((err) => {
+      const lateFerry = await this.handleLateFerryPhoto(chatId, u.message.photo, rec?.id, u.message.message_id).catch((err) => {
         this.logger.warn(`late ferry photo failed: ${(err as Error).message}`);
         return false;
       });
@@ -940,7 +940,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     // 🚐 a bare number or /cancel for the driver's open ferry trip
     if ((bareNumber || text === '/cancel') && this.ferryRef) {
-      const handled = await this.ferryRef.handleText(chatId, text).catch(() => false);
+      const handled = await this.ferryRef.handleText(chatId, text, u.message?.message_id).catch(() => false);
       if (handled) {
         await this.markInbound(rec?.id, 'ODOMETER');
         await this.consumeFerryInbound(rec?.id);
@@ -3731,7 +3731,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (check.stale) {
         await this.discardPendingOdo(pending.assignmentId).catch(() => this.clearPending(pending.assignmentId));
         if (this.ferryRef && (await this.ferryRef.hasOpenTrip(chatId).catch(() => false))) {
-          if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId)) return true;
+          if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId, messageId)) return true;
         }
         await this.markInbound(inboundId, 'ODOMETER');
         await this.call('sendMessage', {
@@ -3743,7 +3743,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.clearPending(pending.assignmentId);
     }
     if (this.ferryRef && (await this.ferryRef.hasOpenTrip(chatId).catch(() => false))) {
-      if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId)) return true;
+      if (await this.handleOpenFerryPhoto(chatId, photos, captionKm, inboundId, messageId)) return true;
     }
     return false;
   }
@@ -3757,6 +3757,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     photos: { file_id: string; file_size?: number }[],
     captionKm: number | null,
     inboundId?: string | null,
+    messageId?: number,
   ): Promise<boolean> {
     if (!this.ferryRef) return false;
     const hasTrip = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
@@ -3765,7 +3766,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
     if (!photo) return false;
     const handled = await this.ferryRef
-      .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
+      .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm, messageId)
       .catch(() => false);
     if (handled) {
       await this.markInbound(inboundId, 'ODOMETER');
@@ -3783,6 +3784,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     chatId: string,
     photos: { file_id: string; file_size?: number }[],
     inboundId?: string | null,
+    messageId?: number,
   ): Promise<boolean> {
     if (!this.ferryRef?.handleLatePhoto) return false;
     // A live car trip owns the driver's dashboard photo (for example a photo sent
@@ -3802,7 +3804,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
     if (!photo) return false;
     const handled = await this.ferryRef
-      .handleLatePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length })
+      .handleLatePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, messageId)
       .catch(() => false);
     if (handled) {
       await this.markInbound(inboundId, 'ODOMETER');

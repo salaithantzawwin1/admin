@@ -12,6 +12,7 @@ import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KE
 import { SAME_PHOTO_REASON } from './odometer-capture.service';
 import { driverHasOpenReturnLeg, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { driverFerryReason, driverOdoRejectReason } from '../settings/driver-error-messages';
+import { cleanupDriverMessages, type DriverMessageCleanupOutcome } from '../telegram/driver-message-cleanup';
 
 /**
  * `/ferry` in Telegram — the driver's start leg (docs/FERRY_TRIP_PLAN.md §12 P3).
@@ -70,11 +71,11 @@ export class FerryTelegramService {
     this.telegram.ferryRef = {
       handleCommand: (chatId) => this.handleCommand(chatId),
       handleCallback: (data, chatId) => this.handleCallback(data, chatId),
-      handlePhoto: (chatId, photo, captionKm) => this.handlePhoto(chatId, photo, captionKm),
-      handleText: (chatId, text) => this.handleText(chatId, text),
+      handlePhoto: (chatId, photo, captionKm, messageId) => this.handlePhoto(chatId, photo, captionKm, messageId),
+      handleText: (chatId, text, messageId) => this.handleText(chatId, text, messageId),
       handleCancel: (chatId) => this.handleCancel(chatId),
       hasOpenTrip: (chatId) => this.hasOpenTrip(chatId),
-      handleLatePhoto: (chatId, photo) => this.handleLatePhoto(chatId, photo),
+      handleLatePhoto: (chatId, photo, messageId) => this.handleLatePhoto(chatId, photo, messageId),
       hasLatePhoto: (chatId) => this.hasLatePhoto(chatId),
     };
   }
@@ -117,7 +118,7 @@ export class FerryTelegramService {
       await this.say(chatId, (await this.tpl()).ferryNoCars);
       return true;
     }
-    await this.telegram.sendRaw(chatId, (await this.tpl()).ferryPickCar, {
+    await this.sendTracked(chatId, (await this.tpl()).ferryPickCar, {
       reply_markup: {
         inline_keyboard: cars.map((c) => [
           {
@@ -193,7 +194,7 @@ export class FerryTelegramService {
    * `captionKm` is a kilo typed as the photo's caption — Telegram delivers the two
    * together, so taking only the photo made the driver retype a number he already sent.
    */
-  async handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean> {
+  async handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null, messageId?: number): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
@@ -208,6 +209,7 @@ export class FerryTelegramService {
     // number arriving, so it must be recorded, not answered (audit P2-2).
     const endComplete = startDone && !!trip.endOdoPhoto && trip.endOdoKm != null;
     if (endComplete) return false;
+    await this.trackInput(chatId, messageId);
     const waitingNumber = startDone ? !!trip.endOdoPhoto : !!trip.startOdoPhoto;
     if (waitingNumber && captionKm == null) {
       if (startDone) await this.sayReturnNumber(chatId, trip.vehicle.vehicleNo);
@@ -243,10 +245,10 @@ export class FerryTelegramService {
   }
 
   /** A bare number for whichever leg is waiting for one (number-first is fine on both). */
-  async handleText(chatId: string, text: string): Promise<boolean> {
+  async handleText(chatId: string, text: string, messageId?: number): Promise<boolean> {
     // P3-5: `/cancel` on a completed start explains the return leg instead of
     // dropping its readings; the 12 h card's ✖️ stays a deliberate cancel
-    if (text === '/cancel') return this.handleCancel(chatId, { explainAfterStart: true });
+    if (text === '/cancel') return this.handleCancel(chatId, { explainAfterStart: true, messageId });
     const digits = text.replace(/[,\s]/g, '');
     if (!/^\d{1,7}$/.test(digits)) return false;
 
@@ -260,6 +262,7 @@ export class FerryTelegramService {
       return false;
     }
 
+    await this.trackInput(chatId, messageId);
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
     // START leg: a number already on the row means the photo is still missing.
     // The END leg is different now: a typed return number closes the trip by
@@ -328,7 +331,7 @@ export class FerryTelegramService {
   }
 
   /** `/cancel` — the driver clears his own mis-start; the row stays as evidence. */
-  async handleCancel(chatId: string, opts: { explainAfterStart?: boolean } = {}): Promise<boolean> {
+  async handleCancel(chatId: string, opts: { explainAfterStart?: boolean; messageId?: number } = {}): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
@@ -343,7 +346,9 @@ export class FerryTelegramService {
       await this.say(chatId, (await this.tpl()).ferryCancelAfterStart);
       return true;
     }
+    await this.trackInput(chatId, opts.messageId);
     await this.ferry.cancelForDriver(trip.id, driver.id, DRIVER_ACTOR);
+    await this.cleanupFerryChat(chatId);
     await this.say(chatId, fillTemplate((await this.tpl()).ferryCancelled, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo) }));
     return true;
   }
@@ -366,6 +371,7 @@ export class FerryTelegramService {
   async handleLatePhoto(
     chatId: string,
     photo: { buffer: Buffer; size: number },
+    messageId?: number,
   ): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
@@ -373,9 +379,11 @@ export class FerryTelegramService {
       // §13 follow-up: a return photo after auto-release is not attached to the
       // cancelled trip; the driver gets the editable reply instead.
       if (await this.autoReleasedFollowUp(chatId, driver.id)) return true;
+      await this.trackInput(chatId, messageId);
       const res = await this.ferry.attachLateEndPhoto(driver.id, photo, DRIVER_ACTOR);
       const tp = await this.tpl();
       if (res.state === 'READY') {
+        await this.cleanupFerryChat(chatId);
         await this.say(
           chatId,
           fillTemplate(tp.ferryLatePhotoAttached, {
@@ -540,7 +548,7 @@ export class FerryTelegramService {
     lines.push(
       fillTemplate(!trip.endOdoPhoto ? tpl.ferryAskReturnPhoto : tpl.ferryAskReturnNumber, { vehicleNo }),
     );
-    await this.telegram.sendRaw(
+    await this.sendTracked(
       chatId,
       lines.join('\n'),
       long
@@ -569,6 +577,7 @@ export class FerryTelegramService {
       const samePhoto = trip.rejectedOdoStage === 'END' && trip.rejectedOdoReason === SAME_PHOTO_REASON;
       parts.push(samePhoto ? tpl.ferryReturnPhotoSamePhoto : tpl.ferryReturnPhotoMissing);
     }
+    await this.cleanupFerryChat(chatId);
     await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
 
@@ -583,6 +592,7 @@ export class FerryTelegramService {
     });
     if (!trip) return;
     const km = (trip.startOdoKm ?? 0).toLocaleString();
+    await this.cleanupFerryChat(chatId);
     await this.say(
       chatId,
       fillTemplate((await this.tpl()).ferryStartDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), km }),
@@ -628,7 +638,99 @@ export class FerryTelegramService {
       .catch((err) => this.logger.warn(`ferry start notification failed: ${(err as Error).message}`));
   }
 
-  private async say(chatId: string, text: string) {
-    await this.telegram.sendRaw(chatId, text).catch((err) => this.logger.warn(`ferry message failed: ${(err as Error).message}`));
+  private async say(chatId: string, text: string): Promise<number | undefined> {
+    return this.sendTracked(chatId, text);
+  }
+
+  /** Send a ferry bot message and remember its id so it can be cleaned at leg completion. */
+  private async sendTracked(chatId: string, text: string, extra: Record<string, unknown> = {}): Promise<number | undefined> {
+    let id: number | undefined;
+    try {
+      const t: any = this.telegram as any;
+      if (typeof t.sendRawReturningId === 'function') {
+        id = await t.sendRawReturningId(chatId, text, extra);
+        if (!id) return undefined;
+      } else {
+        await t.sendRaw(chatId, text, extra);
+        return undefined;
+      }
+    } catch (err) {
+      this.logger.warn(`ferry message failed: ${(err as Error).message}`);
+      return undefined;
+    }
+    await this.trackMessage(chatId, id, 'BOT', 'BOT');
+    return id;
+  }
+
+  /** Remember a driver photo/number message so completion can remove it. */
+  private async trackInput(chatId: string, messageId?: number): Promise<void> {
+    if (messageId == null) return;
+    await this.trackMessage(chatId, messageId, 'INPUT', 'USER');
+  }
+
+  private async trackMessage(
+    chatId: string,
+    messageId: number | undefined,
+    role: 'BOT' | 'INPUT',
+    kind: 'BOT' | 'USER',
+  ): Promise<void> {
+    const id = Number(messageId);
+    if (!Number.isFinite(id) || id <= 0) return;
+    try {
+      const db = (this.prisma as any).ferryDriverMessage;
+      if (typeof db?.upsert !== 'function') return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId: id, role } },
+        update: { kind, state: 'PENDING', cleanupStatus: null, lastError: null },
+        create: { chatId, messageId: id, role, kind, state: 'PENDING' },
+      });
+    } catch (e) {
+      this.logger.warn(`ferry message track failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Remove/archive every tracked ferry message in this chat (bot prompts, refusals
+   * and the driver's number/photo messages). Telegram refuses deletes older than
+   * 48 h: old bot messages are edited to "—", old driver messages are left as-is.
+   * Stored odometer photos and audit rows are never touched here.
+   */
+  private async cleanupFerryChat(chatId: string): Promise<void> {
+    try {
+      const db = (this.prisma as any).ferryDriverMessage;
+      if (typeof db?.findMany !== 'function') return;
+      const rows: any[] = await db.findMany({ where: { chatId, cleanupStatus: null } });
+      if (!rows.length) return;
+      const t: any = this.telegram as any;
+      const api = typeof t.cleanupApi === 'function' ? await t.cleanupApi() : null;
+      if (!api) return;
+      const items = rows.map((r) => ({ messageId: Number(r.messageId), kind: r.kind === 'USER' ? 'USER' : 'BOT' }));
+      const outcomes: DriverMessageCleanupOutcome[] = await cleanupDriverMessages(api, chatId, items, {
+        maxAttempts: 2,
+        retryDelayMs: 250,
+      });
+      const byId = new Map(outcomes.map((o) => [o.messageId, o]));
+      const now = new Date();
+      for (const row of rows) {
+        const o = byId.get(Number(row.messageId));
+        if (!o) continue;
+        const status = o.status === 'FAILED' && o.retryable === false ? 'FAILED_PERMANENT' : o.status;
+        const gone = o.status === 'DELETED' || o.status === 'NOT_FOUND' || o.status === 'ARCHIVED';
+        await db
+          .update({
+            where: { id: row.id },
+            data: {
+              cleanupStatus: status,
+              cleanupAttemptedAt: now,
+              deletedAt: gone ? now : null,
+              lastError: o.error ?? null,
+            },
+          })
+          .catch(() => undefined);
+      }
+      this.logger.log(`ferry chat cleanup ${chatId}: ${rows.length} message(s)`);
+    } catch (e) {
+      this.logger.warn(`ferry chat cleanup failed: ${(e as Error).message}`);
+    }
   }
 }

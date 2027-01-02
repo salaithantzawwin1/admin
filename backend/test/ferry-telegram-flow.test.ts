@@ -56,6 +56,7 @@ function makeDb() {
     vehicles: [] as any[],
     trips: [] as any[],
     notifications: [] as any[],
+    ferryMessages: [] as any[],
     seq: 0,
   };
 
@@ -94,6 +95,29 @@ function makeDb() {
         if (where?.status && leg.status !== where.status) return null;
         if (where?.driverBackAtOfficeAt === null && leg.driverBackAtOfficeAt != null) return null;
         return leg;
+      },
+    },
+    ferryDriverMessage: {
+      findMany: async ({ where }: any) =>
+        db.ferryMessages.filter((m) => m.chatId === where.chatId && (where.cleanupStatus === null ? m.cleanupStatus == null : true)),
+      upsert: async ({ where, update, create }: any) => {
+        const key = where.chatId_messageId_role;
+        let row = db.ferryMessages.find(
+          (m) => m.chatId === key.chatId && m.messageId === key.messageId && m.role === key.role,
+        );
+        if (row) {
+          Object.assign(row, update);
+        } else {
+          row = { id: 'fdm-' + (db.ferryMessages.length + 1), createdAt: new Date(), updatedAt: new Date(), ...create };
+          db.ferryMessages.push(row);
+        }
+        return row;
+      },
+      update: async ({ where, data }: any) => {
+        const row = db.ferryMessages.find((m) => m.id === where.id);
+        if (!row) throw new Error('no ferry message row');
+        Object.assign(row, data);
+        return row;
       },
     },
     ferryTrip: {
@@ -222,11 +246,26 @@ function makeHarness(seed: (db: any) => void) {
   const ferry = makeFerry(db);
   const sent: any[] = [];
   const cleanup: string[] = [];
+  const cleanupCalls: any[] = [];
+  const ageLimited = new Set<number>();
+  let msgSeq = 0;
   const telegram: any = {
     ferryRef: null,
     sendRaw: async (chatId: string, text: string, extra: any = {}) => {
       sent.push({ chatId, text, extra });
       return true;
+    },
+    sendRawReturningId: async (chatId: string, text: string, extra: any = {}) => {
+      const messageId = ++msgSeq;
+      sent.push({ chatId, text, extra, messageId });
+      return messageId;
+    },
+    cleanupApi: async () => async (method: string, payload: any) => {
+      cleanupCalls.push({ method, ...payload });
+      if (method === 'deleteMessage' && ageLimited.has(Number(payload.message_id))) {
+        return { ok: false, description: "Bad Request: message can't be deleted for everyone" };
+      }
+      return { ok: true, result: true };
     },
     mirrorToUser: async () => undefined,
     discardDanglingCarPendingForDriver: async (driverId: string) => {
@@ -243,7 +282,7 @@ function makeHarness(seed: (db: any) => void) {
   const build = () => new FerryTelegramService(db.prisma, ferry, telegram, notifications, permissions);
   const bot = build();
   bot.wire();
-  return { db, ferry, telegram, notifications, bot, build, sent, cleanup, last: () => sent[sent.length - 1] };
+  return { db, ferry, telegram, notifications, bot, build, sent, cleanup, cleanupCalls, ageLimited, last: () => sent[sent.length - 1] };
 }
 
 async function main() {
@@ -1282,6 +1321,104 @@ async function main() {
     assert.strictEqual(await h.bot.hasLatePhoto(CHAT), true);
     h.db.trips[0].endedAt = new Date(Date.now() - 31 * 60_000);
     assert.strictEqual(await h.bot.hasLatePhoto(CHAT), false, 'expired window closes the document hint');
+  });
+
+  await test('cleanup: START/END delete driver inputs and bot prompts, keeping only the final END success', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT); // picker
+    const pickerId = h.last().messageId;
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT); // ask start photo
+    const askPhotoId = h.last().messageId;
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, null, 101);
+    const askNumberId = h.last().messageId;
+    await h.bot.handleText(CHAT, '45210', 102); // START completes
+    assert.strictEqual(h.db.trips[0].startOdoPhoto, '/uploads/ferry/trip-1-start.jpg', 'stored start photo kept');
+    assert.strictEqual(h.db.trips[0].startOdoKm, 45210);
+    assert.deepStrictEqual(
+      h.cleanupCalls.filter((c) => c.method === 'deleteMessage').map((c) => c.message_id),
+      [pickerId, askPhotoId, 101, askNumberId, 102],
+      'START completion deletes picker, prompts and driver photo/number',
+    );
+    const afterStart = h.db.ferryMessages.filter((m) => m.cleanupStatus == null);
+    assert.strictEqual(afterStart.length, 1, 'only the START success stays pending');
+    assert.strictEqual(afterStart[0].messageId, h.last().messageId);
+    assert.match(h.last().text, /မှတ်တမ်းတင်ပြီး/);
+
+    const callsBeforeEnd = h.cleanupCalls.length;
+    await h.bot.handleCommand(CHAT); // return card
+    const returnCardId = h.last().messageId;
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 45268, 103); // END completes
+    const endDeletes = h.cleanupCalls.slice(callsBeforeEnd).filter((c) => c.method === 'deleteMessage').map((c) => c.message_id);
+    assert.deepStrictEqual(endDeletes, [afterStart[0].messageId, returnCardId, 103], 'END deletes START success, return card and return photo');
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, '/uploads/ferry/trip-1-end.jpg', 'stored end photo kept');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
+    assert.strictEqual(h.db.trips[0].startOdoKm, 45210);
+    assert.strictEqual(h.db.trips[0].startOdoPhoto, '/uploads/ferry/trip-1-start.jpg');
+    const remaining = h.db.ferryMessages.filter((m) => m.cleanupStatus == null);
+    assert.strictEqual(remaining.length, 1, 'only the final success remains');
+    assert.strictEqual(remaining[0].messageId, h.last().messageId);
+    assert.strictEqual(remaining[0].role, 'BOT');
+    assert.match(h.last().text, /45,210 → 45,268 km/);
+    assert.ok(h.db.ferryMessages.filter((m) => m.cleanupStatus === 'DELETED').every((m) => m.deletedAt));
+  });
+
+  await test('cleanup: refusals and wrong photos are cleaned at START; old bot is archived and old driver message is left alone', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    const origStart = h.ferry.attachStart;
+    h.ferry.attachStart = async (tripId: string, input: any) => {
+      if (Number(input.km) === 4000) {
+        throw new Error('Departure reading (4,000 km) is below the last recorded return of 45,000 km (45,000 km on 2026-12-31)');
+      }
+      return origStart(tripId, input);
+    };
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    const pickerId = h.sent[0].messageId;
+    await h.bot.handleText(CHAT, '4000', 101); // refused reading
+    assert.match(h.last().text, /နောက်ဆုံး Odometer ဂဏန်းက 45,000/);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, null, 102); // start photo
+    assert.match(h.last().text, /ဂဏန်း/);
+    h.ageLimited.add(pickerId); // picker older than 48 h
+    h.ageLimited.add(102); // driver photo older than 48 h
+    h.ferry.attachStart = origStart;
+    await h.bot.handleText(CHAT, '45210', 103); // START completes
+    assert.ok(h.cleanupCalls.some((c) => c.method === 'editMessageText' && Number(c.message_id) === pickerId && c.text === '—'), 'old bot prompt archived to —');
+    assert.ok(!h.cleanupCalls.some((c) => c.method === 'editMessageText' && Number(c.message_id) === 102), 'old driver photo is never edited');
+    const archived = h.db.ferryMessages.find((m) => m.messageId === pickerId);
+    assert.strictEqual(archived.cleanupStatus, 'ARCHIVED');
+    const skipped = h.db.ferryMessages.find((m) => m.messageId === 102);
+    assert.strictEqual(skipped.cleanupStatus, 'SKIPPED_AGE');
+    const remaining = h.db.ferryMessages.filter((m) => m.cleanupStatus == null);
+    assert.strictEqual(remaining.length, 1, 'only the START success remains');
+    assert.strictEqual(remaining[0].messageId, h.last().messageId);
+    assert.strictEqual(h.db.trips[0].startOdoKm, 45210);
+  });
+
+  await test('cleanup: late return photo cleans the earlier success and leaves one attached confirmation', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    h.db.trips.push({
+      id: 'trip-late', driverId: 'drv-' + CHAT, vehicleId: 'veh-CAR-1', status: 'CLOSED',
+      startedAt: new Date(Date.now() - 3600_000), endedAt: new Date(Date.now() - 5 * 60_000),
+      startOdoKm: 45210, startOdoPhoto: '/uploads/ferry/trip-late-start.jpg',
+      endOdoKm: 45268, endOdoPhoto: null, adminStartAt: new Date(),
+    });
+    await h.bot.handleLatePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 201);
+    const deletes = h.cleanupCalls.filter((c) => c.method === 'deleteMessage').map((c) => c.message_id);
+    assert.deepStrictEqual(deletes, [201], 'late input photo deleted');
+    assert.strictEqual(h.db.trips[0].endOdoPhoto, '/uploads/ferry/trip-late-late.jpg', 'late photo stored');
+    assert.match(h.last().text, /ထည့်သွင်းပြီး/);
+    const remaining = h.db.ferryMessages.filter((m) => m.cleanupStatus == null);
+    assert.strictEqual(remaining.length, 1, 'only the attached confirmation remains');
+    assert.strictEqual(remaining[0].messageId, h.last().messageId);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
