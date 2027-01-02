@@ -415,6 +415,20 @@ async function main() {
     assert.ok(w.texts(CHAT).some((t) => /Depart/.test(t)), 'reply asks for Depart first');
   });
 
+  await test('window-over DEPART prompt: a photo without caption still asks for Depart', async () => {
+    const row = makeRow('r6', { status: 'IN_PROGRESS', endDate: new Date(now - HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - 3 * HOUR);
+    row.driverArrivedAt = new Date(now - 3 * HOUR);
+    row.departedAt = null;
+    const w = world([row], { stubGate: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-r6', undefined, { message_id: 95 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no capture armed before Depart');
+    assert.strictEqual(w.captures.length, 0, 'no odometer written before Depart');
+    assert.ok(w.texts(CHAT).some((t) => /Depart/.test(t)), 'photo alone still gets the Depart-first reply');
+  });
+
   await test('3B: no live trip / multiple live / shared multi / COMPLETED are never guessed', async () => {
     const done = makeRow('a6', { status: 'COMPLETED' });
     const wDone = world([done]);

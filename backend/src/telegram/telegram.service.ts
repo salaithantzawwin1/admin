@@ -889,11 +889,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // clear live trip. The photo still needs the odo:ok confirm before any write.
       const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
       if (auto && 'blocked' in auto) {
-        // A photo alone stays unowned for the live car capture (it is used when
-        // the driver taps Back/Ready). Only a photo+caption gets the tap-first
-        // prompt, so an old closed ferry trip is still never asked about it.
-        const silentPhoto =
-          captionKm == null && (auto.blocked === 'BACK_TAP_FIRST' || auto.blocked === 'DEPART_FIRST');
+        // Before Back, a photo alone stays unowned for the live car capture (it
+        // is used when the driver taps Back). Only a photo+caption gets the
+        // tap-Back prompt, so an old closed ferry trip is still never asked.
+        const silentPhoto = captionKm == null && auto.blocked === 'BACK_TAP_FIRST';
         if (!silentPhoto) {
           const tpl = await this.driverTemplates();
           const msg = this.autoBlockedMessage(tpl, auto);
