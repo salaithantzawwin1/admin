@@ -623,6 +623,15 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - No migration was added; only backend code (plus docs) changed. Production data was not changed. No real Telegram network E2E was run on production; flows were verified on testing `:8030` with `TG_DRY_RUN=1` (sections 3.1.24, 3.1.25).
 - Rollback: restore backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `e25614d` is the recorded rollback target.
 
+### 3.1.27 Ferry return-done message wording + bold Start/End and kilo numbers — 2027-01-02 (commit `a71de7d`; testing `:8030` and production `:80`)
+
+- Requested by product: change the Ferry return-done text to `✅ Vehicle {no} အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {no} Start X → End Y km ...`, bold the Start/End labels, and color the kilo numbers if possible; drop the second line `ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ`.
+- Fix (`a71de7d`, `backend/src/settings/driver-templates.ts`, `backend/src/cars/ferry-telegram.service.ts`): new default `✅ Vehicle {vehicleNo} အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} <b>Start</b> <b>{from}</b> → <b>End</b> <b>{to}</b> km{kmPart}{timePart}`; the Ferry bot already sends HTML parse mode. `finishEnd()` no longer appends `ferryReturnNewTrip`. Old saved default wording upgrades to the new default in `normalizeDriverTemplates()`.
+- Text color: Telegram Bot API does not support colored text (only HTML tags such as bold/italic/underline/code). The kilo numbers are bold instead, and this limitation is recorded here.
+- Tests: `ferry-telegram-flow` **50/50**, `telegram-driver-messages-templates` **30 passed**, `telegram-odo-auto-accept` 17/17, `driver-leg-card-clean-flow` 36/36; `verify-old-photo-guard-e2e.js` default-text check updated. `tsc --noEmit`: only the 6 pre-existing `manual.service.ts` errors.
+- Deploy: commit `a71de7d` pushed to origin `main` (`b4ca2f7..a71de7d`). Testing deploy build `a71de7d` on `:8030` (gates all pass, Ferry E2E gate pass). Production backups `backups/ams-prod_2027-01-02_152551.sql.gz` (128 tables) and `backups/ams-uploads_2027-01-02_152551.tgz` (442 entries); deploy `ROLLBACK_COMMIT=3f999c2 NO_PULL=1 bash scripts/server/deploy-prod.sh` exit 0 (log `/tmp/deploy-prod-ferry-return.log`); rollback target `3f999c2` (`3f999c2cdcb3126c3fda3624ae09908bb59e7a46`). Gates: night-clock 173/173 suites, uploads guard, provenance, odoStatus parity, SSE auth.
+- Post-deploy: `/api/build` = `a71de7d` on both `:8030` (testing) and `:80` (production); production `/api/health` db up, uploads ok; UI `:80` HTTP 200. No migration; production data not changed.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
