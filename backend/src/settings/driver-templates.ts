@@ -320,7 +320,6 @@ export interface DriverTemplates {
   ferrySummaryFooter: string;
   ferryReturnPhotoMissing: string;
   ferryReturnPhotoSamePhoto: string;
-  ferryReturnPhotoOldRefused: string;
   unitMinutes: string;
   unitHours: string;
   reminderOdoReady: string;
@@ -1308,7 +1307,6 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferrySummaryFooter: "<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>",
   ferryReturnPhotoMissing: "(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
   ferryReturnPhotoSamePhoto: "(ပြန်ရောက် odometer ဓာတ်ပုံသည် အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
-  ferryReturnPhotoOldRefused: "(ပို့လိုက်သော ဓာတ်ပုံသည် ယခင်က ပယ်ခံရသော ပုံဟောင်းဖြစ်သဖြင့် လက်မခံပါ — ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ)",
   unitMinutes: "မိနစ်",
   unitHours: "နာရီ",
   reminderOdoReady: "⏳ <b>သတိပေးချက် — {doc}</b>\nodometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။\nဒါကြောင့် <b>\"🚦 Ready\"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။\n\nodometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",

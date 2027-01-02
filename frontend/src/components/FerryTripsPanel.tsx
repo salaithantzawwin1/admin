@@ -865,10 +865,8 @@ export function FerryTripsPanel({
                   const stageLabel = h.stage === 'START' ? 'departure' : 'return';
                   const reasonText = h.reason ?? '';
                   const samePhoto = /same photo as the other reading/i.test(reasonText);
-                  const oldRefused = /old refused photo/i.test(reasonText);
-                  const photoWhy = samePhoto ? 'same photo as the other reading' : oldRefused ? 'old refused photo' : null;
                   const kmText = h.km != null ? `${h.km.toLocaleString()} km` : null;
-                  const rejectionDetail = photoWhy
+                  const rejectionDetail = samePhoto
                     ? kmText && h.stage === 'END'
                       ? `kilo ${kmText} ${entryResolved ? 'was recorded on the number (no return photo on file)' : 'not recorded'}`
                       : kmText
@@ -893,8 +891,8 @@ export function FerryTripsPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
                   <span className="font-medium">
-                    {photoWhy
-                      ? <>Driver's {stageLabel} photo was rejected ({photoWhy}) — {rejectionDetail}</>
+                    {samePhoto
+                      ? <>Driver's {stageLabel} photo was rejected (same photo as the other reading) — {rejectionDetail}</>
                       : <>Driver's {stageLabel} {(kmText && 'kilo') || 'photo'} was rejected — {rejectionDetail}</>}
                   </span>
                   <Badge color={entryResolved ? 'green' : 'red'}>

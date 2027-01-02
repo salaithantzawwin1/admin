@@ -216,7 +216,7 @@ async function main() {
     assert.strictEqual(normalizeDriverTemplates({ ferryNumberSavedAskPhoto: 'CUSTOM {km}' }).ferryNumberSavedAskPhoto, 'CUSTOM {km}');
   });
 
-  await test('defaults: ferry return done names the vehicle and a rejected return photo asks for a new photo', () => {
+  await test('defaults: ferry return done names the vehicle and a same-photo return photo asks for a new photo', () => {
     assert.strictEqual(
       fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, { vehicleNo: 'YGN-1234', from: '341,945', to: '341,950', kmPart: ' (5 km)', timePart: '' }),
       '✅ Vehicle YGN-1234 Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — YGN-1234 341,945 → 341,950 km (5 km)',
@@ -225,7 +225,6 @@ async function main() {
     assert.strictEqual(n.ferryReturnDone, DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, 'previous default wording upgrades');
     assert.strictEqual(normalizeDriverTemplates({ ferryReturnDone: 'CUSTOM {vehicleNo}' }).ferryReturnDone, 'CUSTOM {vehicleNo}');
     assert.ok(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('အရင်ပုံ') && DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('ဓာတ်ပုံအသစ်'), 'same-photo suffix names the earlier photo and asks for a new photo');
-    assert.ok(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoOldRefused.includes('ပုံဟောင်း') && DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoOldRefused.includes('ဓာတ်ပုံအသစ်'), 'old-refused suffix asks for a new photo');
     assert.ok(/ဓာတ်ပုံအသစ်/.test(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing), 'missing-photo suffix asks for a new photo');
     const n2 = normalizeDriverTemplates({ ferryReturnPhotoMissing: '(ပြန်ရောက် odometer ဓာတ်ပုံ မရှိပါ — Administration က နောက်မှ တောင်းနိုင်ပါသည်)' });
     assert.strictEqual(n2.ferryReturnPhotoMissing, DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing, 'old missing-photo wording upgrades');

@@ -1403,7 +1403,6 @@ function AdminSettingsPage() {
           ['ferrySummaryFooter', 'Summary footer', 2],
           ['ferryReturnPhotoMissing', 'Return photo missing', 1],
           ['ferryReturnPhotoSamePhoto', 'Return photo rejected: same as earlier photo', 2],
-          ['ferryReturnPhotoOldRefused', 'Return photo rejected: old refused photo', 2],
           ['unitMinutes', 'Unit: minutes', 1],
           ['unitHours', 'Unit: hours', 1],
         ] },

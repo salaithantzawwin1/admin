@@ -9,7 +9,7 @@ import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
-import { SAME_PHOTO_REASON, REJECTED_PHOTO_REASON } from './odometer-capture.service';
+import { SAME_PHOTO_REASON } from './odometer-capture.service';
 import { driverHasOpenReturnLeg, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { driverFerryReason, driverOdoRejectReason } from '../settings/driver-error-messages';
 
@@ -531,14 +531,8 @@ export class FerryTelegramService {
 
     if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' ' + tpl.unitMinutes : Math.round(hours) + ' ' + tpl.unitHours}`);
     if (!trip.endOdoPhoto) {
-      const why = trip.rejectedOdoStage === 'END' ? trip.rejectedOdoReason ?? '' : '';
-      parts.push(
-        why === SAME_PHOTO_REASON
-          ? tpl.ferryReturnPhotoSamePhoto
-          : why === REJECTED_PHOTO_REASON
-            ? tpl.ferryReturnPhotoOldRefused
-            : tpl.ferryReturnPhotoMissing,
-      );
+      const samePhoto = trip.rejectedOdoStage === 'END' && trip.rejectedOdoReason === SAME_PHOTO_REASON;
+      parts.push(samePhoto ? tpl.ferryReturnPhotoSamePhoto : tpl.ferryReturnPhotoMissing);
     }
     await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
