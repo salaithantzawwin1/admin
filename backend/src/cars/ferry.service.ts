@@ -318,6 +318,7 @@ export class FerryService {
   private async rejectedHistoryOf(trip: {
     id: string;
     rejectedOdoStage: string | null;
+    rejectedOdoKm: number | null;
     driver?: { name: string } | null;
     startOdoKm: number | null;
     startOdoPhoto: string | null;
@@ -375,12 +376,18 @@ export class FerryService {
                 ? new Date(trip.startOdoAt).getTime()
                 : null
               : null;
+        // The snapshot refusal is resolved when rejectedOdoResolvedAt is set
+        // (a new refusal resets it to null). The audit row is written a few ms
+        // after the decision, so a same-call close stamps the leg and the
+        // resolution before the audit row's createdAt — compare the leg stamp
+        // with a small tolerance (production trip 807c398d: 43 ms gap made it
+        // read rejected / not recorded).
+        const isSnapshot =
+          stage != null && stage === trip.rejectedOdoStage && km === (trip.rejectedOdoKm ?? null);
         const resolved =
-          (legAt != null && legAt >= at.getTime()) ||
-          (stage != null &&
-            stage === trip.rejectedOdoStage &&
-            !!trip.rejectedOdoResolvedAt &&
-            new Date(trip.rejectedOdoResolvedAt).getTime() >= at.getTime());
+          isSnapshot && !!trip.rejectedOdoResolvedAt
+            ? true
+            : legAt != null && legAt >= at.getTime() - 2000;
         const by =
           r.username === 'driver-telegram'
             ? trip.driver?.name?.trim()

@@ -868,7 +868,7 @@ export function FerryTripsPanel({
                   const kmText = h.km != null ? `${h.km.toLocaleString()} km` : null;
                   const rejectionDetail = samePhoto
                     ? kmText && h.stage === 'END'
-                      ? `kilo ${kmText} ${entryResolved ? 'was recorded on the number (no return photo on file)' : 'not recorded'}`
+                      ? `kilo ${kmText} ${entryResolved ? (trip.endOdoPhoto ? 'was recorded (return photo on file)' : 'was recorded on the number (no return photo on file)') : 'not recorded'}`
                       : kmText
                         ? `kilo ${kmText} ${entryResolved ? 'was recorded later with a new photo' : 'not recorded'}`
                         : entryResolved

@@ -217,6 +217,33 @@ async function main() {
     assert.ok(one.rejectedOdoResolvedAt != null, 'snapshot resolved after a valid return');
   });
 
+  await test('same-call number close resolves the refusal even when the audit row is written 43 ms later', async () => {
+    const { svc: s, trip: t, audits: au } = world();
+    await s.attachStart(t.id, { km: 149802, photo: { buffer: photoA } }, DRIVER);
+    const base = new Date();
+    au.push({
+      id: '00000000-0000-4000-8000-0000000000aa',
+      action: 'FERRY_END_REJECTED',
+      recordId: t.id,
+      username: 'driver-telegram',
+      newValue: { stage: 'END', km: 149830, reason: 'That is the same photo as the other reading — send a new dashboard photo for this reading', photo: true },
+      createdAt: new Date(base.getTime() + 43),
+    });
+    t.rejectedOdoStage = 'END';
+    t.rejectedOdoKm = 149830;
+    t.rejectedOdoReason = 'That is the same photo as the other reading — send a new dashboard photo for this reading';
+    t.rejectedOdoAt = base;
+    t.rejectedOdoResolvedAt = base;
+    t.endOdoKm = 149830;
+    t.endOdoPhoto = null;
+    t.status = 'CLOSED';
+    t.endedAt = base;
+    const one: any = await s.getOne(t.id);
+    const entry = (one.rejectedHistory || []).find((h: any) => h.km === 149830);
+    assert.ok(entry, 'refusal entry present');
+    assert.strictEqual(entry.resolved, true, 'snapshot refusal is resolved even with the audit row 43 ms later');
+  });
+
   await test('audit rows carry photoName for both refusals', async () => {
     const rej = audits.filter((a) => a.action.includes('REJECTED'));
     assert.ok(rej.length >= 2, `expected >=2 rejected audits, got ${rej.length}`);

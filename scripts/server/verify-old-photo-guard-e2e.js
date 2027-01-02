@@ -90,6 +90,7 @@ function makePng(width, height) {
   const prisma = app.get(PrismaService);
   const tg = app.get(TelegramService);
   const bot = app.get(FerryTelegramService);
+  const ferrySvc = app.get(FerryService);
 
   const said = [];
   tg.sendRaw = async (chat, text) => {
@@ -200,6 +201,9 @@ function makePng(width, height) {
     const expectedDone = `✅ Vehicle ${carRow.vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — ${carRow.vehicleNo} ${fmt(fixedKm)} → ${fmt(endKm)} km (17 km)`;
     ok('driver message names the vehicle and the trip numbers', lastSay(CHAT).includes(expectedDone), lastSay(CHAT));
     ok('driver message says the photo was the same as the earlier photo and asks to resend a new return photo', /အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ/.test(lastSay(CHAT)) && /ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ/.test(lastSay(CHAT)) && !/Administration က နောက်မှ တောင်းနိုင်ပါသည်/.test(lastSay(CHAT)), lastSay(CHAT));
+    const one = await ferrySvc.getOne(trip.id);
+    const endEntry = (one.rejectedHistory || []).find((h) => h.stage === 'END' && h.km === endKm);
+    ok('panel history marks the same-photo END refusal resolved (kilo recorded)', !!endEntry && endEntry.resolved === true, JSON.stringify(endEntry));
 
     // 6) a new return photo (late photo) attaches to the closed trip
     const photoReturn = makePng(962, 273);

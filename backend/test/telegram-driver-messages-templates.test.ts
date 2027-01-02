@@ -231,6 +231,8 @@ async function main() {
     assert.strictEqual(normalizeDriverTemplates({ ferryReturnPhotoMissing: 'CUSTOM' }).ferryReturnPhotoMissing, 'CUSTOM');
     const legacySame = '⚠️ {stage} — ပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည်။\nစထွက်ချိန်ဖြစ်လျှင် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန်ဖြစ်လျှင် မှန်သော ပြန်ရောက် odometer ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး ဓာတ်ပုံကို Administration က နောက်မှ စစ်ဆေးပါမည်။';
     assert.strictEqual(normalizeDriverTemplates({ rejectSamePhotoFerry: legacySame }).rejectSamePhotoFerry, DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry, 'old same-photo ferry wording upgrades');
+    const prodOldSame = '⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})';
+    assert.strictEqual(normalizeDriverTemplates({ rejectSamePhotoFerry: prodOldSame }).rejectSamePhotoFerry, DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry, 'old production saved same-photo ferry wording upgrades');
     assert.strictEqual(normalizeDriverTemplates({ rejectSamePhotoFerry: 'CUSTOM {stage}' }).rejectSamePhotoFerry, 'CUSTOM {stage}');
   });
 

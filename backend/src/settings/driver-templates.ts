@@ -2142,7 +2142,13 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
     if (/Kilo/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoCar;
   }
   if (key === 'rejectSamePhotoFerry') {
-    if (/Kilo|\{stage\} Kilo/.test(v) || /ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး/.test(v)) return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry;
+    if (
+      /Kilo|\{stage\} Kilo/.test(v) ||
+      /ဂဏန်းဖြင့် ခရီးစဉ်ကို ပိတ်နိုင်ပြီး/.test(v) ||
+      /စထွက်ချိန် \(Start\)[\s\S]*ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်/.test(v)
+    ) {
+      return DEFAULT_DRIVER_TEMPLATES.rejectSamePhotoFerry;
+    }
   }
   if (key === 'odoStageStart' && v === 'Start (ထွက်ခွာ)') return DEFAULT_DRIVER_TEMPLATES.odoStageStart;
   if (key === 'odoStageEnd' && v === 'End (ရုံးပြန်ရောက်)') return DEFAULT_DRIVER_TEMPLATES.odoStageEnd;
