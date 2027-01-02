@@ -177,8 +177,9 @@ ok "no reading recorded and no pending photo kept for the too-small upload"
 GET_REJ=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOK_A" "$BASE/cars/assignments/$A1/odometer/PENDING/photo")
 [ "$GET_REJ" = "404" ] || fail "pending photo route expected 404, got $GET_REJ"
 ok "pending photo route returns 404 (no too-small photo kept)"
-AUD=$(q "SELECT count(*) FROM audit_logs WHERE action='CAR_ODOMETER_REJECTED' AND \"recordId\"='$R1'")
-NOTE "CAR_ODOMETER_REJECTED rows for this web refusal: $AUD (web size refusal is not audited; recorded in report)"
+AUD=$(q "SELECT count(*) FROM audit_logs WHERE action='CAR_ODOMETER_REJECTED' AND \"recordId\"='$R1' AND \"newValue\"->>'stage'='READY' AND \"newValue\"->>'km'='$KM_START' AND \"newValue\"->>'via'='web' AND \"newValue\"->>'reason' LIKE '%96×96 px%'")
+[ "$AUD" = "1" ] || fail "CAR_ODOMETER_REJECTED audit row missing/wrong ($AUD)"
+ok "CAR_ODOMETER_REJECTED audit row recorded with reason and actual size"
 
 step "962x271 photo -> accepted as READY"
 upload READY "$KM_START" "$WORK/962x271.png"

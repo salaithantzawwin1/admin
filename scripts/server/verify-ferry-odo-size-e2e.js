@@ -190,15 +190,18 @@ function makePng(width, height) {
     const saidBefore = said.length;
     await bot.handlePhoto(CHAT_B, { buffer: P96, size: P96.length });
     const refusal = said.slice(saidBefore).filter((m) => m.chat === CHAT_B).map((m) => m.text).join('\n');
-    ok('driver B receives a refusal message', refusal.length > 0 && /⛔|လက်မခံ|ဓာတ်ပုံ/.test(refusal), refusal.replace(/\s+/g, ' ').slice(0, 140));
+    ok('driver B receives a refusal message with the size rule', refusal.length > 0 && refusal.includes('96×96 px') && refusal.includes('200 px') && refusal.includes('80,000'), refusal.replace(/\s+/g, ' ').slice(0, 200));
     tripB = await prisma.ferryTrip.findUnique({
       where: { id: tripB.id },
-      select: { status: true, startOdoKm: true, startOdoPhoto: true, endOdoKm: true, endOdoPhoto: true },
+      select: { status: true, startOdoKm: true, startOdoPhoto: true, endOdoKm: true, endOdoPhoto: true, rejectedOdoStage: true, rejectedOdoReason: true, rejectedOdoPhoto: true },
     });
     ok('no start reading or photo stored for 96×96', tripB?.startOdoKm === null && tripB?.startOdoPhoto === null && tripB?.endOdoKm === null && tripB?.endOdoPhoto === null);
+    ok('trip keeps the refusal record without a km', tripB?.rejectedOdoStage === 'START' && tripB?.rejectedOdoPhoto === null && /96×96 px/.test(tripB?.rejectedOdoReason || ''));
     ok('trip stays OPEN and waits for a new photo', tripB?.status === 'OPEN');
-    const rejectedAudit = await prisma.auditLog.count({ where: { recordId: tripB ? state.trips[state.trips.length - 1] : '', action: 'FERRY_START_REJECTED' } });
-    console.log(`  note: FERRY_START_REJECTED audit rows for the 96×96 refusal: ${rejectedAudit}`);
+    const rejectedAudit = await prisma.auditLog.count({ where: { recordId: state.trips[state.trips.length - 1], action: 'FERRY_START_REJECTED' } });
+    ok('one FERRY_START_REJECTED audit row written', rejectedAudit === 1, `rows=${rejectedAudit}`);
+    const auditRow = await prisma.auditLog.findFirst({ where: { recordId: state.trips[state.trips.length - 1], action: 'FERRY_START_REJECTED' }, select: { newValue: true } });
+    ok('audit reason carries the rule and no invented km', !!auditRow && /96×96 px/.test(JSON.stringify(auditRow.newValue)) && auditRow.newValue.km == null, JSON.stringify(auditRow?.newValue || {}).slice(0, 160));
     void cars;
   } catch (e) {
     fatal = e;
