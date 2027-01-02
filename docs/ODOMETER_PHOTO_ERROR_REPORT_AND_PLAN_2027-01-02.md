@@ -521,6 +521,16 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
   - End (BACK, photo+caption 45,200 below departure 45,250): old card `500008` < rejected photo `500009` < refusal `500010`; old card deleted; tracked BACK card moved to `500010` state `ERROR`; audit `CAR_ODOMETER_REJECTED` BACK with kept rejected photo file. Valid retry 45,300 finalizes End card on `500010`, deletes both photo inputs (500009, 500011), Back stamped/released, document `COMPLETED`.
 - Limitation: real Telegram network send was not used for this check because chat `1501493695` is bound to the active manual test and sending there would disturb it; the same testing image/DB/services ran through the full flow with a stubbed Bot API, and real Bot API delete/edit behavior is already proven by section 3.1.15. Production `:80` was not deployed or changed for this request.
 
+### 3.1.17 Production deploy of Car Start/End rejected-photo cleanup — 2027-01-02 (checkout/build `56d411a`; rollback target `fee8ed5`)
+
+- Pre-deploy backups (taken before the deploy): `backups/ams-prod_2027-01-02_112358.sql.gz` (128 tables, 1.5M) and `backups/ams-uploads_2027-01-02_112359.tgz` (435 files, 60M), both OK.
+- Deploy command: `ROLLBACK_COMMIT=fee8ed5 NO_PULL=1 bash scripts/server/deploy-prod.sh` (exit 0, log `/tmp/deploy-prod-car-reject-below.log`). Previous production build stamp: `fee8ed5`; rollback target `fee8ed5` (`fee8ed5120d4aed15dcea0ab14d0df29497d5e58`). New build stamp: `56d411a` (includes fix `f84cba8`, testing verification `5d33e54`, and `showLegCard` forceNew cleanup `56d411a`).
+- Testing re-check before the production deploy: build `56d411a` on `:8030`; focused E2E `scripts/server/verify-car-reject-below-e2e.js` with `TG_DRY_RUN=1` passed **32/32**, cleanup OK.
+- Gates passed: night-clock test gate at 03:00 Yangon 173/173 suites passed plus phase1-leg-sync 8 passed; build provenance OK for backend and frontend (`56d411a`); `/app/uploads` mounted-volume guard OK; odoStatus active-leg parity PASS; SSE auth gate PASS.
+- Post-deploy check: `/api/build` returns `backend: 56d411a`, `env: production`; health `db: up`, `uploads: ok` (435 files, mounted, writable); production UI `:80` HTTP 200.
+- No migration was added by this change; the deploy changed only the backend code. No real Telegram live E2E was run on the production chat for this deploy; real Bot API send/delete/edit behavior was proven in section 3.1.15, and the Car refusal flow on testing is in section 3.1.16 and the `56d411a` re-check above.
+- Rollback: restore the backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `fee8ed5` is the recorded rollback target.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
@@ -683,7 +693,7 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 | File | Current state at `d1ff4a2` | Remaining change |
 |---|---|---|
 | `backend/src/cars/odometer-capture.service.ts` | Old 400×400 rule at `d1ff4a2`; **fixed in `97cfe43`** (message constant cleanup `d64a5b5`): short edge ≥ 200 px, total pixels ≥ 80,000, clearer message | None for RC-1 |
-| `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265) | None required for RC-2/3/4/8; add photo-specific template only if desired |
+| `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265); Car Start/End refusal cards posted below the rejected input via `showLegCard(..., { forceNew: true })` / `postLegCardBelow()` (`f84cba8`, cleanup `56d411a`, section 3.1.16) | None required for RC-2/3/4/8; Car rejection placement deployed to testing `:8030` and production `:80` (`56d411a`, section 3.1.17) |
 | `backend/src/settings/driver-templates.ts` | `rejectGeneric` asks for new number + new photo; `rejectBelowLastReturn` now shared Car + Ferry wording with `{vehicleNo}` / `{last}` (`c073373`; old saved default upgrades); `odoDocumentAsPhoto`; RC-17 ferry return/same-photo templates; RC-18 fix (`6211e84`): old production saved `rejectSamePhotoFerry` wording now upgrades to the new default | Optional `rejectPhoto` template; `rejectBelowLastReturn` change on testing `:8030` only (`c073373`/`b0b15df`) |
 | `backend/src/cars/ferry.service.ts` | 200 km START/END guards; `FERRY_END_PHOTO_LATE`; below-last-return guard, `belowLastReturn` audit shape, admin alert, `overrideStart` (`FERRY_START_OVERRIDE`); RC-18 fix (`6211e84`): snapshot refusal reads resolved from `rejectedOdoResolvedAt` and earlier rows compare the leg stamp with a 2 s tolerance | RC-9 desk-recovery hook done (`3335868`); RC-18 fix deployed to production `:80` at `6211e84` (section 3.1.10) |
 | `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184; `sayBelowLastReturn()` uses the shared `rejectBelowLastReturn` template with Vehicle Number (`c073373`); ferry chat cleanup tracking + `cleanupFerryChat()` added in `5065f10`/`77c0fef` (section 3.1.14) | Deployed to testing `:8030` (`1bdf777`) and production `:80` (`fee8ed5`, section 3.1.15) |
@@ -701,6 +711,7 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 | `scripts/server/verify-rc9-below-return-e2e.js` | **Added 2027-01-02 (`2f5e609`)**: live E2E for RC-9 below-last-return refusal, admin alert, one-click override on testing `:8030`; restores all fixtures; `sendRawReturningId` stub added in `1bdf777` | Keep for regression runs |
 | `scripts/server/verify-ferry-cleanup-e2e.js` | **Added 2027-01-02 (`1bdf777`)**: live E2E for Ferry START/END chat cleanup on testing `:8030` (22 checks); restores all fixtures | Keep for regression runs |
 | `scripts/server/verify-ferry-cleanup-prod-telegram.js` | **Added 2027-01-02**: real Telegram Bot API verification of Ferry chat cleanup on production (chat `1501493695`, 18 checks); leaves the final END success bubble as evidence and restores all DB/file fixtures | Keep for production checks; run only intentionally |
+| `scripts/server/verify-car-reject-below-e2e.js` | **Added 2027-01-02 (`5d33e54`)**: focused E2E for Car Start/End refusal messages below the rejected photo/number; supports `TG_DRY_RUN=1` stub or real Bot API; **32/32** on testing `:8030` (section 3.1.16 and `56d411a` re-check in section 3.1.17); restores all fixtures | Keep for regression runs |
 
 ---
 
