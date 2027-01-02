@@ -412,6 +412,176 @@ async function main() {
     );
   });
 
+  const lastConfirmButton = (w: any) => {
+    const call = [...w.calls]
+      .reverse()
+      .find((c) => c.method === 'sendMessage' && JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${ASSIGN}:`));
+    if (!call) return null;
+    const btn = call.payload.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith(`odo:ok:${ASSIGN}:`));
+    return btn ? { call, data: String(btn.callback_data) } : null;
+  };
+
+  await test('Start auto confirm from photo+caption is posted below the photo on a new card and finalizes on it', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    const oldCard = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8800, state: 'ASK_PHOTO',
+    });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY', at: Date.now(), auto: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-auto-1', '341860', { message_id: 8801 }));
+    await flush(70);
+
+    const card = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(card.state, 'CONFIRM', 'auto photo+caption moves the card to CONFIRM');
+    assert.notStrictEqual(card.messageId, 8800, 'confirm card moved to a new message below the photo');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8800),
+      'old card above the photo is cleaned',
+    );
+    assert.ok(
+      !w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === 8800 && /341,860/.test(String(c.payload.text))),
+      'old card above the photo is not edited with the confirm text',
+    );
+    const btn = lastConfirmButton(w);
+    assert.ok(btn, 'confirm card carries the odo:ok button');
+    assert.ok(/341,860/.test(String(btn.call.payload.text)), 'confirm card names the photo number');
+    assert.strictEqual(w.row.startOdoKm, null, 'nothing is recorded before the confirm tap');
+
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, btn.data, 'cb-auto-start', card.messageId));
+    await flush(90);
+    const saved = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(saved.state, 'SAVED', 'confirm tap finalizes on the moved card');
+    assert.strictEqual(w.row.startOdoKm, 341860);
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageMedia' && Number(c.payload.message_id) === Number(saved.messageId) && /Start Odometer/.test(String(c.payload.media))),
+      'final Start card edits the moved message',
+    );
+    const input = w.tracker.find((r) => r.role === 'INPUT' && r.messageId === 8801);
+    assert.ok(input && input.cleanupStatus === 'DELETED', 'driver photo input cleaned after confirm');
+  });
+
+  await test('End auto confirm from photo+caption is posted below the photo on a new card and finalizes on it', async () => {
+    const w = createWorld({
+      seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT },
+      rejectKm: () => false,
+    });
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
+    const oldCard = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8900, state: 'ASK_PHOTO',
+    });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now(), auto: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-auto-back', '341900', { message_id: 8901 }));
+    await flush(70);
+
+    const card = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(card.state, 'CONFIRM', 'End auto photo+caption moves the card to CONFIRM');
+    assert.notStrictEqual(card.messageId, 8900, 'End confirm card moved to a new message below the photo');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8900),
+      'old End card above the photo is cleaned',
+    );
+    assert.ok(
+      !w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === 8900 && /341,900/.test(String(c.payload.text))),
+      'old End card above the photo is not edited with the confirm text',
+    );
+    const btn = lastConfirmButton(w);
+    assert.ok(btn, 'End confirm card carries the odo:ok button');
+    assert.ok(!/Ready အလိုအလျောက်/.test(String(btn.call.payload.text)), 'End confirm card uses the End wording');
+    assert.strictEqual(w.row.endOdoKm, null, 'End reading is not recorded before confirm');
+
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, btn.data, 'cb-auto-end', card.messageId));
+    await flush(90);
+    const saved = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(saved.state, 'SAVED', 'End confirm tap finalizes on the moved card');
+    assert.strictEqual(w.row.endOdoKm, 341900);
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageMedia' && Number(c.payload.message_id) === Number(saved.messageId) && /End Odometer/.test(String(c.payload.media))),
+      'final End card edits the moved message',
+    );
+    const input = w.tracker.find((r) => r.role === 'INPUT' && r.messageId === 8901);
+    assert.ok(input && input.cleanupStatus === 'DELETED', 'End driver photo input cleaned after confirm');
+  });
+
+  await test('number first then photo posts the confirm card below the photo on a new message', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-nf', 346));
+    await flush(40);
+    let card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    const askCardMsg = card.messageId;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-nf', askCardMsg));
+    await flush(40);
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 8951 }));
+    await flush(50);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_PHOTO', 'number first keeps asking for the photo');
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-nf', undefined, { message_id: 8952 }));
+    await flush(70);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'CONFIRM', 'photo after number shows the confirm card');
+    assert.notStrictEqual(card.messageId, askCardMsg, 'confirm card is a new message below the photo');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(askCardMsg)),
+      'old ask card above the photo is cleaned',
+    );
+    const confirmSend = [...w.calls].reverse().find((c) => c.method === 'sendMessage' && JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${ASSIGN}:`));
+    assert.ok(confirmSend && /341,860/.test(String(confirmSend.payload.text)), 'confirm card is sent as a new message naming the number');
+    assert.ok(
+      !w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === Number(askCardMsg) && JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${ASSIGN}:`)),
+      'old ask card is not edited into the confirm card',
+    );
+  });
+
+  await test('auto photo then number text posts the confirm card below the number on a new message', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    const oldCard = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8960, state: 'ASK_PHOTO',
+    });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY', at: Date.now(), auto: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-auto-text', undefined, { message_id: 8961 }));
+    await flush(60);
+    let card = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(card.state, 'ASK_NUMBER', 'photo without caption asks for the number');
+    const asksCardMsg = card.messageId;
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 8962 }));
+    await flush(70);
+    card = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(card.state, 'CONFIRM', 'number after photo shows the confirm card');
+    assert.notStrictEqual(card.messageId, asksCardMsg, 'confirm card is a new message below the number');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(asksCardMsg)),
+      'old ask card above the number is cleaned',
+    );
+    assert.ok(
+      !w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === Number(asksCardMsg) && JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${ASSIGN}:`)),
+      'old ask card is not edited into the confirm card',
+    );
+    assert.ok(lastConfirmButton(w), 'confirm card carries the odo:ok button');
+  });
+
+  await test('recent photo+number before the Ready tap posts the confirm card below the input on a new message', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    const oldCard = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8970, state: 'ASK_VEHICLE',
+    });
+    (w.svc as any).recentOdoNumber = async () => ({ km: 341860, inboundId: 'in-num' });
+    (w.svc as any).recentOdoPhoto = async () => ({ photo: { buffer: Buffer.from('jpeg-bytes'), size: 10 }, inboundId: 'in-photo' });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-recent', 346));
+    await flush(40);
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-recent', oldCard.messageId));
+    await flush(60);
+    const card = w.tracker.find((r) => r.id === oldCard.id);
+    assert.strictEqual(card.state, 'CONFIRM', 'recent photo+number goes straight to CONFIRM');
+    assert.notStrictEqual(card.messageId, 8970, 'confirm card is a new message below the last input');
+    assert.ok(
+      w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8970),
+      'old card is cleaned',
+    );
+    assert.ok(lastConfirmButton(w), 'recent-input confirm card carries the odo:ok button');
+  });
+
   await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {
     const w = createWorld({
       adminIds: ['adm-bound', 'adm-unbound'],

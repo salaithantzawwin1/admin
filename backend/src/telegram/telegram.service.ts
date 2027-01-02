@@ -2736,7 +2736,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const baseText = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
         const text = stage === 'READY' ? `${baseText}\n${tpl.odoDepartNext}` : baseText;
         const keyboard = this.odoConfirmKeyboard(assignmentId, tpl, this.currentOdoToken(chatId));
-        if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, text, 'CONFIRM', keyboard);
+        if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, text, 'CONFIRM', keyboard, { forceNew: true });
         else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
       }
@@ -3916,7 +3916,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true, [inboundId]);
         const text = this.autoConfirmText(tpl, pending.stage, km);
         const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
-        if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+        if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard, { forceNew: true });
         else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
       }
@@ -3939,7 +3939,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         : [fillTemplate(tpl.photoConfirmText, { km: pending.km.toLocaleString() }), ...(pending.stage === 'READY' ? [tpl.odoDepartNext] : [])].join('\n');
       const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
       if (cleanMode) {
-        await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+        await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard, { forceNew: true });
         return;
       }
       await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
@@ -4704,7 +4704,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true, [inboundId]);
       const text = this.autoConfirmText(tpl, pending.stage, km);
       const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl, this.currentOdoToken(chatId));
-      if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+      if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard, { forceNew: true });
       else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
       return true;
     }
