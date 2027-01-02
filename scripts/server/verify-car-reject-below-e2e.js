@@ -467,10 +467,34 @@ function fileOf(name) {
       JSON.stringify(startInputCleanup),
     );
 
+    // ---------------- Before Depart / before Back: live trip answers truthfully ----------------
+    await sendPhotoUpdate(makePng(962, 271), '45255');
+    const preDepartText = callsOf('sendMessage').map((c) => String(c.payload.text || '')).join('\n');
+    check(
+      /Depart/.test(preDepartText) && !/live trip တစ်ခုတည်း မတွေ့ပါ/.test(preDepartText),
+      'Before Depart: photo+caption asks for Depart, not "no live trip"',
+      preDepartText.slice(0, 160),
+    );
+    a = await rawA();
+    check(a.startOdoKm === fixedStartKm && a.departedAt === null, 'Before Depart: nothing recorded before the Depart tap', JSON.stringify({ startOdoKm: a.startOdoKm, departedAt: a.departedAt }));
+
     // ---------------- END (BACK): below departure ----------------
     await tap(`depart:${state.asId}`, assignCardId);
     a = await rawA();
     check(!!a.departedAt, 'Depart tap: departedAt stamped before Back', JSON.stringify({ departedAt: a.departedAt }));
+
+    // Photo+caption sent before the Back tap (window still open): the trip exists
+    // and the bot must ask the driver to tap Back at Office, never "no live trip".
+    await sendPhotoUpdate(makePng(962, 271), '45260');
+    const preBackText = callsOf('sendMessage').map((c) => String(c.payload.text || '')).join('\n');
+    check(
+      preBackText.includes(docNumber) && /Back at Office/.test(preBackText) && !/live trip တစ်ခုတည်း မတွေ့ပါ/.test(preBackText),
+      'Before Back tap: photo+caption names the trip and asks to tap Back at Office',
+      preBackText.slice(0, 200),
+    );
+    a = await rawA();
+    check(a.endOdoKm === null && a.pendingOdoStage === null, 'Before Back tap: no End reading or capture armed', JSON.stringify({ endOdoKm: a.endOdoKm, pendingOdoStage: a.pendingOdoStage }));
+
     await tap(`returned:${state.asId}`, assignCardId);
     let backCard = await legCard('BACK');
     check(backCard && backCard.state === 'ASK_PHOTO', 'End: Back at Office opens the BACK card directly (no vehicle confirm)', JSON.stringify(backCard));

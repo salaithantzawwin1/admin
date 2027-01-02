@@ -967,6 +967,7 @@ function AdminSettingsPage() {
           ['odoAutoNoTrip', 'Auto odometer: no single live trip', 2],
           ['odoDepartNext', 'Next: press Depart', 2],
           ['odoOtherTripActive', 'Odometer blocked by another live trip (uses {doc})', 2],
+          ['carBackTapFirst', 'Odometer sent before Back tap — trip exists, tap Back (uses {doc})', 2],
           ['reminderStaleCarReturn', 'Stale car trip — close guidance (uses {doc})', 3],
           ['recordSuccessBack', 'Recorded: Back at Office', 3],
           ['confirmRecorded', 'Confirm card after record', 1],

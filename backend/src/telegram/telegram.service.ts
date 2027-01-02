@@ -889,11 +889,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // clear live trip. The photo still needs the odo:ok confirm before any write.
       const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
       if (auto && 'blocked' in auto) {
-        const tpl = await this.driverTemplates();
-        const msg = this.autoBlockedMessage(tpl, auto);
-        await this.markInbound(rec?.id, 'ODOMETER');
-        await this.call('sendMessage', { chat_id: chatId, text: msg });
-        return;
+        // A photo alone stays unowned for the live car capture (it is used when
+        // the driver taps Back/Ready). Only a photo+caption gets the tap-first
+        // prompt, so an old closed ferry trip is still never asked about it.
+        const silentPhoto =
+          captionKm == null && (auto.blocked === 'BACK_TAP_FIRST' || auto.blocked === 'DEPART_FIRST');
+        if (!silentPhoto) {
+          const tpl = await this.driverTemplates();
+          const msg = this.autoBlockedMessage(tpl, auto);
+          await this.markInbound(rec?.id, 'ODOMETER');
+          await this.call('sendMessage', { chat_id: chatId, text: msg });
+          return;
+        }
       }
       if (auto && 'stage' in auto) {
         // A rejected-reading retry is the tapped flow: leave the number to the
@@ -3287,6 +3294,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (auto.blocked === 'DEPART_FIRST') return tpl.gateDepartFirstToast;
     if (auto.blocked === 'NOTED_FIRST') return tpl.gateNotedFirstToast;
     if (auto.blocked === 'STALE_CAR_RETURN') return fillTemplate(tpl.reminderStaleCarReturn, { doc: auto.doc ?? '—' });
+    if (auto.blocked === 'BACK_TAP_FIRST') return fillTemplate(tpl.carBackTapFirst, { doc: auto.doc ?? '—' });
     return fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
   }
 
@@ -3294,7 +3302,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     chatId: string,
   ): Promise<
     | { assignment: any; stage: 'READY' | 'BACK'; retry?: boolean }
-    | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST' | 'STALE_CAR_RETURN'; doc?: string; assignmentId?: string }
+    | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST' | 'BACK_TAP_FIRST' | 'STALE_CAR_RETURN'; doc?: string; assignmentId?: string }
     | null
   > {
     if (process.env.CAR_PHASE3_AUTO === '0') return null;
@@ -3359,8 +3367,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (t.request?.carRequest?.sharedTripId) return { blocked: 'SHARED', doc };
       if (t.startOdoKm == null) return t.driverNotedAt ? { assignment: t, stage: 'READY' } : { blocked: 'NOTED_FIRST', doc };
       if (!t.departedAt) {
-        if (windowOver(t)) return { blocked: 'DEPART_FIRST', doc };
-        return null; // started/Ready but not departed yet and window open: no auto BACK
+        // Started but not departed yet: no auto BACK. Tell the driver the trip
+        // exists and that Depart comes before Back instead of falling through
+        // to the bare-number "no live trip" reply.
+        return { blocked: 'DEPART_FIRST', doc };
       }
       // The driver was told to send a new number + photo after a refusal. Keep
       // that retry on this trip even before the planned return time, when the
@@ -3373,6 +3383,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (stale.stale) return { blocked: 'STALE_CAR_RETURN', doc, assignmentId: t.id };
         return { assignment: t, stage: 'BACK' };
       }
+      // Departed with the return window still open and no Back tap yet: the
+      // trip is live, but the driver must tap Back at Office before the reading
+      // can be recorded. Say that instead of "no live trip found".
+      if (t.endOdoKm == null) return { blocked: 'BACK_TAP_FIRST', doc };
       return null;
     }
     // no unreleased live row: window-over gap on a released booking still open

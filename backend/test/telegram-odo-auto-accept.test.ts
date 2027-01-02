@@ -370,6 +370,51 @@ async function main() {
     assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
   });
 
+  await test('open-window BACK prompt: photo+caption before Back tap names the trip and asks for Back at Office', async () => {
+    const row = makeRow('r3', { status: 'IN_PROGRESS', endDate: new Date(now + 2 * HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - HOUR);
+    row.driverArrivedAt = new Date(now - HOUR);
+    row.departedAt = new Date(now - 10 * 60_000);
+    const w = world([row], { stubGate: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-r3', '12045', { message_id: 92 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no capture auto-armed before the Back tap');
+    assert.strictEqual(w.captures.length, 0, 'no odometer written before the Back tap');
+    assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
+    assert.ok(w.texts(CHAT).some((t) => t.includes(row.request.docNumber) && /Back at Office/.test(t)), 'reply names the trip and asks to tap Back at Office');
+  });
+
+  await test('open-window BACK prompt: bare number before Back tap also names the trip', async () => {
+    const row = makeRow('r4', { status: 'IN_PROGRESS', endDate: new Date(now + 2 * HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - HOUR);
+    row.driverArrivedAt = new Date(now - HOUR);
+    row.departedAt = new Date(now - 10 * 60_000);
+    const w = world([row], { stubGate: true });
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '12045', { message_id: 93 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no capture armed before the Back tap');
+    assert.strictEqual(w.captures.length, 0, 'no odometer written before the Back tap');
+    assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
+    assert.ok(w.texts(CHAT).some((t) => t.includes(row.request.docNumber) && /Back at Office/.test(t)), 'reply names the trip and asks to tap Back at Office');
+  });
+
+  await test('open-window DEPART prompt: photo before Depart tap asks for Depart, not no-live-trip', async () => {
+    const row = makeRow('r5', { status: 'IN_PROGRESS', endDate: new Date(now + 2 * HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - HOUR);
+    row.driverArrivedAt = new Date(now - HOUR);
+    row.departedAt = null;
+    const w = world([row], { stubGate: true });
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-r5', '12045', { message_id: 94 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT), undefined, 'no capture armed before Depart');
+    assert.strictEqual(w.captures.length, 0, 'no odometer written before Depart');
+    assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
+    assert.ok(w.texts(CHAT).some((t) => /Depart/.test(t)), 'reply asks for Depart first');
+  });
+
   await test('3B: no live trip / multiple live / shared multi / COMPLETED are never guessed', async () => {
     const done = makeRow('a6', { status: 'COMPLETED' });
     const wDone = world([done]);

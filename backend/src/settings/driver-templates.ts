@@ -83,6 +83,7 @@ export interface DriverTemplates {
   odoDepartNext: string;
   nextTripBlockedToast: string;
   odoOtherTripActive: string;
+  carBackTapFirst: string;
   gateBackToast: string;
   bothNeedOdoToast: string;
   bothDoneToast: string;
@@ -1576,6 +1577,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   odoDepartNext: "🚗 အတည်ပြုပြီးရင် Depart ကို နှိပ်ပါ — ထွက်ခွာမှု/ETA စတင်မည်",
   nextTripBlockedToast: "⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — {doc} ကို Back at Office အရင်လုပ်ပြီးမှ အခြားခရီးစဉ်ကို ဆက်လုပ်ပါ။",
   odoOtherTripActive: "⛔ ခရီးစဉ် နှစ်ခု တစ်ပြိုင်နက် ရှိနေသလို မျှဝေခရီးစဉ် (shared/convoy) ဖြစ်နေသဖြင့် အလိုအလျောက် မရွေးပါ — {doc} ကို အရင်ပြီးအောင်လုပ်ပါ။",
+  carBackTapFirst: "🚗 ခရီးစဉ် {doc} ရှိပါတယ် — Back at Office ကို နှိပ်ပြီး odometer ဓာတ်ပုံနှင့် ဂဏန်း ဆက်ပို့ပါ 📷\n(ယခု ပို့ထားတဲ့ ဓာတ်ပုံ/ဂဏန်းကို သိမ်းထားပြီး Back နှိပ်တာနဲ့ ဆက်သုံးပါမည်)",
   approvalShiftNotFound: "Car request not found",
   approvalShiftFailed: "Shift failed: {error}",
   approvalRequestNotFound: "Request not found",

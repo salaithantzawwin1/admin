@@ -93,6 +93,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) odoDepartNext?: string;
   @IsOptional() @IsString() @MaxLength(2000) nextTripBlockedToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) odoOtherTripActive?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carBackTapFirst?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateBackToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) bothNeedOdoToast?: string;
