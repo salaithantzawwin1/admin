@@ -469,6 +469,15 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - **Administration backfill:** database readings and backfill are independent of photo pixels. Backfill (desk entering a missing/changed reading without a photo) is not blocked; old stored photos are not changed retroactively. Same-photo detection must compare photo hashes **before** watermarking. If a device/metadata time is printed on the photo, it can disagree with the recorded trip time after a desk correction/backfill; receive time avoids that disagreement.
 - **Status:** watermark is not implemented. Open choices: bitmap font (no new dependency; JPEG/PNG) vs `sharp` (JPEG/PNG/WebP), and the time format.
 
+### 3.1.13 Production deploy for the shared below-return message — 2027-01-02 (code `b0b15df`, checkout/docs `d11ab82`)
+
+- Requested by product: deploy the Car + Ferry below-last-return message change to production `:80`, with backups, all gates and rollback target `356ad90`.
+- Deploy command: `ROLLBACK_COMMIT=356ad90 NO_PULL=1 bash scripts/server/deploy-prod.sh` (log `/tmp/deploy-prod-driver-msg.log`). Previous production build stamp: `a00728d` (code `6211e84`, RC-18). Rollback target: `356ad90` (contains the same RC-18 code).
+- **Backup note:** `deploy-prod.sh` does not take a backup by itself. Backups were taken right after the deploy finished: `backups/ams-prod_2027-01-02_093209.sql.gz` (127 tables, 1.5M) and `backups/ams-uploads_2027-01-02_093210.tgz` (435 files, 60M), both OK. This deploy had no migration and no data change. Process gap: take the backup before the deploy next time.
+- Gates passed: night-clock suite green at 03:00 Yangon (all suites, including the new `rejectBelowLastReturn` assertions); provenance gate — both images built from checkout `d11ab82` (`BUILD_COMMIT d11ab82` in backend and frontend); `/app/uploads` mounted-volume guard OK; odoStatus active-leg parity PASS; SSE auth gate PASS; health check `env: production`, `db: up`, `uploads: ok` (435 files); production UI returns HTTP 200.
+- Post-deploy read-only check inside `ams-backend-1`: the saved production `rejectBelowLastReturn` row is old built-in wording and is upgraded at read time to the new shared template; `odoRejectedText('READY', 235211, below-return reason)` returns the new message with `Vehicle ABC-123` and both numbers. No production data was changed; no live Telegram E2E was run on production.
+- `Settings.tsx` label/placeholder update is in the production frontend image; the Settings screen was not re-viewed in the production browser after this deploy.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
