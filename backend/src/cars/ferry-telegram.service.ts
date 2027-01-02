@@ -12,7 +12,7 @@ import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KE
 import { SAME_PHOTO_REASON } from './odometer-capture.service';
 import { driverHasOpenReturnLeg, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { driverFerryReason, driverOdoRejectReason } from '../settings/driver-error-messages';
-import { cleanupDriverMessages, type DriverMessageCleanupOutcome } from '../telegram/driver-message-cleanup';
+import { cleanupDriverMessages, type CleanupBatchItem, type DriverMessageCleanupOutcome } from '../telegram/driver-message-cleanup';
 
 /**
  * `/ferry` in Telegram — the driver's start leg (docs/FERRY_TRIP_PLAN.md §12 P3).
@@ -704,7 +704,10 @@ export class FerryTelegramService {
       const t: any = this.telegram as any;
       const api = typeof t.cleanupApi === 'function' ? await t.cleanupApi() : null;
       if (!api) return;
-      const items = rows.map((r) => ({ messageId: Number(r.messageId), kind: r.kind === 'USER' ? 'USER' : 'BOT' }));
+      const items: CleanupBatchItem[] = rows.map((r) => ({
+        messageId: Number(r.messageId),
+        kind: r.kind === 'USER' ? 'USER' : 'BOT',
+      }));
       const outcomes: DriverMessageCleanupOutcome[] = await cleanupDriverMessages(api, chatId, items, {
         maxAttempts: 2,
         retryDelayMs: 250,
