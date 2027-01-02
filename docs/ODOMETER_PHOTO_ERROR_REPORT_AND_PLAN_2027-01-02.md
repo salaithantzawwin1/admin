@@ -632,6 +632,20 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - Deploy: commit `a71de7d` pushed to origin `main` (`b4ca2f7..a71de7d`). Testing deploy build `a71de7d` on `:8030` (gates all pass, Ferry E2E gate pass). Production backups `backups/ams-prod_2027-01-02_152551.sql.gz` (128 tables) and `backups/ams-uploads_2027-01-02_152551.tgz` (442 entries); deploy `ROLLBACK_COMMIT=3f999c2 NO_PULL=1 bash scripts/server/deploy-prod.sh` exit 0 (log `/tmp/deploy-prod-ferry-return.log`); rollback target `3f999c2` (`3f999c2cdcb3126c3fda3624ae09908bb59e7a46`). Gates: night-clock 173/173 suites, uploads guard, provenance, odoStatus parity, SSE auth.
 - Post-deploy: `/api/build` = `a71de7d` on both `:8030` (testing) and `:80` (production); production `/api/health` db up, uploads ok; UI `:80` HTTP 200. No migration; production data not changed.
 
+### 3.1.28 Admin Web UI stage actions vs driver Back-only — live check on testing `:8030` — 2027-01-02 (build `a71de7d`; no code change)
+
+- Question checked with temporary fixtures on testing `:8030` (build `a71de7d`, compiled services and real HTTP API in `ams-test-backend-1`, fixtures cleaned afterwards): what happens when the driver does nothing / taps only Back at Office, and Administration records Noted, Ready, Depart and Back at Office from the Web UI.
+- **Driver taps Back at Office only (no Noted/Ready/Depart)** — blocked. `returned:<assignmentId>` answers with the Ready-first toast (“မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) …”) and writes nothing: no Noted/Ready/Depart/Back stamps, no odometer capture armed, no end reading.
+- **Admin Web UI (all worked):**
+  - Noted (`POST /api/cars/assignments/simulate-ack` action `noted`) stamps `driverNotedAt`; audit `DRIVER_NOTED` has `manual: true`, `via: sysadmin`.
+  - READY odometer (photo + km via `POST /api/cars/assignments/:id/odometer`) saves `startOdoKm` + photo and auto-stamps Ready (`driverArrivedAt`).
+  - Depart (`simulate-ack` action `depart`) stamps `departedAt`.
+  - BACK odometer (fresh photo + km) saves `endOdoKm` + photo, auto-stamps Back at Office, completes the request (`COMPLETED`), frees the vehicle (`AVAILABLE`), and audits `CAR_ODOMETER_RECORDED` with `sysadmin`.
+  - Override Back (`simulate-ack` action `returned`, `override: true`, no odometer) stamps Back and back-fills missing Noted/Ready, completes the request, frees the vehicle; audit `DRIVER_RETURNED_OVERRIDE` has `manual: true`, `kiloOverride: true`, `via: sysadmin`.
+- **Undo Back at Office (`POST /api/cars/requests/:requestId/undo-back`) — important limit:** undo does **not** work after Override Back has already completed the request. On the live check the override moved the request to `COMPLETED`, and undo returned `400 Cannot undo Back at Office from status COMPLETED`. Undo works only while the request is still `IN_PROGRESS`: a trip that was `STARTED` (admin recorded READY odometer) and then got Override Back without a return reading stayed `IN_PROGRESS`; undo then succeeded — Back stamp cleared, request `IN_PROGRESS`, vehicle `IN_USE`, and audit `CAR_BACK_AT_OFFICE_UNDONE` recorded. So the earlier general statement “Override Back can be undone” is true only in the open-request / STARTED-without-return-reading case, not after the override closes the request.
+- **If the driver does nothing and Administration does nothing:** the janitor auto-release sweep (`releaseExpired`, every 30 min, window end + 15 min grace) frees vehicle and driver and returns the request to `APPROVED` (audit `CAR_TRIP_WINDOW_RELEASED`). This sweep was not run live on `:8030` during this check because it would also touch two pre-existing old unreleased fixture rows; it is covered by code/unit tests.
+- No code change; no production change. Temporary requests, assignments, audits, notifications and photos were removed and driver/vehicle baselines restored.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
