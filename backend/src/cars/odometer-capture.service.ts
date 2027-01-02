@@ -136,7 +136,8 @@ function assertRealPhoto(buffer: Buffer) {
         ' px) — it must be at least ' +
         MIN_SHORT_EDGE +
         ' px on the short edge and ' +
-        '80,000 total pixels',
+        MIN_PIXELS.toLocaleString('en-US') +
+        ' total pixels',
     );
   }
 }
