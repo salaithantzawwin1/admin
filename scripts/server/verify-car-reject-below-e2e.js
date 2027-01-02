@@ -470,16 +470,24 @@ function fileOf(name) {
     // ---------------- Before Depart / before Back: live trip answers truthfully ----------------
     await sendPhotoUpdate(makePng(962, 271), '45255');
     const preDepartText = callsOf('sendMessage').map((c) => String(c.payload.text || '')).join('\n');
+    const preDepartCall = callsOf('sendMessage').find((c) => /Depart/.test(String(c.payload.text || '')));
+    const preDepartPromptId = lastMsgIdOf(preDepartCall);
     check(
       /Depart/.test(preDepartText) && !/live trip တစ်ခုတည်း မတွေ့ပါ/.test(preDepartText),
       'Before Depart: photo+caption asks for Depart, not "no live trip"',
       preDepartText.slice(0, 160),
     );
+    const preDepartBtn = preDepartCall?.payload?.reply_markup?.inline_keyboard?.[0]?.[0];
+    check(
+      preDepartBtn?.callback_data === `departtap:${state.asId}` && /Depart/.test(String(preDepartBtn?.text || '')),
+      'Before Depart: prompt carries a Depart button for this trip',
+      JSON.stringify(preDepartBtn),
+    );
     a = await rawA();
     check(a.startOdoKm === fixedStartKm && a.departedAt === null, 'Before Depart: nothing recorded before the Depart tap', JSON.stringify({ startOdoKm: a.startOdoKm, departedAt: a.departedAt }));
 
     // ---------------- END (BACK): below departure ----------------
-    await tap(`depart:${state.asId}`, assignCardId);
+    await tap(`departtap:${state.asId}`, preDepartPromptId);
     a = await rawA();
     check(!!a.departedAt, 'Depart tap: departedAt stamped before Back', JSON.stringify({ departedAt: a.departedAt }));
 
@@ -563,6 +571,11 @@ function fileOf(name) {
       !!preBackPromptId && endInputCleanup.some((d) => d.id === preBackPromptId && d.ok),
       'End retry: tap-Back prompt cleaned after the End card saved',
       `prompt=${preBackPromptId} deleted=${JSON.stringify(endInputCleanup.map((d) => d.id))}`,
+    );
+    check(
+      !!preDepartPromptId && endInputCleanup.some((d) => d.id === preDepartPromptId && d.ok),
+      'End retry: Depart prompt cleaned after the End card saved',
+      `prompt=${preDepartPromptId} deleted=${JSON.stringify(endInputCleanup.map((d) => d.id))}`,
     );
     check(docStatus === 'COMPLETED', 'End retry: request document COMPLETED', `doc=${docStatus}`);
   } catch (e) {

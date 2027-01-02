@@ -639,6 +639,113 @@ async function main() {
     assert.strictEqual(w.tracker.find((r) => r.role === 'INPUT' && r.messageId === 9310).cleanupStatus, 'DELETED', 'input row marked DELETED');
   });
 
+  await test('photo+caption before Noted: Noted prompt button works and prompt is cleaned when the Start card saves', async () => {
+    const now = Date.now();
+    const w = createWorld({
+      seed: { driverNotedAt: null, driverArrivedAt: null, startOdoKm: null, startOdoAt: null },
+      rejectKm: () => false,
+      apiOpts: { fileBytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]) },
+    });
+    w.row.request.status = 'IN_PROGRESS';
+    w.row.request.carRequest = w.row.carRequest;
+    w.row.carRequest.endDate = new Date(now + 2 * 3600_000);
+    w.prisma.driver.findFirst = async () => ({ id: 'drv-1' });
+    w.prisma.carAssignment.findMany = async (args: any) => (args?.where?.request?.id?.not ? [] : [w.row]);
+    w.prisma.telegramInboundMessage.findFirst = async () => ({
+      id: 'in-noted-photo', photoFileId: 'file-noted-pre', telegramMessageId: 9410, text: '341900',
+      kind: 'PHOTO', odoUse: 'NONE', receivedAt: new Date(now),
+    });
+
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-noted-pre', '341900', { message_id: 9410 }));
+    await flush(70);
+    assert.strictEqual(w.row.driverNotedAt, null, 'Noted not stamped before the button tap');
+    const prompt = w.tracker.find((r) => r.role === 'TRANSIENT' && r.legStage === 'READY');
+    assert.ok(prompt, 'Noted prompt is tracked as a transient bot message');
+    const promptCall = w.calls.find((c) => c.method === 'sendMessage' && c.payload.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === `notedtap:${ASSIGN}`);
+    assert.ok(promptCall, 'Noted prompt carries a Noted button');
+    assert.deepStrictEqual(
+      promptCall.payload.reply_markup.inline_keyboard[0][0],
+      { text: '✓ Noted', callback_data: `notedtap:${ASSIGN}` },
+      'Noted button label and callback',
+    );
+
+    // Tapping the prompt's own Noted button stamps Noted on the assignment.
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `notedtap:${ASSIGN}`, 'cb-noted-pre', prompt.messageId));
+    await flush(70);
+    assert.ok(w.row.driverNotedAt, 'Noted stamped from the prompt button');
+
+    // After Noted, a photo+caption auto-arms READY and asks for confirmation.
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-ready-new', '341900', { message_id: 9411 }));
+    await flush(70);
+    const btn = lastConfirmButton(w);
+    assert.ok(btn, 'Start confirm card shown');
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, btn.data, 'cb-noted-pre-ok', 346));
+    await flush(140);
+
+    assert.strictEqual(w.row.startOdoKm, 341900, 'Start reading recorded');
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => Number(c.payload.message_id));
+    assert.ok(deleted.includes(prompt.messageId), 'Noted prompt is cleaned when the Start card saves');
+    assert.ok(deleted.includes(9411), 'start photo input is cleaned');
+    assert.strictEqual(w.tracker.find((r) => r.id === prompt.id).cleanupStatus, 'DELETED', 'Noted prompt row marked DELETED');
+  });
+
+  await test('photo+caption before Depart: Depart prompt button works and prompt is cleaned when the End card saves', async () => {
+    const now = Date.now();
+    const w = createWorld({
+      seed: {
+        driverNotedAt: READY_AT,
+        driverArrivedAt: READY_AT,
+        startOdoKm: 341799,
+        startOdoAt: READY_AT,
+        departedAt: null,
+      },
+      rejectKm: () => false,
+      apiOpts: { fileBytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]) },
+    });
+    w.row.request.status = 'IN_PROGRESS';
+    w.row.request.carRequest = w.row.carRequest;
+    w.row.carRequest.endDate = new Date(now + 2 * 3600_000);
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7300, state: 'SAVED' });
+    w.prisma.driver.findFirst = async () => ({ id: 'drv-1' });
+    w.prisma.carAssignment.findMany = async (args: any) => (args?.where?.request?.id?.not ? [] : [w.row]);
+    w.prisma.telegramInboundMessage.findFirst = async () => ({
+      id: 'in-depart-photo', photoFileId: 'file-depart-pre', telegramMessageId: 9510, text: '45100',
+      kind: 'PHOTO', odoUse: 'NONE', receivedAt: new Date(now),
+    });
+
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-depart-pre', '45100', { message_id: 9510 }));
+    await flush(70);
+    assert.strictEqual(w.row.departedAt, null, 'Depart not stamped before the button tap');
+    const prompt = w.tracker.find((r) => r.role === 'TRANSIENT' && r.legStage === 'BACK');
+    assert.ok(prompt, 'Depart prompt is tracked as a transient bot message');
+    const promptCall = w.calls.find((c) => c.method === 'sendMessage' && c.payload.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === `departtap:${ASSIGN}`);
+    assert.ok(promptCall, 'Depart prompt carries a Depart button');
+    assert.deepStrictEqual(
+      promptCall.payload.reply_markup.inline_keyboard[0][0],
+      { text: '🚗 Depart', callback_data: `departtap:${ASSIGN}` },
+      'Depart button label and callback',
+    );
+
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `departtap:${ASSIGN}`, 'cb-depart-pre', prompt.messageId));
+    await flush(70);
+    assert.ok(w.row.departedAt, 'Depart stamped from the prompt button');
+
+    // Back tap reuses the already-sent photo+caption and opens the confirm card.
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-after-dep', 346));
+    await flush(70);
+    assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 9510), 'reused driver photo is tracked as INPUT');
+    const btn = lastConfirmButton(w);
+    assert.ok(btn, 'End confirm card shown for the reused photo+number');
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, btn.data, 'cb-back-after-dep-ok', 346));
+    await flush(140);
+
+    assert.strictEqual(w.row.endOdoKm, 45100, 'End reading recorded');
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => Number(c.payload.message_id));
+    assert.ok(deleted.includes(prompt.messageId), 'Depart prompt is cleaned when the End card saves');
+    assert.ok(deleted.includes(9510), 'reused driver photo bubble is cleaned');
+    assert.strictEqual(w.tracker.find((r) => r.id === prompt.id).cleanupStatus, 'DELETED', 'Depart prompt row marked DELETED');
+  });
+
   await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {
     const w = createWorld({
       adminIds: ['adm-bound', 'adm-unbound'],

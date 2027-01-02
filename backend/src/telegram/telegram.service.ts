@@ -2335,11 +2335,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // on THAT message may drive the stage. Missing ids (map trimmed, older card,
     // repaint before the id was stored) stay permissive rather than locking the
     // driver out of their own trip.
-    // The tap-Back prompt carries its own Back at Office button (backtap:).
-    // It is a separate message from the assignment card, so it must not hit
-    // the stale-card guard; the driver-binding check above already ran.
-    const promptTap = action === 'backtap';
-    if (promptTap) action = 'returned';
+    // Prompt buttons (backtap / notedtap / departtap) live on their own prompt
+    // message, not the assignment card, so they must not hit the stale-card
+    // guard; the driver-binding check above already ran.
+    const promptTap = action === 'backtap' || action === 'notedtap' || action === 'departtap';
+    if (action === 'backtap') action = 'returned';
+    else if (action === 'notedtap') action = 'noted';
+    else if (action === 'departtap') action = 'depart';
     const tappedMessageId = this.callbackMessages.get(`${fromChatId}:${callbackId}`);
     if (!promptTap && tappedMessageId && assignment.telegramMessageId && String(tappedMessageId) !== assignment.telegramMessageId) {
       await this.call('answerCallbackQuery', {
@@ -3314,14 +3316,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const tpl = await this.driverTemplates();
     const msg = this.autoBlockedMessage(tpl, auto);
     const payload: Record<string, unknown> = { chat_id: chatId, text: msg };
-    if (auto.blocked === 'BACK_TAP_FIRST' && auto.assignmentId) {
-      payload.reply_markup = {
-        inline_keyboard: [[{ text: tpl.btnBackAtOffice, callback_data: `backtap:${auto.assignmentId}` }]],
-      };
+    if (auto.assignmentId) {
+      const btn =
+        auto.blocked === 'BACK_TAP_FIRST'
+          ? { text: tpl.btnBackAtOffice, callback_data: `backtap:${auto.assignmentId}` }
+          : auto.blocked === 'NOTED_FIRST'
+            ? { text: tpl.btnNoted, callback_data: `notedtap:${auto.assignmentId}` }
+            : auto.blocked === 'DEPART_FIRST'
+              ? { text: tpl.btnDepart, callback_data: `departtap:${auto.assignmentId}` }
+              : null;
+      if (btn) payload.reply_markup = { inline_keyboard: [[btn]] };
     }
     const sent = await this.call<{ message_id?: number }>('sendMessage', payload);
-    if (auto.blocked === 'BACK_TAP_FIRST' && auto.assignmentId && sent?.message_id) {
-      await this.trackTransientBot(chatId, auto.assignmentId, 'BACK', sent.message_id);
+    if (auto.assignmentId && sent?.message_id) {
+      // Track the prompt on the leg whose save cleans it: Noted prompt → READY
+      // leg save; Depart prompt → BACK leg save (READY is already saved).
+      const stage = auto.blocked === 'NOTED_FIRST' ? 'READY' : auto.blocked === 'BACK_TAP_FIRST' || auto.blocked === 'DEPART_FIRST' ? 'BACK' : null;
+      if (stage) await this.trackTransientBot(chatId, auto.assignmentId, stage, sent.message_id);
     }
   }
 
@@ -3392,12 +3403,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const t = live[0];
       const doc = t.request?.docNumber ?? '—';
       if (t.request?.carRequest?.sharedTripId) return { blocked: 'SHARED', doc };
-      if (t.startOdoKm == null) return t.driverNotedAt ? { assignment: t, stage: 'READY' } : { blocked: 'NOTED_FIRST', doc };
+      if (t.startOdoKm == null) return t.driverNotedAt ? { assignment: t, stage: 'READY' } : { blocked: 'NOTED_FIRST', doc, assignmentId: t.id };
       if (!t.departedAt) {
         // Started but not departed yet: no auto BACK. Tell the driver the trip
         // exists and that Depart comes before Back instead of falling through
         // to the bare-number "no live trip" reply.
-        return { blocked: 'DEPART_FIRST', doc };
+        return { blocked: 'DEPART_FIRST', doc, assignmentId: t.id };
       }
       // The driver was told to send a new number + photo after a refusal. Keep
       // that retry on this trip even before the planned return time, when the
