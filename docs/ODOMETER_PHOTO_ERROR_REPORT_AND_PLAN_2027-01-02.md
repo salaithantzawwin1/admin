@@ -585,6 +585,17 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - Testing deploy: build `c44dfa0` live on `:8030`; `deploy-testing.sh` exit 0 with all gates passed. Focused E2E (`verify-car-reject-below-e2e.js`, updated in `c44dfa0`, `TG_DRY_RUN=1`): added check that the tap-Back prompt (`500011`) is deleted after the End card saves — **37/37 passed**, cleanup OK (deltas 0, activeLive 0).
 - Limitation: same as sections 3.1.16/3.1.18 — `TG_DRY_RUN=1` (Bot API stub), no real Telegram network send. Existing testing trip `CAR-202701-0007` data was not changed; the fix was verified with temporary fixtures only. Production `:80` was not touched and stays at build `8591dfd`. Commits `c44dfa0` and this docs commit are on `/opt/admin` `main`, not pushed to origin yet.
 
+### 3.1.23 Production deploy of Car photo-before-Back prompt + reused-photo cleanup fixes — 2027-01-02 (checkout/build `e25614d`; rollback target `8591dfd`)
+
+- Requested by product: push the testing-verified commits to origin `main` and deploy the Car photo-before-Back cleanup fix (`c44dfa0`) to Production `:80`, with backups, all gates and a rollback target.
+- Push: `81332f7..e25614d main -> main` (6 commits: `a711f98`, `4df91dc`, `64527ae`, `6780d67`, `c44dfa0`, `e25614d`).
+- Pre-deploy backups: `backups/ams-prod_2027-01-02_144646.sql.gz` (128 tables, 1.5M, gzip OK) and `backups/ams-uploads_2027-01-02_144646.tgz` (442 entries, 60M, mount `/app/uploads` volume `ams_uploads_data`).
+- Deploy command: `ROLLBACK_COMMIT=8591dfd NO_PULL=1 bash scripts/server/deploy-prod.sh` (exit 0, log `/tmp/deploy-prod-car-cleanup.log`). Previous production build: `8591dfd`; rollback target `8591dfd` (`8591dfdbbd9426790dda1b4b2d67e1f0c2f5e025`). New build stamp: `e25614d`.
+- Gates passed: night-clock test gate at 03:00 Yangon 173/173 suites passed plus phase1-leg-sync 8 passed; uploads volume guard OK; build provenance OK for backend and frontend (`e25614d`); odoStatus active-leg parity PASS; SSE auth gate PASS.
+- Post-deploy check: `/api/build` returns `backend: e25614d`, `env: production`; `/api/health` shows `db: up`, `uploads: ok` (435 files, mounted, writable); production UI `:80` HTTP 200; `ams-backend-1` / `ams-frontend-1` recreated and up.
+- No migration was added; only backend code (plus docs) changed. No real Telegram network E2E was run on production; flows were verified on testing `:8030` with `TG_DRY_RUN=1` (sections 3.1.21, 3.1.22). Production data was not changed by this deploy.
+- Rollback: restore backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `8591dfd` is the recorded rollback target.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
