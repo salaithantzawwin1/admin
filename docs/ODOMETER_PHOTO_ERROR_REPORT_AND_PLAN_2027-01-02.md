@@ -4,6 +4,7 @@
 **Scope:** Car Request (Telegram Ready / Back at Office) and Ferry Trip (`/ferry` Start / End) odometer photo capture  
 **Audit source:** Production and Testing audit logs (`/api/audit-logs`), read with `sysadmin` on 2027-01-02. All queries were read-only.  
 **Code reference:** Server repo `/opt/admin` at `HEAD d1ff4a2` (parent `cdb24bd` = production build). All line refs below are from this server HEAD. The local workspace copy at `C:\BlessTech_Admin\ams` is older (`78da3fc`) and is not used for line refs.  
+**Later change:** Photo size rule fix (RC-1) is in commit `97cfe43`; message constant cleanup is `d64a5b5`; `odometer-evidence-guard.test.ts` passes 12/12.  
 **Report location:** Repo `docs/` (server path `/opt/admin/docs`)
 
 ---
@@ -14,7 +15,7 @@ Production audit log ကို ဝင်စစ်ပြီးနောက် အ
 
 1. **Car Request — ဓာတ်ပုံကြောင့် အမှန်တကယ် error ဖြစ်နေသည်။**
    - 2026-12-24 တွင် CAR-202612-0099 ၏ BACK ဓာတ်ပုံ (962×271 px) ကို **နှစ်ကြိမ်ဆက်တိုက် ငြင်းခဲ့သည်**။ Driver က ဓာတ်ပုံအသစ်ပို့ပြီး ၂၉ စက္ကန့်အကြာ လက်ခံသွားသည်။
-   - အကြောင်းရင်းက `odometer-capture.service.ts` ထဲက **400×400 px အနည်းဆုံးစည်းမျဉ်း** ဖြစ်သည်။ Dashboard ကို အကျယ်ရှည်ပြီး နိမ့်အောင် crop လုပ်ထားသော ဓာတ်ပုံ (962×271) သည် ဖတ်နိုင်သော်လည်း width/height နှစ်ခုလုံး ≥ 400 မဖြစ်သဖြင့် ငြင်းခံရသည်။ ဤအချက်သည် server HEAD `d1ff4a2` တွင်လည်း **မပြင်ရသေးပါ**။
+   - အကြောင်းရင်းက `odometer-capture.service.ts` ထဲက **400×400 px အနည်းဆုံးစည်းမျဉ်း** ဖြစ်သည်။ Dashboard ကို အကျယ်ရှည်ပြီး နိမ့်အောင် crop လုပ်ထားသော ဓာတ်ပုံ (962×271) သည် ဖတ်နိုင်သော်လည်း width/height နှစ်ခုလုံး ≥ 400 မဖြစ်သဖြင့် ငြင်းခံရသည်။ ဤအချက်ကို **`97cfe43` (message cleanup `d64a5b5`) တွင် ပြင်ပြီးပါပြီ** — rule အသစ်က short edge ≥ 200 px နှင့် total pixels ≥ 80,000 ဖြစ်သည်; `odometer-evidence-guard.test.ts` **12/12 pass** ဖြစ်ပြီး testing `:8030` တွင် deploy လုပ်ထားသည် (အသေးစိတ် section 3.1)။
 2. **Car နှင့် Ferry flow ကြားတွင် pending odometer ရောနှောနေသည် (Cross-flow bug)။**
    - Production audit တွင် `180,425` နှင့် `180,749` သည် **6P5997 ကား၏ ferry start ကြိုးစားမှုများ** ဖြစ်သော်လည်း Car assignment (9F1213 / 4E2241) ၏ pending odometer အဖြစ် ရောက်နေသည်။ Admin note က “old build ec6246e” ဟု ဖော်ပြထားသည်။
    - Server HEAD `d1ff4a2` တွင် ဤပြဿနာအတွက် **W2/P3 fix များ ပါပြီး** — stale car pending ကို ဖျက်ပြီး open ferry ကို ပို့သည်။ Ferry start မလုပ်မီ live car assignment ရှိလျှင် ပိတ်သည်။ Ferry pick လုပ်ချိန်တွင် driver ရဲ့ dangling car pending ကို ရှင်းသည်။ ဆက်စပ် regression test များလည်း ရှိသည် (section 3.2)။
@@ -24,7 +25,8 @@ Production audit log ကို ဝင်စစ်ပြီးနောက် အ
    - 2026-12-23 တွင်လည်း 9F1213 start `342,832` သည် last return `342,833` ထက် ၁ km နည်းသဖြင့် ငြင်းခံရပြီး နောက်မှ `342,844` ဖြင့် လက်ခံခဲ့သည်။
 4. **Server HEAD `d1ff4a2` တွင် ပြင်ပြီးသားနှင့် မပြင်ရသေးသော အချက်များ။**
    - **ပြင်ပြီး:** Photo error wording (“ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ” မဟုတ်တော့ပါ — ဂဏန်းအသစ် + ဓာတ်ပုံအသစ် တောင်းသည်); rejected photo ကို pending အဖြစ် ပြန်မထားတော့ဘဲ ဖျက်သည်; document ပို့လျှင် “Photo အဖြစ် ပြန်ပို့ပါ” ဟု ပြန်ဖြေသည်; ferry START/END တွင် 200 km upper-bound guard ရှိသည်; `FERRY_END_PHOTO_LATE` နှင့် `CAR_ODOMETER_PENDING_CLEARED` source ရှိသည်။
-   - **မပြင်ရသေး:** 400×400 photo size rule; below-last-return rejection အတွက် driver/desk အတွက် လျင်မြန်သော recovery flow မရှိခြင်း; image document ကို odometer အဖြစ် တိုက်ရိုက်မလက်ခံခြင်း (HEAD က ရည်ရွယ်ချက်ရှိရှိ ပြန်ပို့ခိုင်းသည်)။
+   - **ပြင်ပြီး (ထပ်တိုး):** 400×400 photo size rule ကို `97cfe43` / `d64a5b5` တွင် short-edge + pixel-area rule ဖြင့် အစားထိုးပြီး၊ test ကို update လုပ်ကာ 12/12 pass ဖြစ်သည်။
+   - **မပြင်ရသေး:** below-last-return rejection အတွက် driver/desk အတွက် လျင်မြန်သော recovery flow မရှိခြင်း; image document ကို odometer အဖြစ် တိုက်ရိုက်မလက်ခံခြင်း (HEAD က ရည်ရွယ်ချက်ရှိရှိ ပြန်ပို့ခိုင်းသည်)။
    - **Source မတွေ့:** Production audit တွင် `CAR_ODOMETER_START_BACKFILLED` (2026-12-30, user `phoopyae`, 2 rows) ရှိသည်။ သို့သော် server HEAD source/test တွင် ဤ action မတွေ့ပါ။
 5. **Build references:** Server repo HEAD `d1ff4a2` (parent `cdb24bd` = production build); testing backend `7c6ebf8` (older); old local workspace `78da3fc` (stale). ဤ report ရဲ့ line refs အားလုံးကို server HEAD `d1ff4a2` နှင့် တိုက်စစ်ထားသည်။
 
@@ -106,8 +108,8 @@ Production `FERRY_END_PHOTO_LATE` count is 0.
   - 962×271 → **REJECTED**: `The odometer photo must be at least 400×400 pixels (this one is 962×271)`
   - 408×248 → **REJECTED**: same reason
   - 800×600 control → **ACCEPTED**
-- Server HEAD `d1ff4a2` still has the same rule at `backend/src/cars/odometer-capture.service.ts` lines 83–84 and 112–126.
-- **Conclusion:** pure **code error** in the photo size rule.
+- Server HEAD `d1ff4a2` still had the same rule at `backend/src/cars/odometer-capture.service.ts` lines 83–84 and 112–126. **Fixed** in `97cfe43` (message constant cleanup `d64a5b5`); see section 3.1.
+- **Conclusion:** pure **code error** in the photo size rule. It is now fixed and the rule test passes 12/12.
 
 #### C. Driver wording — old checkout vs server HEAD
 
@@ -129,7 +131,7 @@ Production `FERRY_END_PHOTO_LATE` count is 0.
 - **Rejected photo is not reused:** `recordOdoReading()` catch block lines 5729–5740 audits the rejection and calls `discardPendingOdo()`; it no longer re-arms the refused photo. `handleOdoText()` lines 4653–4658 also drops a rejected pending photo and only reads a new unused inbound photo (`recentOdoPhoto()` lines 4571–4602).
 - **Document handling:** `telegram.service.ts` lines 730–734 calls `handleOdoDocument()` (lines 3820–3840). It does **not** ingest document bytes; it replies with template `odoDocumentAsPhoto` (`driver-templates.ts` line 1058): “ဒီဓာတ်ပုံကို Document အဖြစ် ပို့ထားပါတယ် — ... Photo အဖြစ် ပြန်ပို့ပါ။” Tests: `ferry-telegram-flow.test.ts` lines 967–1015.
 - **Backfill action:** `CAR_ODOMETER_START_BACKFILLED` is not found in server HEAD `backend/src` or `backend/test`. Production audit has two rows (2026-12-30T16:09:29Z, user `phoopyae`, records `f46d329c…` and `9e680653…`) with note “Missing departure capture: driver went NOTED -> BACK_AT_OFFICE without READY on old build. Inferred 235959 ... no start photo/timestamp exists; left null.” Source for this action is unverified in HEAD.
-- **Photo-size test still old:** `test/odometer-evidence-guard.test.ts` line 126 still asserts `/at least 400×400 pixels \(this one is 96×96\)/`. Existing tests were not executed on the server (no `node` in PATH); the earlier Bun runs were on old local `78da3fc`.
+- **Photo-size test updated:** `test/odometer-evidence-guard.test.ts` now asserts the short-edge/pixel-area rule (199×500 refused, 250×300 refused, 962×271 / 408×248 / 200×400 accepted). Run inside Docker on the server: **12 passed, 0 failed**.
 
 #### E. Per-event classification — Code error vs Human error (production, 23 rejection rows)
 
@@ -143,7 +145,7 @@ Note: CAR-202612-0123 BACK **343,174** (typo; corrected to 343,147 next day) was
 
 **Answer to “Code error or Human error?”:** Both, but in different places.
 
-- **Photo size rule = Code error (still open in HEAD).** 400×400 rule rejects readable 962×271 dashboard crops.
+- **Photo size rule = Code error, now fixed (`97cfe43`, `d64a5b5`).** The old 400×400 rule rejected readable 962×271 dashboard crops. The new rule is short edge ≥ 200 px and total pixels ≥ 80,000; test 12/12 pass.
 - **Photo-error wording/reuse = fixed in HEAD.** Wording asks for a new photo, and pending is cleared instead of re-arming the refused photo. Production evidence for those old behaviors came from older builds.
 - **Cross-flow 6P5997 pending → car = Code error in old build; fixed in HEAD.** Car pending is still checked first for a live assignment, but stale pending is discarded, ferry start blocks live car assignments, and dangling car pending is cleared on ferry start.
 - **Most number rejections (17 of 23 rows) = Human error** (typos, wrong car, same photo twice) or human data mistakes (wrong vehicle assignment). The guards caught them.
@@ -155,7 +157,7 @@ Note: CAR-202612-0123 BACK **343,174** (typo; corrected to 343,147 next day) was
 
 | ID | Finding | Cause type / HEAD status | Production evidence and HEAD refs |
 |---|---|---|---|
-| RC-1 | Wide/short dashboard photo (962×271 production; 408×248 testing) refused by 400×400 rule | **Code — still open in HEAD** | CAR-202612-0099 rejected twice 2026-12-24; `odometer-capture.service.ts` lines 83–84, 112–126; test line 126 |
+| RC-1 | Wide/short dashboard photo (962×271 production; 408×248 testing) refused by 400×400 rule | **Fixed — commit `97cfe43` (message constant cleanup `d64a5b5`); test 12/12 pass; deployed to testing `:8030`** | CAR-202612-0099 rejected twice 2026-12-24; old rule at `odometer-capture.service.ts` lines 83–84, 112–126; new rule = short edge ≥ 200 px and total pixels ≥ 80,000; tests in `odometer-evidence-guard.test.ts` |
 | RC-2 | Photo error message says “photo is saved, resend number” | **Fixed in HEAD** (old build only) | `driver-templates.ts` line 1069 (new photo wording); `telegram.service.ts` lines 5642–5677; test lines 69, 134, 171 |
 | RC-3 | Rejected photo stays armed; number-only retry fails again | **Fixed in HEAD** (old build only) | `telegram.service.ts` lines 5729–5740, 6227–6265, 4653–4658; `pendingPhotoRejected` lines 3154–3190 |
 | RC-4 | Telegram photo sent as file/document is ignored | **Changed in HEAD: not silent, but document not ingested** | `telegram.service.ts` lines 730–734, 3820–3840; `driver-templates.ts` line 1058; tests `ferry-telegram-flow.test.ts` lines 967–1015 |
@@ -167,11 +169,11 @@ Note: CAR-202612-0123 BACK **343,174** (typo; corrected to 343,147 next day) was
 | RC-6 | Wrong vehicle on assignment causes “below last return” loop | **Data / admin flow** | CAR-202612-0058 assigned 9F1213 by mistake; later moved to 4E2241 |
 | RC-7 | Old workspace/build behind deployed code | **Process / risk — resolved for this report** | Report refs use server HEAD `d1ff4a2` (parent `cdb24bd` = production); testing `7c6ebf8`; old local `78da3fc` |
 | RC-12 | Prior car BACK typo 343,174 raises last return above next real ferry START (343,156 / 343,173) | **Human data error + code/process gap** | `5a3530d9` BACK 343,174 (corrected to 343,147 next day); ferry `5374a279` 3 rejects + auto-release |
-| RC-13 | Existing tests encode the 400×400 rule and old photo wording | **Photo-size test still old; wording tests fixed in HEAD** | `odometer-evidence-guard.test.ts` line 126 asserts 400×400; `telegram-odo-reject-templates.test.ts` lines 69, 134, 171 now expect new-photo wording and assert no “photo saved” |
+| RC-13 | Existing tests encode the 400×400 rule and old photo wording | **Fixed — photo-size test updated in `97cfe43` (12/12 pass); wording tests fixed in HEAD** | `odometer-evidence-guard.test.ts` now tests the new size rule (199×500, 250×300 refused; 962×271, 408×248, 200×400 accepted); `telegram-odo-reject-templates.test.ts` lines 69, 134, 171 expect new-photo wording and assert no “photo saved” |
 
-### 3.1 RC-1 — Real production photo error (main answer to “is it the code?”)
+### 3.1 RC-1 — Real production photo error (main answer to “is it the code?”) — FIXED
 
-`backend/src/cars/odometer-capture.service.ts` lines 83–84, 112–126 (server HEAD `d1ff4a2`):
+At `d1ff4a2`, `backend/src/cars/odometer-capture.service.ts` lines 83–84, 112–126 had the old rule:
 
 ```ts
 const MIN_BYTES = 10 * 1024;
@@ -183,7 +185,16 @@ if (!size || size.width < MIN_EDGE || size.height < MIN_EDGE) {
 }
 ```
 
-Both width **and** height must be ≥ 400. The production photo 962×271 and the testing photo 408×248 are valid dashboard crops but are refused. The 962×271 case happened twice in a row on the same production test trip (CAR-202612-0099), then succeeded after the driver sent another photo.
+Both width **and** height had to be ≥ 400. The production photo 962×271 and the testing photo 408×248 are valid dashboard crops but were refused. The 962×271 case happened twice in a row on the same production test trip (CAR-202612-0099), then succeeded after the driver sent another photo.
+
+**Fix (`97cfe43`, message constant cleanup `d64a5b5`):**
+
+- `MIN_EDGE = 400` is replaced by `MIN_SHORT_EDGE = 200` and `MIN_PIXELS = 80_000`.
+- `assertRealPhoto()` checks short edge ≥ 200 px and total pixels ≥ 80,000.
+- `MIN_BYTES = 10 * 1024`, `MAX_BYTES = 5 MB`, image sniff and metadata strip are unchanged.
+- Error message shows the actual size: `The odometer photo is too small (this one is WxH px) — it must be at least 200 px on the short edge and 80,000 total pixels`.
+- `backend/test/odometer-evidence-guard.test.ts` updated: 199×500 refused, 250×300 refused, 96×96 refused, 962×271 / 408×248 / 200×400 accepted. Run in Docker on the server: **12 passed, 0 failed**.
+- Deployed to testing `:8030` at `97cfe43`; deployed-image smoke accepts 962×271, 408×248 and 200×400 and rejects 96×96. Production is not changed.
 
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
@@ -259,20 +270,25 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 **Acceptance:** Stale car pending + open ferry routes to ferry; no ferry-owned reading is written to a car assignment.
 
-### Phase 2 — Fix photo size rule (RC-1) — P0 (still open in HEAD)
+### Phase 2 — Fix photo size rule (RC-1) — P0 — DONE (`97cfe43`, message cleanup `d64a5b5`)
 
-1. In `backend/src/cars/odometer-capture.service.ts`, replace “both edges ≥ 400” with:
+1. `backend/src/cars/odometer-capture.service.ts`: “both edges ≥ 400” is replaced with:
    - short edge ≥ 200 px;
    - total pixels ≥ 80,000 (408×248 = 101,184 passes; 962×271 = 260,702 passes; 96×96 = 9,216 fails);
-   - keep `MIN_BYTES = 10 * 1024`, `MAX_BYTES = 5 MB`, real-image sniff, metadata strip.
-2. Update the error message to show the actual size and the accepted rule.
-3. Update `backend/test/odometer-evidence-guard.test.ts` line 126 (currently asserts 400×400):
+   - `MIN_BYTES = 10 * 1024`, `MAX_BYTES = 5 MB`, real-image sniff and metadata strip are kept.
+2. Error message now shows the actual size and the accepted rule.
+3. `backend/test/odometer-evidence-guard.test.ts` updated:
    - 408×248 accepted;
    - 962×271 accepted;
-   - 96×96 rejected;
+   - 200×400 boundary accepted;
+   - 199×500 refused (short edge);
+   - 250×300 refused (total pixels);
+   - 96×96 refused;
    - 10 KB minimum still enforced.
 
-**Acceptance:** Production-sized crops accepted; tiny test gradients still refused.
+**Result:** Test **12 passed, 0 failed** in Docker on the server. Deployed to testing `:8030` only; production not changed.
+
+**Acceptance:** Production-sized crops accepted; tiny test gradients still refused — met.
 
 ### Phase 3 — Photo error wording and bad-photo retries (RC-2, RC-3) — fixed in HEAD
 
@@ -337,13 +353,13 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 | File | Current state at `d1ff4a2` | Remaining change |
 |---|---|---|
-| `backend/src/cars/odometer-capture.service.ts` | 400×400 rule still present (lines 83–84, 112–126) | New photo size rule (short edge + area), clearer message |
+| `backend/src/cars/odometer-capture.service.ts` | Old 400×400 rule at `d1ff4a2`; **fixed in `97cfe43`** (message constant cleanup `d64a5b5`): short edge ≥ 200 px, total pixels ≥ 80,000, clearer message | None for RC-1 |
 | `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265) | None required for RC-2/3/4/8; add photo-specific template only if desired |
 | `backend/src/settings/driver-templates.ts` | `rejectGeneric` line 1069 asks for new number + new photo; `rejectBelowLastReturn` line 1068; `odoDocumentAsPhoto` line 1058 | Optional `rejectPhoto` template |
 | `backend/src/cars/ferry.service.ts` | 200 km START/END guards lines 617–635, 692–703; `FERRY_END_PHOTO_LATE` line 887; `attachStart` below-last guard lines 602–615 | Desk recovery hook for below-last-return (RC-9) |
 | `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184 | None for cross-flow |
 | `backend/src/cars/cars.service.ts` | `CAR_ODOMETER_PENDING_CLEARED` line 4768; correction paths exist | Desk alert/one-click recovery (RC-9); confirm backfill action |
-| `backend/test/odometer-evidence-guard.test.ts` | Line 126 still asserts 400×400 | Update size assertions; add 962×271 and 408×248 |
+| `backend/test/odometer-evidence-guard.test.ts` | **Updated in `97cfe43`**: new size assertions, 962×271 / 408×248 / 200×400 accepted, 199×500 / 250×300 / 96×96 refused; 12/12 pass | None for RC-1 |
 | `backend/test/telegram-odo-reject-templates.test.ts` | Lines 69, 134, 171 already expect new-photo wording and assert no “photo saved” | Optional photo-error-specific template test |
 | `backend/test/car-odometer-pending-photo.test.ts`, `telegram-odometer-pending.test.ts` | Existing pending/rejection tests | Add any new desk-recovery tests |
 | `backend/test/ferry-corrections.test.ts` | 200 km START/END boundary tests lines 614–715 | Keep passing |
@@ -356,7 +372,7 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 - Audit logs were read from production (`cdb24bd`) and testing (`7c6ebf8`). No database rows or Telegram message bodies were read directly; state was read through the API.
 - Line refs and decisions were checked against server repo HEAD `d1ff4a2` (copied from `/opt/admin/backend/src` and `/opt/admin/backend/test`). The old local workspace `78da3fc` is stale and was not used for line refs.
-- The earlier Bun test runs (photo 962×271/408×248, old wording, old routing pins) were on local `78da3fc`. Server HEAD was verified by source and test inspection; tests were not executed on the server because `node` is not in the server PATH.
-- Three rejected ferry photos from `5374a279` (343,156 / 3,413,133 / 343,173) were downloaded and visually read; they confirm the readings above. The 962×271 car photo was not downloaded because its request record returns an empty response through the API; the size rule was reproduced with a synthetic image of the same dimensions on the old checkout and is still present in HEAD source.
+- The earlier Bun test runs (photo 962×271/408×248, old wording, old routing pins) were on local `78da3fc`. Server host has no `node` in PATH, so `odometer-evidence-guard.test.ts` was run inside the Docker image on the server after the fix: 12/12 pass.
+- Three rejected ferry photos from `5374a279` (343,156 / 3,413,133 / 343,173) were downloaded and visually read; they confirm the readings above. The 962×271 car photo was not downloaded because its request record returns an empty response through the API; the size rule was reproduced with a synthetic image of the same dimensions on the old checkout and was present at `d1ff4a2`; it is now fixed in `97cfe43` and the rule test passes 12/12.
 - `CAR_ODOMETER_START_BACKFILLED` appears in production audit (2026-12-30, user `phoopyae`) but has no source/test match in server HEAD; its implementation could not be verified from this repository.
 - No production or testing data was changed. All audit queries and API reads were read-only.
