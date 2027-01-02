@@ -613,13 +613,17 @@ async function main() {
     assert.strictEqual(w.row.endOdoKm, null, 'nothing recorded before the Back tap');
     const prompt = w.tracker.find((r) => r.role === 'TRANSIENT' && r.legStage === 'BACK');
     assert.ok(prompt, 'tap-Back prompt is tracked as a transient bot message');
-    assert.ok(
-      w.calls.some((c) => c.method === 'sendMessage' && /Back at Office/.test(String(c.payload.text || '')) && /CAR-202612-0082/.test(String(c.payload.text || ''))),
-      'prompt names the trip and Back at Office',
+    const promptCall = w.calls.find((c) => c.method === 'sendMessage' && /Back at Office/.test(String(c.payload.text || '')) && /CAR-202612-0082/.test(String(c.payload.text || '')));
+    assert.ok(promptCall, 'prompt names the trip and Back at Office');
+    assert.deepStrictEqual(
+      promptCall.payload.reply_markup?.inline_keyboard?.[0]?.[0],
+      { text: '🏁 Back at Office', callback_data: `backtap:${ASSIGN}` },
+      'prompt carries a Back at Office button for this trip',
     );
 
-    // Back tap reuses the already-sent photo+caption and opens the confirm card.
-    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-pre', 346));
+    // Tapping the prompt's own Back at Office button (not the assignment card)
+    // reuses the already-sent photo+caption and opens the confirm card.
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `backtap:${ASSIGN}`, 'cb-back-pre', prompt.messageId));
     await flush(70);
     assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 9310), 'reused driver photo is tracked as INPUT');
     const btn = lastConfirmButton(w);

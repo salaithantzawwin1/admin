@@ -2252,7 +2252,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleCallback(data: string, fromChatId: string, callbackId: string) {
-    const [action, assignmentId] = data.split(':');
+    const parts = data.split(':');
+    let action = parts[0];
+    const assignmentId = parts[1];
     if (!assignmentId) return;
     // ✅-labelled (grayed) buttons on a finished stage — acknowledge politely, change nothing
     if (action === 'noop') {
@@ -2333,8 +2335,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // on THAT message may drive the stage. Missing ids (map trimmed, older card,
     // repaint before the id was stored) stay permissive rather than locking the
     // driver out of their own trip.
+    // The tap-Back prompt carries its own Back at Office button (backtap:).
+    // It is a separate message from the assignment card, so it must not hit
+    // the stale-card guard; the driver-binding check above already ran.
+    const promptTap = action === 'backtap';
+    if (promptTap) action = 'returned';
     const tappedMessageId = this.callbackMessages.get(`${fromChatId}:${callbackId}`);
-    if (tappedMessageId && assignment.telegramMessageId && String(tappedMessageId) !== assignment.telegramMessageId) {
+    if (!promptTap && tappedMessageId && assignment.telegramMessageId && String(tappedMessageId) !== assignment.telegramMessageId) {
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
         text: (await this.driverTemplates()).toastStaleMessage,
@@ -3306,7 +3313,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const tpl = await this.driverTemplates();
     const msg = this.autoBlockedMessage(tpl, auto);
-    const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text: msg });
+    const payload: Record<string, unknown> = { chat_id: chatId, text: msg };
+    if (auto.blocked === 'BACK_TAP_FIRST' && auto.assignmentId) {
+      payload.reply_markup = {
+        inline_keyboard: [[{ text: tpl.btnBackAtOffice, callback_data: `backtap:${auto.assignmentId}` }]],
+      };
+    }
+    const sent = await this.call<{ message_id?: number }>('sendMessage', payload);
     if (auto.blocked === 'BACK_TAP_FIRST' && auto.assignmentId && sent?.message_id) {
       await this.trackTransientBot(chatId, auto.assignmentId, 'BACK', sent.message_id);
     }

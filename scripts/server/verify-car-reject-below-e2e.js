@@ -494,10 +494,16 @@ function fileOf(name) {
       'Before Back tap: photo+caption names the trip and asks to tap Back at Office',
       preBackText.slice(0, 200),
     );
+    const preBackBtn = preBackCall?.payload?.reply_markup?.inline_keyboard?.[0]?.[0];
+    check(
+      preBackBtn?.callback_data === `backtap:${state.asId}` && /Back at Office/.test(String(preBackBtn?.text || '')),
+      'Before Back tap: prompt carries a Back at Office button for this trip',
+      JSON.stringify(preBackBtn),
+    );
     a = await rawA();
     check(a.endOdoKm === null && a.pendingOdoStage === null, 'Before Back tap: no End reading or capture armed', JSON.stringify({ endOdoKm: a.endOdoKm, pendingOdoStage: a.pendingOdoStage }));
 
-    await tap(`returned:${state.asId}`, assignCardId);
+    await tap(`backtap:${state.asId}`, preBackPromptId);
     let backCard = await legCard('BACK');
     check(backCard && backCard.state === 'ASK_PHOTO', 'End: Back at Office opens the BACK card directly (no vehicle confirm)', JSON.stringify(backCard));
     const backCardId = backCard.messageId;
