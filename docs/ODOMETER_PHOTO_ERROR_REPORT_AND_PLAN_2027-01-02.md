@@ -4,7 +4,7 @@
 **Scope:** Car Request (Telegram Ready / Back at Office) and Ferry Trip (`/ferry` Start / End) odometer photo capture  
 **Audit source:** Production and Testing audit logs (`/api/audit-logs`), read with `sysadmin` on 2027-01-02. All queries were read-only.  
 **Code reference:** Server repo `/opt/admin` at `HEAD d1ff4a2` (parent `cdb24bd` = production build). All line refs below are from this server HEAD. The local workspace copy at `C:\BlessTech_Admin\ams` is older (`78da3fc`) and is not used for line refs.  
-**Later change:** Photo size rule fix (RC-1) is in commit `97cfe43`; message constant cleanup is `d64a5b5`; docs commit is `694576d`; `odometer-evidence-guard.test.ts` passes 12/12. Deployed to testing `:8030` and production `:80` on 2027-01-02 (production deploy log `/tmp/ams-deploy-prod-694576d.log`). Testing `:8030` also passed a real HTTP upload E2E (section 3.1.2) and a Telegram ferry bot flow E2E (section 3.1.3).  
+**Later change:** Photo size rule fix (RC-1) is in commit `97cfe43`; message constant cleanup is `d64a5b5`; docs commit is `694576d`; `odometer-evidence-guard.test.ts` passes 12/12. Deployed to testing `:8030` and production `:80` on 2027-01-02 (production deploy log `/tmp/ams-deploy-prod-694576d.log`). Testing `:8030` also passed a real HTTP upload E2E (section 3.1.2) and a Telegram ferry bot flow E2E (section 3.1.3). RC-14 and RC-15 are fixed in `ed7584e` and verified on testing `:8030` (`9a1a39f`, section 3.1.4); production is not changed.  
 **Report location:** Repo `docs/` (server path `/opt/admin/docs`)
 
 ---
@@ -170,8 +170,8 @@ Note: CAR-202612-0123 BACK **343,174** (typo; corrected to 343,147 next day) was
 | RC-7 | Old workspace/build behind deployed code | **Process / risk — resolved for this report** | Report refs use server HEAD `d1ff4a2` (parent `cdb24bd` = production); testing `7c6ebf8`; old local `78da3fc` |
 | RC-12 | Prior car BACK typo 343,174 raises last return above next real ferry START (343,156 / 343,173) | **Human data error + code/process gap** | `5a3530d9` BACK 343,174 (corrected to 343,147 next day); ferry `5374a279` 3 rejects + auto-release |
 | RC-13 | Existing tests encode the 400×400 rule and old photo wording | **Fixed — photo-size test updated in `97cfe43` (12/12 pass); wording tests fixed in HEAD** | `odometer-evidence-guard.test.ts` now tests the new size rule (199×500, 250×300 refused; 962×271, 408×248, 200×400 accepted); `telegram-odo-reject-templates.test.ts` lines 69, 134, 171 expect new-photo wording and assert no “photo saved” |
-| RC-14 | Web/admin odometer photo-size refusal is not audited; too-small photo not kept as pending | **Open — low priority (found by testing E2E 2027-01-02)** | `cars.service.ts` `captureOdometer` catch calls `recordRejectedCar` only for same-photo; `storeRejectedPhoto` runs `assertRealPhoto` so a too-small image returns null; HTTP 400 has the right message. Telegram path (RC-2/RC-3) is audited |
-| RC-15 | Ferry Telegram bot: photo-size refusal has no `FERRY_START_REJECTED` audit row and the driver message is the generic ferry error | **Open — low priority (found by ferry bot E2E 2027-01-02)** | `ferry-telegram.service.ts` `handlePhoto` catch uses `ferryError` + `driverFerryReason`, which has no size-rule mapping; `ferry.service.ts` `attachStart` throws the `storePhoto` error before `recordRejected`; section 3.1.3 |
+| RC-14 | Web/admin odometer photo-size refusal is not audited; too-small photo not kept as pending | **Fixed — commit `ed7584e`; verified on testing `:8030` (`9a1a39f`)** | `cars.service.ts` `captureOdometer` catch now calls `recordRejectedCar` for photo-guard reasons, writing `CAR_ODOMETER_REJECTED` (`via: web`, reason with actual size). Test: `test/car-odometer.test.ts` “too-small photo is refused and audited”. |
+| RC-15 | Ferry Telegram bot: photo-size refusal has no `FERRY_START_REJECTED` audit row and the driver message is the generic ferry error | **Fixed — commit `ed7584e`; verified on testing `:8030` (`9a1a39f`)** | `ferry.service.ts` `attachStart`/`attachEnd` record rejected START/END on photo-guard errors; `recordRejectedPhotoOnly` audits even when the photo cannot be kept; `driver-error-messages.ts` maps size refusals to a Burmese message with actual size + 200 px / 80,000 px rule. Tests: `test/ferry-rejected-photo.test.ts` (2 RC-15 cases), `test/telegram-odo-reject-templates.test.ts`. |
 
 ### 3.1 RC-1 — Real production photo error (main answer to “is it the code?”) — FIXED
 
@@ -265,7 +265,33 @@ Script: `scripts/server/verify-ferry-odo-size-e2e.js` (run inside `ams-test-back
 
 Result: **12 passed, 0 failed**. Cleanup verified: `ferry_trips` note `e2e%` = 0, test `telegramChatId` = 0, vehicles `YGN-1234` / `YGN-5678` back to `AVAILABLE`, both uploaded ferry photos removed from testing uploads.
 
-**Finding from this bot E2E (RC-15):** the 96×96 refusal in the ferry Telegram path produces no `FERRY_START_REJECTED` audit row and no kept rejected photo, and the driver message is the generic ferry error (does not show the actual size or the 200 px / 80,000 px rule).
+**Finding from this bot E2E (RC-15, now fixed):** the 96×96 refusal in the ferry Telegram path produced no `FERRY_START_REJECTED` audit row and no kept rejected photo, and the driver message was the generic ferry error. Fixed in `ed7584e`; see section 3.1.4.
+
+### 3.1.4 RC-14 / RC-15 fix and testing verification — 2027-01-02 (commit `ed7584e`, testing `9a1a39f`)
+
+**Fix (`ed7584e`)**
+
+- Web/admin (`cars.service.ts` `captureOdometer`): photo-guard refusals now call `recordRejectedCar`, writing a `CAR_ODOMETER_REJECTED` audit row (stage, km, English reason with actual size, `via: web`). The HTTP 400 message was already correct.
+- Ferry START/END (`ferry.service.ts`): a photo-guard error from `storePhoto` is recorded on the trip and audited (`FERRY_START_REJECTED` / `FERRY_END_REJECTED`) before the error is rethrown; `recordRejectedPhotoOnly` audits even when the refused photo cannot be kept as evidence.
+- Driver message (`settings/driver-error-messages.ts`): the size refusal now maps to Burmese text with the actual size and the rule — `odometer ဓာတ်ပုံက သေးငယ်လွန်းပါသည် (ဤပုံမှာ 96×96 px) — အနည်းဆုံး အတိုဘက် 200 px နှင့် စုစုပေါင်း 80,000 pixels ရှိရပါမည်။ မှန်သော odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။` (the <10 KB file refusal also shows its KB and the rule).
+
+**Unit tests (Docker on server, old test image mount)**
+
+- `test/car-odometer.test.ts`: 60 passed, 0 failed (new RC-14 case checks the audit row).
+- `test/ferry-rejected-photo.test.ts`: 17 passed, 0 failed (2 new RC-15 cases: with km and photo-only).
+- `test/telegram-odo-reject-templates.test.ts`: new size-message test passed (2 unrelated source-pin tests fail in the backend-only mount because `frontend/src` is not mounted; not code failures).
+- `test/ferry-corrections.test.ts` 41/41 and `test/odometer-evidence-guard.test.ts` 12/12 passed.
+
+**Testing `:8030` deploy (`9a1a39f`, `NO_PULL=1 bash scripts/server/deploy-testing.sh`, exit 0)**
+
+- Image stamps `9a1a39f`; night gate 172/172 suites; parity gate PASS; SSE smoke PASS; ferry E2E 36 passed; health OK.
+- `:8030/api/build` = `9a1a39f`; production `:80/api/build` = `694576d` (untouched).
+
+**Live E2E after fix**
+
+- HTTP E2E (`verify-odo-photo-size-e2e.sh`, exit 0): 96×96 → HTTP 400 with the size message and now **1 `CAR_ODOMETER_REJECTED` audit row** (`via: web`, reason has `96×96 px`); 962×271 READY → 201; 408×248 BACK → 201.
+- Telegram ferry bot E2E (`verify-ferry-odo-size-e2e.js`, **15 passed, 0 failed**): 962×271 start and 408×248 return accepted; 96×96 refused with the Burmese message containing `96×96 px`, `200 px`, `80,000`; trip keeps `rejectedOdoStage=START`, no km, no photo; **1 `FERRY_START_REJECTED` audit row**.
+- Cleanup verified after both: `request_documents` 94, `car_assignments` 36, fixture audit rows 0, `ferry_trips` e2e 0, test chat ids 0, all uploaded photos removed.
 
 **Findings from this E2E (recorded, not fixed):**
 
@@ -453,4 +479,4 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 - The earlier Bun test runs (photo 962×271/408×248, old wording, old routing pins) were on local `78da3fc`. Server host has no `node` in PATH, so `odometer-evidence-guard.test.ts` was run inside the Docker image on the server after the fix: 12/12 pass.
 - Three rejected ferry photos from `5374a279` (343,156 / 3,413,133 / 343,173) were downloaded and visually read; they confirm the readings above. The 962×271 car photo was not downloaded because its request record returns an empty response through the API; the size rule was reproduced with a synthetic image of the same dimensions on the old checkout and was present at `d1ff4a2`; it is now fixed in `97cfe43` and the rule test passes 12/12.
 - `CAR_ODOMETER_START_BACKFILLED` appears in production audit (2026-12-30, user `phoopyae`) but has no source/test match in server HEAD; its implementation could not be verified from this repository.
-- No production or testing data was changed by this audit. The production deploy changed the running containers to `694576d` (DB and uploads backups taken first). The production photo size guard smoke test ran inside `ams-backend-1` with `/tmp` files only. On testing `:8030`, the guard was checked end to end with real HTTP multipart uploads (section 3.1.2) and with the real Telegram ferry bot flow (section 3.1.3); all fixtures, photos and audit rows were removed afterward (baseline counts restored).
+- No production or testing data was changed by this audit. The production deploy changed the running containers to `694576d` (DB and uploads backups taken first). The production photo size guard smoke test ran inside `ams-backend-1` with `/tmp` files only. On testing `:8030`, the guard was checked end to end with real HTTP multipart uploads (section 3.1.2) and with the real Telegram ferry bot flow (section 3.1.3), then re-checked after the RC-14/RC-15 fix (section 3.1.4); all fixtures, photos and audit rows were removed afterward (baseline counts restored).
