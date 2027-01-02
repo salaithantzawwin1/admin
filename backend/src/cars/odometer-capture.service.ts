@@ -76,12 +76,14 @@ const MAX_BYTES = 5 * 1024 * 1024;
 
 /**
  * Evidence has to be a real dashboard photo, not a test image.
- * A phone picture is tens of kilobytes wide-screen; a 96×96 test gradient is
- * 786 bytes. Both floors are far below any genuine capture, so a correct photo
- * is never refused.
+ * A phone picture is tens of kilobytes; a 96×96 test gradient is 786 bytes.
+ * Wide dashboard crops are valid even when the height is below 400 px, so the
+ * rule is a 200 px short edge plus an 80,000-pixel total area. A 96×96 test
+ * gradient is 9,216 pixels and still fails.
  */
 const MIN_BYTES = 10 * 1024;
-const MIN_EDGE = 400;
+const MIN_SHORT_EDGE = 200;
+const MIN_PIXELS = 80_000;
 
 /**
  * The fingerprint of one photo after the metadata strip — the bytes that will
@@ -118,10 +120,23 @@ function assertRealPhoto(buffer: Buffer) {
     );
   }
   const size = imageSize(buffer);
-  if (!size || size.width < MIN_EDGE || size.height < MIN_EDGE) {
-    const got = size ? ' (this one is ' + size.width + '×' + size.height + ')' : '';
+  if (!size) {
     throw new BadRequestException(
-      'The odometer photo must be at least ' + MIN_EDGE + '×' + MIN_EDGE + ' pixels' + got,
+      'The odometer photo is not a readable image — send a JPEG, PNG or WebP dashboard photo',
+    );
+  }
+  const shortEdge = Math.min(size.width, size.height);
+  const pixels = size.width * size.height;
+  if (shortEdge < MIN_SHORT_EDGE || pixels < MIN_PIXELS) {
+    throw new BadRequestException(
+      'The odometer photo is too small (this one is ' +
+        size.width +
+        '×' +
+        size.height +
+        ' px) — it must be at least ' +
+        MIN_SHORT_EDGE +
+        ' px on the short edge and ' +
+        '80,000 total pixels',
     );
   }
 }

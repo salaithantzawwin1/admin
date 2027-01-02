@@ -3,8 +3,9 @@
  *
  * A 96×96 test gradient (786 bytes) was once accepted as a ferry departure
  * photo, sat on an OPEN trip and would have become odometer evidence. The
- * capture engine now refuses anything that is obviously not a phone picture,
- * and refuses it before the file is written.
+ * capture engine refuses anything that is obviously not a phone picture before
+ * the file is written. The rule is a 200 px short edge plus an 80,000-pixel
+ * total area, so wide 962×271 dashboard crops are accepted.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/odometer-evidence-guard.test.ts
  */
@@ -123,9 +124,41 @@ async function main() {
     const thumbnail = png(96, 96, 20 * 1024);
     await assert.rejects(
       () => svc.storePhoto('ferry', { buffer: thumbnail }, null),
-      /at least 400×400 pixels \(this one is 96×96\)/,
+      /too small \(this one is 96×96 px\) — it must be at least 200 px on the short edge and 80,000 total pixels/,
     );
     assert.deepStrictEqual(written(), []);
+  });
+
+  await test('refuses a photo with a short edge below 200 px', async () => {
+    const narrow = png(199, 500, 40 * 1024);
+    await assert.rejects(
+      () => svc.storePhoto('ferry', { buffer: narrow }, null),
+      /too small \(this one is 199×500 px\)/,
+    );
+    assert.deepStrictEqual(written(), []);
+  });
+
+  await test('refuses a photo with fewer than 80,000 total pixels', async () => {
+    const small = png(250, 300, 40 * 1024);
+    await assert.rejects(
+      () => svc.storePhoto('ferry', { buffer: small }, null),
+      /too small \(this one is 250×300 px\)/,
+    );
+    assert.deepStrictEqual(written(), []);
+  });
+
+  await test('accepts wide dashboard crops (962×271 and 408×248)', async () => {
+    for (const [width, height] of [[962, 271], [408, 248]] as const) {
+      const crop = png(width, height, 40 * 1024);
+      const { stored } = await svc.storePhoto('ferry', { buffer: crop }, null);
+      assert.ok(stored && /\.png$/.test(stored), `${width}×${height} stored`);
+    }
+  });
+
+  await test('accepts the exact 200 px short-edge boundary (200×400)', async () => {
+    const boundary = png(200, 400, 40 * 1024);
+    const { stored } = await svc.storePhoto('ferry', { buffer: boundary }, null);
+    assert.ok(stored && /\.png$/.test(stored), '200×400 is 80,000 pixels');
   });
 
   await test('accepts a real-sized dashboard photo and stores it', async () => {
