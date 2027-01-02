@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmPanel } from './ConfirmPanel';
 
 /** Lock body scroll while `active`. */
@@ -19,18 +19,19 @@ function focusablesIn(root: HTMLElement) {
 
 /**
  * Trap Tab focus inside `ref` while `active` (a11y): Tab/Shift+Tab cycle
- * through focusable children; on open, focus moves to the first one.
+ * through focusable children; on open, focus moves to the first one, or to
+ * `initialFocusRef` when given (e.g. a dialog heading with tabIndex={-1}).
  * `suspended` pauses the Tab listener (e.g. while a nested alertdialog owns
  * focus) without moving or restoring focus.
  */
-export function useFocusTrap<T extends HTMLElement>(active: boolean, suspended = false) {
+export function useFocusTrap<T extends HTMLElement>(active: boolean, suspended = false, initialFocusRef?: RefObject<HTMLElement | null>) {
   const ref = useRef<T | null>(null);
 
   useEffect(() => {
     if (!active || !ref.current) return;
     const root = ref.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const first = focusablesIn(root)[0];
+    const first = initialFocusRef?.current ?? focusablesIn(root)[0];
     (first ?? root).focus();
     return () => {
       // Restore focus to the element that opened the modal/dialog. Defer the
@@ -54,10 +55,13 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean, suspended =
       const firstEl = list[0];
       const lastEl = list[list.length - 1];
       const activeEl = document.activeElement;
-      if (e.shiftKey && activeEl === firstEl) {
+      const idx = list.indexOf(activeEl as HTMLElement);
+      // idx === -1: focus sits on a non-focusable target inside the dialog
+      // (e.g. the heading). Either Tab direction then enters the focusable list.
+      if (e.shiftKey && idx <= 0) {
         e.preventDefault();
         lastEl.focus();
-      } else if (!e.shiftKey && activeEl === lastEl) {
+      } else if (!e.shiftKey && (idx === -1 || idx === list.length - 1)) {
         e.preventDefault();
         firstEl.focus();
       }

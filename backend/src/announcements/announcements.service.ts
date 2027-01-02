@@ -311,6 +311,16 @@ export class AnnouncementsService {
         : priorityChanged
           ? false
           : a.requiresAck;
+    // Turning acknowledgement off after people have already acked would orphan
+    // the ack history (ackAt rows are kept). Keep the button on instead.
+    if (a.requiresAck && !nextRequiresAck) {
+      const acked = await this.prisma.announcementRead.count({
+        where: { announcementId: id, ackAt: { not: null } },
+      });
+      if (acked > 0) {
+        throw new ConflictException('This notice already has acknowledgements — keep the Acknowledge button on');
+      }
+    }
     const updated = await this.prisma.announcement.update({
       where: { id },
       data: {

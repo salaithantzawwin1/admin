@@ -720,7 +720,10 @@ function ReadStatsModal({ announcement, stats, error, refreshing, onClose, onRet
   onRefresh: () => void;
 }) {
   useScrollLock(true);
-  const trapRef = useFocusTrap<HTMLDivElement>(true);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  // Focus the heading (not the close button) on open so no blue focus ring
+  // flashes immediately; the Tab trap still cycles through all controls.
+  const trapRef = useFocusTrap<HTMLDivElement>(true, false, titleRef);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const copyTimer = useRef<number | null>(null);
   const [tab, setTab] = useState<'people' | 'departments'>('people');
@@ -827,7 +830,7 @@ function ReadStatsModal({ announcement, stats, error, refreshing, onClose, onRet
         className="read-stats-modal bg-white text-slate-900"
       >
         <div className="flex flex-none items-center justify-between gap-3 px-5 pb-3 pt-5">
-          <h2 id="rs-title" className="truncate text-[17px] font-semibold tracking-[-0.01em] text-slate-900">{title}</h2>
+          <h2 id="rs-title" ref={titleRef} tabIndex={-1} className="truncate text-[17px] font-semibold tracking-[-0.01em] text-slate-900 outline-none">{title}</h2>
           <div className="flex flex-none items-center gap-1">
             <button
               type="button"
@@ -985,7 +988,11 @@ function ReadStatsModal({ announcement, stats, error, refreshing, onClose, onRet
                   </div>
                   <div className="border-t border-slate-100">
                     {visibleDepartments.map((d) => {
-                      const pct = d.target > 0 ? Math.round((d.read / d.target) * 100) : 0;
+                      // A nonzero read must never display as 0% with an empty bar
+                      // (e.g. 1/300): clamp the displayed value and bar width to 1% min.
+                      const pct = d.target > 0 && d.read > 0
+                        ? Math.min(100, Math.max(1, Math.round((d.read / d.target) * 100)))
+                        : 0;
                       const barColor = d.read === 0 ? 'bg-blue-600' : pct >= 50 ? 'bg-emerald-600' : 'bg-amber-500';
                       return (
                         <div
@@ -1319,6 +1326,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   // An expiry the admin did not touch is not re-sent, so it must not be judged.
   const SERVER_RULE: Record<string, string> = { END_BEFORE_SEND: SEND_RULE, END_IN_PAST: LIVE_RULE };
   const endAtUnchanged = !!editing && form.endAt === fmtDateTimeInput(editing.endAt);
+  // A notice that already has acknowledgements keeps the Acknowledge button on:
+  // turning it off would orphan the ack history (the server also enforces this).
+  const ackHistoryLocked = !!editing && editing.requiresAck && (editing.ackCount ?? 0) > 0;
   const endRule = (endAt: string, publishAt: string, live: boolean): string | undefined => {
     if (!endAt) return undefined;
     const end = new Date(endAt).getTime();
@@ -1355,7 +1365,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       const body: Record<string, unknown> = {
         title: form.title, content: form.content, category: form.category, priority: form.priority,
         // NORMAL may opt into the Acknowledge button; higher priorities always require ack.
-        requiresAck: form.priority === 'NORMAL' ? form.requiresAck : true,
+        requiresAck: form.priority === 'NORMAL' ? (ackHistoryLocked ? true : form.requiresAck) : true,
         // publishAt is fixed once the notice exists: the PATCH does not accept it
         ...(!editing && form.publishAt ? { publishAt: new Date(form.publishAt).toISOString() } : {}),
         ...(form.endAt ? { endAt: new Date(form.endAt).toISOString() } : {}),
@@ -1821,7 +1831,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                     setForm((f) => ({
                       ...f,
                       priority: p,
-                      requiresAck: p === 'NORMAL' ? (f.priority === 'NORMAL' ? f.requiresAck : false) : true,
+                      requiresAck: p === 'NORMAL' ? (ackHistoryLocked ? true : (f.priority === 'NORMAL' ? f.requiresAck : false)) : true,
                     }));
                   }}
                 >
@@ -1829,17 +1839,21 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                 </Select>
               </div>
               {form.priority === 'NORMAL' ? (
-                <label htmlFor="announcement-requires-ack" className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2.5">
+                <label htmlFor="announcement-requires-ack" className={`flex items-start gap-2.5 rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2.5 ${ackHistoryLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
                   <input
                     id="announcement-requires-ack"
                     type="checkbox"
-                    checked={form.requiresAck}
+                    checked={ackHistoryLocked ? true : form.requiresAck}
+                    disabled={ackHistoryLocked}
                     onChange={(e) => setForm((f) => ({ ...f, requiresAck: e.target.checked }))}
-                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                   />
                   <span>
                     <span className="block text-xs font-medium text-gray-700">Require acknowledgement (show Acknowledge button)</span>
                     <span className="block text-[11px] text-gray-500">Employees press “Acknowledge…” and confirm “I acknowledge this notice”; acknowledgements are counted in Read stats. Leave unchecked for a normal read-only notice.</span>
+                    {ackHistoryLocked && (
+                      <span className="mt-1 block text-[11px] font-medium text-amber-700">This notice already has acknowledgements, so the Acknowledge button must stay on.</span>
+                    )}
                   </span>
                 </label>
               ) : (

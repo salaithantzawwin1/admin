@@ -93,6 +93,7 @@ function makeService(opts: {
     },
     announcementRead: {
       findMany: async () => acked.map((userId) => ({ announcementId: ANN, userId, ackAt: new Date() })),
+      count: async () => acked.length,
     },
     attachment: {
       findMany: async () => Array.from({ length: opts.attachmentCount ?? 1 }, (_, i) => ({ storedName: `p${i}.jpg` })),
@@ -271,6 +272,25 @@ async function main() {
     svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: true });
     await svc.update(ANN, { priority: 'NORMAL', requiresAck: false }, { userId: 'admin', username: 'admin' });
     assert.strictEqual(calls.notifyMany.length, 0);
+  });
+
+  await test('ack OFF: refusing when acknowledgements already exist saves nothing', async () => {
+    const { svc, calls } = makeService({ acked: ['u-1'] });
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'NORMAL', requiresAck: true });
+    await assert.rejects(
+      () => svc.update(ANN, { priority: 'NORMAL', requiresAck: false }, { userId: 'admin', username: 'admin' }),
+      /already has acknowledgements/,
+    );
+    assert.strictEqual(calls.audit.filter((e: any) => e.action === 'ANNOUNCEMENT_UPDATED').length, 0, 'no audit row written');
+  });
+
+  await test('ack OFF: lowering priority with existing acks is also refused', async () => {
+    const { svc } = makeService({ acked: ['u-1'] });
+    svc.prisma.announcement.findUnique = async () => row({ priority: 'IMPORTANT', requiresAck: true });
+    await assert.rejects(
+      () => svc.update(ANN, { priority: 'NORMAL' }, { userId: 'admin', username: 'admin' }),
+      /already has acknowledgements/,
+    );
   });
 
   await test('ack ON: a title edit on an ack-required notice does not re-notify', async () => {
