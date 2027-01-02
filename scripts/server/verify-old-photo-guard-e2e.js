@@ -219,7 +219,7 @@ function makePng(width, height) {
     const rej = await prisma.auditLog.findMany({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' }, orderBy: { createdAt: 'asc' } });
     ok('old-photo resend audited with the guard reason, no duplicate photo name', rej.length === 2 && rej[1].newValue?.reason === REJECTED_PHOTO_REASON && rej[1].newValue?.photoName === undefined, JSON.stringify(rej.map((r) => r.newValue)).slice(0, 220));
     ok('default template carries the {vehicleNo} pick line', DEFAULT_DRIVER_TEMPLATES.ferryAskPhoto === askTemplate);
-    ok('default return-done template names the vehicle', DEFAULT_DRIVER_TEMPLATES.ferryReturnDone.startsWith('✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး'));
+    ok('default return-done template names the vehicle', DEFAULT_DRIVER_TEMPLATES.ferryReturnDone.startsWith('✅ Vehicle {vehicleNo} အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး'));
   } catch (e) {
     fatal = e;
   } finally {

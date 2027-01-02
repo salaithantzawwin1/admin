@@ -1208,7 +1208,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryCancelled: "🚫 ဖယ်ရီ ခရီးစဉ် ပယ်ဖျက်ပြီး — {vehicleNo}",
   ferryReturnHead: "🏁 ရုံးပြန်ရောက် — {vehicleNo}",
   ferryLongOpen: "⏱ {hours} နာရီကြာ ထွက်ခွာနေသည်",
-  ferryReturnDone: "✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}",
+  ferryReturnDone: "✅ Vehicle {vehicleNo} အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} <b>Start</b> <b>{from}</b> → <b>End</b> <b>{to}</b> km{kmPart}{timePart}",
   ferryReturnNewTrip: "ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ",
   ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
   ferryError: "⛔ {reason}",
@@ -2166,7 +2166,11 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
   ) {
     return DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing;
   }
-  if (key === 'ferryReturnDone' && v === '✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}') {
+  if (
+    key === 'ferryReturnDone' &&
+    (v === '✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}' ||
+      v === '✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}')
+  ) {
     return DEFAULT_DRIVER_TEMPLATES.ferryReturnDone;
   }
   if (key === 'ferryAskReturnPhoto' && v === '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ') {

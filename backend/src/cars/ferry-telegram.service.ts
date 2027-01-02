@@ -578,7 +578,7 @@ export class FerryTelegramService {
       parts.push(samePhoto ? tpl.ferryReturnPhotoSamePhoto : tpl.ferryReturnPhotoMissing);
     }
     await this.cleanupFerryChat(chatId);
-    await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
+    await this.say(chatId, parts.join(' '));
   }
 
   /** Both halves are on the row: tell the driver, then the one Administration card (§11.1). */

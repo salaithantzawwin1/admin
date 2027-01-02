@@ -590,7 +590,7 @@ async function main() {
     await h.bot.handleText(CHAT, '45268');
     assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
     assert.strictEqual(h.db.trips[0].status, 'CLOSED', 'the typed return number closes the trip');
-    assert.match(h.last().text, /45,210 → 45,268 km/);
+    assert.match(h.last().text, /<b>Start<\/b> <b>45,210<\/b> → <b>End<\/b> <b>45,268<\/b> km/);
   });
 
   await test('the return card names the vehicle when the return photo is already on the row and only the number is missing', async () => {
@@ -630,7 +630,7 @@ async function main() {
     await h.bot.handleText(CHAT, '45268');
     assert.strictEqual(h.db.trips[0].status, 'CLOSED');
     assert.ok(h.db.trips[0].endedAt);
-    assert.match(h.last().text, /45,210 → 45,268 km/);
+    assert.match(h.last().text, /<b>Start<\/b> <b>45,210<\/b> → <b>End<\/b> <b>45,268<\/b> km/);
     assert.match(h.last().text, /58 km/);
     assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
     assert.strictEqual(h.db.drivers[0].status, 'AVAILABLE');
@@ -697,7 +697,7 @@ async function main() {
     await h.bot.handleText(CHAT, '45210');
 
     await h.bot.handleText(CHAT, '45268');
-    assert.match(h.last().text, /45,210 → 45,268 km/, 'the number closes and confirms');
+    assert.match(h.last().text, /<b>Start<\/b> <b>45,210<\/b> → <b>End<\/b> <b>45,268<\/b> km/, 'the number closes and confirms');
     assert.strictEqual(h.db.trips[0].endOdoKm, 45268, 'the recorded number');
     assert.strictEqual(h.db.trips[0].status, 'CLOSED');
     await h.bot.handleText(CHAT, '45269');
@@ -1205,11 +1205,11 @@ async function main() {
     const trip = h.db.trips[0];
     assert.strictEqual(trip.status, 'CLOSED');
     assert.strictEqual(trip.endOdoPhoto, null, 'same photo is never the return photo');
-    assert.match(h.last().text, /✅ Vehicle CAR-1 Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — CAR-1 12,016 → 12,019 km \(3 km\)/);
+    assert.match(h.last().text, /✅ Vehicle CAR-1 အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — CAR-1 <b>Start<\/b> <b>12,016<\/b> → <b>End<\/b> <b>12,019<\/b> km \(3 km\)/);
     assert.match(h.last().text, /အရင်ပုံနှင့် တူနေသဖြင့် လက်မခံပါ/);
     assert.match(h.last().text, /ပြန်ရောက် odometer ဓာတ်ပုံအသစ် ရိုက်ပြီး ပြန်ပို့ပါ/);
     assert.ok(!/Administration က နောက်မှ တောင်းနိုင်ပါသည်/.test(h.last().text), 'old vague suffix is gone');
-    assert.match(h.last().text, /ခရီးအသစ် စဖို့ \/ferry ရိုက်ပါ/);
+    assert.ok(!/ခရီးအသစ် စဖို့ \/ferry ရိုက်ပါ/.test(h.last().text), 'new-trip hint line is no longer appended');
   });
 
   await test('W3: an old expired gap does not hide the newer photographed ALREADY reply', async () => {
@@ -1361,7 +1361,7 @@ async function main() {
     assert.strictEqual(remaining.length, 1, 'only the final success remains');
     assert.strictEqual(remaining[0].messageId, h.last().messageId);
     assert.strictEqual(remaining[0].role, 'BOT');
-    assert.match(h.last().text, /45,210 → 45,268 km/);
+    assert.match(h.last().text, /<b>Start<\/b> <b>45,210<\/b> → <b>End<\/b> <b>45,268<\/b> km/);
     assert.ok(h.db.ferryMessages.filter((m) => m.cleanupStatus === 'DELETED').every((m) => m.deletedAt));
   });
 

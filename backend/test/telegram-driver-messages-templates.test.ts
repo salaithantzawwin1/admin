@@ -219,10 +219,12 @@ async function main() {
   await test('defaults: ferry return done names the vehicle and a same-photo return photo asks for a new photo', () => {
     assert.strictEqual(
       fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, { vehicleNo: 'YGN-1234', from: '341,945', to: '341,950', kmPart: ' (5 km)', timePart: '' }),
-      '✅ Vehicle YGN-1234 Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — YGN-1234 341,945 → 341,950 km (5 km)',
+      '✅ Vehicle YGN-1234 အတွက် Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — YGN-1234 <b>Start</b> <b>341,945</b> → <b>End</b> <b>341,950</b> km (5 km)',
     );
     const n = normalizeDriverTemplates({ ferryReturnDone: '✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}' });
     assert.strictEqual(n.ferryReturnDone, DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, 'previous default wording upgrades');
+    const nOld = normalizeDriverTemplates({ ferryReturnDone: '✅ Vehicle {vehicleNo} Ferry ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}' });
+    assert.strictEqual(nOld.ferryReturnDone, DEFAULT_DRIVER_TEMPLATES.ferryReturnDone, 'saved pre-bold default wording upgrades');
     assert.strictEqual(normalizeDriverTemplates({ ferryReturnDone: 'CUSTOM {vehicleNo}' }).ferryReturnDone, 'CUSTOM {vehicleNo}');
     assert.ok(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('အရင်ပုံ') && DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoSamePhoto.includes('ဓာတ်ပုံအသစ်'), 'same-photo suffix names the earlier photo and asks for a new photo');
     assert.ok(/ဓာတ်ပုံအသစ်/.test(DEFAULT_DRIVER_TEMPLATES.ferryReturnPhotoMissing), 'missing-photo suffix asks for a new photo');
