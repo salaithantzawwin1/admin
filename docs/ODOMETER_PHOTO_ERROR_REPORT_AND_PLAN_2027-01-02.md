@@ -732,10 +732,10 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 **Acceptance:** Production-sized crops accepted; tiny test gradients still refused — met.
 
-### Phase 3 — Photo error wording and bad-photo retries (RC-2, RC-3) — fixed in HEAD
+### Phase 3 — Photo error wording and bad-photo retries (RC-2, RC-3) — fixed in HEAD; `rejectPhoto` template: WATCH (deferred)
 
 1. No change needed for the false “photo saved” wording or pending re-arm; both are fixed at `d1ff4a2` (lines in 3.5).
-2. Optional: add a dedicated `rejectPhoto` template if product wants photo errors to say only “send a new photo” instead of the generic new-number + new-photo text.
+2. **WATCH — will do only if real driver cases appear (recorded 2027-01-02).** Optional: add a dedicated `rejectPhoto` template if product wants photo errors to say only “send a new photo” instead of the generic new-number + new-photo text. Current generic wording is accurate, so no change is scheduled; revisit if drivers report confusion in real use.
 3. Run `test/telegram-odo-reject-templates.test.ts` (lines 69, 134, 171) and `test/car-odometer-pending-photo.test.ts` to keep this behavior pinned.
 
 **Acceptance:** Driver sees “send new number and new photo”; refused photo cannot be reused; number errors still work.
@@ -757,7 +757,9 @@ Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:0
 
 **Acceptance:** Ferry upper-bound tests pass; the backfill action is either in HEAD with tests or formally documented as an external operation.
 
-### Phase 6 — Image documents (RC-4) — P2 (optional enhancement)
+### Phase 6 — Image documents (RC-4) — P2; WATCH — will do only if real driver cases appear (recorded 2027-01-02)
+
+**Decision (2027-01-02): WATCH — defer until real driver cases appear.** Drivers normally use the Telegram camera, which sends a normal Telegram Photo (JPEG). The current clear `odoDocumentAsPhoto` reply (“resend as a Photo”) is enough for now; the PNG/other formats seen in testing come from test fixtures, not normal driver use. Keep watching production audit/log for real document uploads (including HEIC as a document); implement direct document ingestion only if such cases appear.
 
 1. HEAD already replies with `odoDocumentAsPhoto` instead of dropping the document (`telegram.service.ts` lines 730–734, 3820–3840; template line 1058; tests `ferry-telegram-flow.test.ts` lines 967–1015).
 2. If product wants direct ingestion: handle `u.message.document` when its MIME type / extension is `image/jpeg`, `image/png` or `image/webp`; send it through the same odometer handler.
