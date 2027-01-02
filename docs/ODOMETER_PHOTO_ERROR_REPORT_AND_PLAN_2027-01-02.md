@@ -1,0 +1,362 @@
+# Odometer Photo Error — Audit Report and Implementation Plan
+
+**Date:** 2027-01-02 (Yangon)  
+**Scope:** Car Request (Telegram Ready / Back at Office) and Ferry Trip (`/ferry` Start / End) odometer photo capture  
+**Audit source:** Production and Testing audit logs (`/api/audit-logs`), read with `sysadmin` on 2027-01-02. All queries were read-only.  
+**Code reference:** Server repo `/opt/admin` at `HEAD d1ff4a2` (parent `cdb24bd` = production build). All line refs below are from this server HEAD. The local workspace copy at `C:\BlessTech_Admin\ams` is older (`78da3fc`) and is not used for line refs.  
+**Report location:** Repo `docs/` (server path `/opt/admin/docs`)
+
+---
+
+## 1. Executive Summary (အနှစ်ချုပ်)
+
+Production audit log ကို ဝင်စစ်ပြီးနောက် အဓိကတွေ့ရှိချက်များ:
+
+1. **Car Request — ဓာတ်ပုံကြောင့် အမှန်တကယ် error ဖြစ်နေသည်။**
+   - 2026-12-24 တွင် CAR-202612-0099 ၏ BACK ဓာတ်ပုံ (962×271 px) ကို **နှစ်ကြိမ်ဆက်တိုက် ငြင်းခဲ့သည်**။ Driver က ဓာတ်ပုံအသစ်ပို့ပြီး ၂၉ စက္ကန့်အကြာ လက်ခံသွားသည်။
+   - အကြောင်းရင်းက `odometer-capture.service.ts` ထဲက **400×400 px အနည်းဆုံးစည်းမျဉ်း** ဖြစ်သည်။ Dashboard ကို အကျယ်ရှည်ပြီး နိမ့်အောင် crop လုပ်ထားသော ဓာတ်ပုံ (962×271) သည် ဖတ်နိုင်သော်လည်း width/height နှစ်ခုလုံး ≥ 400 မဖြစ်သဖြင့် ငြင်းခံရသည်။ ဤအချက်သည် server HEAD `d1ff4a2` တွင်လည်း **မပြင်ရသေးပါ**။
+2. **Car နှင့် Ferry flow ကြားတွင် pending odometer ရောနှောနေသည် (Cross-flow bug)။**
+   - Production audit တွင် `180,425` နှင့် `180,749` သည် **6P5997 ကား၏ ferry start ကြိုးစားမှုများ** ဖြစ်သော်လည်း Car assignment (9F1213 / 4E2241) ၏ pending odometer အဖြစ် ရောက်နေသည်။ Admin note က “old build ec6246e” ဟု ဖော်ပြထားသည်။
+   - Server HEAD `d1ff4a2` တွင် ဤပြဿနာအတွက် **W2/P3 fix များ ပါပြီး** — stale car pending ကို ဖျက်ပြီး open ferry ကို ပို့သည်။ Ferry start မလုပ်မီ live car assignment ရှိလျှင် ပိတ်သည်။ Ferry pick လုပ်ချိန်တွင် driver ရဲ့ dangling car pending ကို ရှင်းသည်။ ဆက်စပ် regression test များလည်း ရှိသည် (section 3.2)။
+3. **Ferry Trip — ဓာတ်ပုံ rejection မရှိပါ။ ဂဏန်း guard က trip ကို ပိတ်ဆို့ခဲ့သည်။**
+   - 2026-12-31 တွင် 9F1213 ၏ ferry start အတွက် `343,156` (last return 343,174 ထက်နည်း), `3,413,133` (extra digit), `343,173` (၁ km သာ နည်း) ဟူသော ဂဏန်း ၃ ကြိမ် ငြင်းခံရသည်။
+   - Trip သည် 2027-01-01 05:00 Yangon cutoff တွင် auto-release ဖြစ်ပြီး Admin က နောက်မှ `343,156 → 343,173` ဖြင့် manual ပြီးစီးခဲ့သည်။ ဓာတ်ပုံ မရှိပါ။
+   - 2026-12-23 တွင်လည်း 9F1213 start `342,832` သည် last return `342,833` ထက် ၁ km နည်းသဖြင့် ငြင်းခံရပြီး နောက်မှ `342,844` ဖြင့် လက်ခံခဲ့သည်။
+4. **Server HEAD `d1ff4a2` တွင် ပြင်ပြီးသားနှင့် မပြင်ရသေးသော အချက်များ။**
+   - **ပြင်ပြီး:** Photo error wording (“ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ” မဟုတ်တော့ပါ — ဂဏန်းအသစ် + ဓာတ်ပုံအသစ် တောင်းသည်); rejected photo ကို pending အဖြစ် ပြန်မထားတော့ဘဲ ဖျက်သည်; document ပို့လျှင် “Photo အဖြစ် ပြန်ပို့ပါ” ဟု ပြန်ဖြေသည်; ferry START/END တွင် 200 km upper-bound guard ရှိသည်; `FERRY_END_PHOTO_LATE` နှင့် `CAR_ODOMETER_PENDING_CLEARED` source ရှိသည်။
+   - **မပြင်ရသေး:** 400×400 photo size rule; below-last-return rejection အတွက် driver/desk အတွက် လျင်မြန်သော recovery flow မရှိခြင်း; image document ကို odometer အဖြစ် တိုက်ရိုက်မလက်ခံခြင်း (HEAD က ရည်ရွယ်ချက်ရှိရှိ ပြန်ပို့ခိုင်းသည်)။
+   - **Source မတွေ့:** Production audit တွင် `CAR_ODOMETER_START_BACKFILLED` (2026-12-30, user `phoopyae`, 2 rows) ရှိသည်။ သို့သော် server HEAD source/test တွင် ဤ action မတွေ့ပါ။
+5. **Build references:** Server repo HEAD `d1ff4a2` (parent `cdb24bd` = production build); testing backend `7c6ebf8` (older); old local workspace `78da3fc` (stale). ဤ report ရဲ့ line refs အားလုံးကို server HEAD `d1ff4a2` နှင့် တိုက်စစ်ထားသည်။
+
+---
+
+## 2. Production Audit Evidence
+
+Times are converted from UTC to Yangon (+06:30).
+
+### 2.1 Production Car Request — `CAR_ODOMETER_REJECTED` (total 15)
+
+| Yangon time | Record / doc | Vehicle | Stage | Reading | Reason / outcome |
+|---|---|---|---:|---:|---|
+| 2026-12-31 09:26:51 | `2c56b0ef…` / CAR-202612-0118 | 9F1213 | READY | 236,035 | Below last return 343,100. Resent `343,100` at 09:29:11 (accepted); BACK 343,119 at 10:47:13 |
+| 2026-12-30 17:43:53 | `9e680653…` / CAR-202612-0110 | 4E2241 | READY | 180,749 | Below last return 235,930. Later audit says 180,749 belongs to 6P5997 ferry start; pending cleared; start inferred 235,959 |
+| 2026-12-30 08:38:21 | `920d92bd…` | 5P8390 | BACK | 150,402 | Below departure 168,222 (typo). Accepted BACK 168,249 at 08:40:01 |
+| 2026-12-24 09:30:37 | `4fda0c59…` / CAR-202612-0099 | — | BACK | 180,591 | **Photo refused: 962×271 px, minimum 400×400** |
+| 2026-12-24 09:29:54 | same | — | BACK | 180,590 | **Photo refused: 962×271 px, minimum 400×400** |
+| 2026-12-24 09:01:06 | same | — | BACK | 180,591 | Accepted with a photo (READY 180,590 accepted at 09:29:29) |
+| 2026-12-18 07:10:04 | `6fc7f7e4…` / CAR-202612-0058 | 9F1213 → corrected 4E2241 | READY | 180,425 | Below 9F1213 last return 342,668. Admin correction: trip was assigned 9F1213 by mistake; pending 180,425 belongs to 6P5997 ferry; moved to 4E2241; recorded 235,471 → 235,510 |
+| 2026-12-17 19:01:59 | same | 9F1213 | READY | 180,425 | Below last return 342,593; later corrected as above |
+| 2026-12-17 17:33:27 | same | 9F1213 | READY | 180,395 | Below last return 342,593; corrected as above |
+| 2026-12-17 13:10:23 | same | 9F1213 | READY | 235,471 | Below last return 342,593; corrected as above |
+| 2026-12-15 11:07:55 | `f06e3c67…` | — | BACK | 167,739 | Same photo as departure. Resent new photo; accepted at 11:09:34 |
+| 2026-12-14 12:43:24 | `2b92db77…` | 4E2241 | READY | 235,359 | Below last return 342,444 (4E2241 had wrong prior data; fixed later). Accepted READY later; BACK at 14:56:06 |
+| 2026-12-14 12:26:19 | `1c6d3e6a…` | — | BACK | 167,699 | Same photo as departure. Accepted later; corrected 2026-12-28 |
+| 2026-12-14 12:25:33 | same | — | BACK | 167,700 | Same photo as departure. Accepted later |
+| 2026-12-11 17:11:25 | `47470b05…` | — | BACK | 342,329 | Below departure 342,423. Accepted BACK at 18:16:44 |
+
+One rejection row was by `sysadmin` (web) on 2026-12-14; all others were `driver-telegram`.
+
+### 2.2 Production Ferry Trip — `FERRY_START_REJECTED` (total 4)
+
+| Yangon time | Trip | Vehicle | Reading | Reason / outcome |
+|---|---|---|---:|---|
+| 2026-12-31 19:20:47 | `5374a279…` | 9F1213 | 343,173 | Below last return 343,174 (1 km only). Trip auto-released 2027-01-01 05:00; manual completion 11:57 with start 343,156 / end 343,173, no photos |
+| 2026-12-31 18:27:33 | same | 9F1213 | 3,413,133 | More than 200 km above last return 343,174 (extra digit) |
+| 2026-12-31 18:09:32 | same | 9F1213 | 343,156 | Below last return 343,174 |
+| 2026-12-23 18:09:57 | `394078d2…` | 9F1213 | 342,832 | Below last return 342,833 (1 km only). Resent 342,844; accepted 18:11:15; trip closed 19:41 |
+
+### 2.3 Production Ferry Trip — `FERRY_END_REJECTED` (total 4)
+
+| Yangon time | Trip | Reading | Reason / outcome |
+|---|---|---:|---|
+| 2026-12-24 08:29:46 | `5c959df9…` | 142,886 | Below departure 342,860. Trip closed 09:00 |
+| 2026-12-23 20:42:10 | `2b798fce…` | 235,749 | Below departure 253,700. Later corrected |
+| 2026-12-21 08:54:49 | `5422e268…` | 150,084 | Below departure 1,500,056 (start had an extra digit). Later corrected |
+| 2026-12-14 19:06:08 | `807c398d…` | 149,830 | Same photo as start. Trip closed next day after correction |
+
+Production `FERRY_END_PHOTO_LATE` count is 0.
+
+### 2.4 Testing server (comparison)
+
+- `CAR_ODOMETER_REJECTED` total 16; recent 2026-12-24 to 2026-12-27 were 4 number-guard errors and 1 test photo-size error (408×248).
+- `FERRY_END_PHOTO_LATE` total 1 (2026-12-31). No recent ferry photo rejection.
+- Testing build `7c6ebf8` and server HEAD `d1ff4a2` contain late-photo handling and the newer photo/ferry guards. Old local checkout `78da3fc` does not.
+
+### 2.5 Deep Detail Check — photos, chain of events, tests
+
+#### A. Ferry 5374a279 (2026-12-31) — chain proven from audit + photos
+
+1. 09:55Z (16:25 Yangon): CAR-202612-0123 on 9F1213 (driver Kyaw Thiha Maw) READY 343,139 accepted.
+2. 10:39Z (17:09 Yangon): same car BACK typed **343,174** accepted by Telegram (`CAR_ODOMETER_RECORDED`, driver-telegram).
+3. 11:39Z (18:09 Yangon): Lay Win starts ferry on 9F1213 and sends **343,156** with a photo. The photo clearly reads **343,156** (timestamp on photo 18:07).
+4. 11:57Z: Lay Win sends **3,413,133** with a photo that reads **343,139** — human typing error (extra/moved digits).
+5. 12:50Z: Lay Win sends **343,173** with a photo that clearly reads **343,173** — correct reading, but still rejected because last recorded return is 343,174.
+6. 22:30Z: trip still open with no accepted START → auto-release at 05:00 Yangon cutoff.
+7. 2027-01-01 04:23Z (10:53 Yangon): sysadmin corrects CAR-202612-0123 BACK from **343,174 → 343,147** (`CAR_ODOMETER_RECORDED`, `previousKm: 343174`).
+8. 04:27Z: Admin completes the ferry trip with 343,156 → 343,173, no photos.
+
+**Conclusion:** The ferry driver's final photo and number were correct. A **human typing error on the previous car return (343,174 instead of 343,147)** raised the vehicle's last return above the next real departure. The **code guard was mathematically right**, but the system had **no fast recovery** at rejection time, so the trip waited 15 hours and needed manual completion. This is **upstream human data error + code/process gap**, not a ferry photo error.
+
+#### B. Production photo-size case (CAR-202612-0099, 2026-12-24)
+
+- Two `CAR_ODOMETER_REJECTED` rows: BACK 180,590 and 180,591, both reason `The odometer photo must be at least 400×400 pixels (this one is 962×271)`.
+- Driver was `Internal Test Driver` in production data, so this was a production test trip, not a public driver. The code path is the same for all drivers.
+- 29 seconds after the second refusal, BACK 180,591 was accepted with a photo. READY 180,590 was already accepted at 02:59:29Z.
+- Local reproduction on old checkout `78da3fc` (real `OdometerCaptureService`, Bun):
+  - 962×271 → **REJECTED**: `The odometer photo must be at least 400×400 pixels (this one is 962×271)`
+  - 408×248 → **REJECTED**: same reason
+  - 800×600 control → **ACCEPTED**
+- Server HEAD `d1ff4a2` still has the same rule at `backend/src/cars/odometer-capture.service.ts` lines 83–84 and 112–126.
+- **Conclusion:** pure **code error** in the photo size rule.
+
+#### C. Driver wording — old checkout vs server HEAD
+
+- Old checkout `78da3fc`: `odoRejectedText()` returned the old `rejectGeneric` wording “ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ” for photo errors. That was a code error, but it is **not** the HEAD wording.
+- Server HEAD `d1ff4a2`:
+  - `driver-templates.ts` line 1069: `rejectGeneric` now says “မှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။”
+  - `telegram.service.ts` `odoRejectedText()` lines 5642–5677 uses this template for unknown/photo errors.
+  - `test/telegram-odo-reject-templates.test.ts` lines 69 and 134 expect the new number+new-photo wording for `Attach a photo of the odometer`; line 171 asserts the driver text does **not** include “ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ”.
+- **Conclusion:** RC-2 wording is **fixed in server HEAD**. It still has no dedicated `rejectPhoto` template, but the generic wording no longer contains the false “photo saved, resend number only” claim. The old local test result must not be used as HEAD evidence.
+
+#### D. Server HEAD source checks (verified against `d1ff4a2`)
+
+- **Photo routing:** `routePhotoToOwner()` at `telegram.service.ts` lines 3714–3753 checks a car pending capture first; if it is live, the car gets the photo. If the pending is stale, it is discarded and an open ferry photo is routed by `handleOpenFerryPhoto()` (lines 3755–3773). Stale car pending yields to the open ferry.
+- **Text routing:** outer handler lines 934–945 calls `handleOdoText()` first, but `handleOdoText()` (lines 4604–4622) clears an invalid/stale pending capture and returns `false`, so the ferry text handler runs next.
+- **Ferry start vs live car:** `ferry.service.ts` `startForDriver()` lines 492–527 blocks a driver who still has a live car assignment. `ferry-telegram.service.ts` line 184 calls `discardDanglingCarPendingForDriver()` after a successful start; that method is at `telegram.service.ts` lines 6215–6225.
+- **Cross-flow tests in HEAD:** `test/telegram-odo-auto-accept.test.ts` lines 419–483 covers “open ferry consumes photo before stale car auto BACK” and “stale explicit car pending yields to an open ferry trip and is cleared”; `test/ferry-telegram-flow.test.ts` lines 403–410 covers dangling car pending cleared on ferry start, and lines 779–829 cover open ferry photo not swallowed by car auto-odo.
+- **Ferry guards:** `ferry.service.ts` `attachStart()` (lines 587–660) has below-last-return guard and 200 km upper-bound guard at lines 617–635. `attachEnd()` (lines 673–710) has the 200 km upper-bound guard at lines 692–703. Tests exist in `test/ferry-corrections.test.ts` lines 614–715.
+- **PENDING clear:** `cars.service.ts` line 4768 writes `CAR_ODOMETER_PENDING_CLEARED`; `telegram.service.ts` `discardPendingOdo()` lines 6227–6265 clears the row, memory, and non-evidence photo.
+- **Rejected photo is not reused:** `recordOdoReading()` catch block lines 5729–5740 audits the rejection and calls `discardPendingOdo()`; it no longer re-arms the refused photo. `handleOdoText()` lines 4653–4658 also drops a rejected pending photo and only reads a new unused inbound photo (`recentOdoPhoto()` lines 4571–4602).
+- **Document handling:** `telegram.service.ts` lines 730–734 calls `handleOdoDocument()` (lines 3820–3840). It does **not** ingest document bytes; it replies with template `odoDocumentAsPhoto` (`driver-templates.ts` line 1058): “ဒီဓာတ်ပုံကို Document အဖြစ် ပို့ထားပါတယ် — ... Photo အဖြစ် ပြန်ပို့ပါ။” Tests: `ferry-telegram-flow.test.ts` lines 967–1015.
+- **Backfill action:** `CAR_ODOMETER_START_BACKFILLED` is not found in server HEAD `backend/src` or `backend/test`. Production audit has two rows (2026-12-30T16:09:29Z, user `phoopyae`, records `f46d329c…` and `9e680653…`) with note “Missing departure capture: driver went NOTED -> BACK_AT_OFFICE without READY on old build. Inferred 235959 ... no start photo/timestamp exists; left null.” Source for this action is unverified in HEAD.
+- **Photo-size test still old:** `test/odometer-evidence-guard.test.ts` line 126 still asserts `/at least 400×400 pixels \(this one is 96×96\)/`. Existing tests were not executed on the server (no `node` in PATH); the earlier Bun runs were on old local `78da3fc`.
+
+#### E. Per-event classification — Code error vs Human error (production, 23 rejection rows)
+
+| Cause class | Rows | Events |
+|---|---:|---|
+| **Code error — false rejection** | 3 | CAR-202612-0099 photo 962×271 ×2 (test driver); CAR-202612-0110 180,749 routed from ferry 6P5997 to car 4E2241 (cross-flow pending — old build; fixed in HEAD) |
+| **Human input/data error** | 17 | car READY 236,035 (wrong car range); car BACK 150,402 typo; CAR-202612-0058 assigned 9F1213 instead of 4E2241 ×4 rejects; 4E2241 wrong earlier reading ×1; same-photo resends ×5 (car 4, ferry 1); car BACK 342,329 typo; ferry START 3,413,133 extra digits; ferry END 142,886; ferry END 235,749; ferry END 150,084 (start 1,500,056 extra digit) |
+| **Upstream human data + code/process gap** | 3 | ferry `5374a279` START 343,156 and 343,173 (both correct, blocked by prior 343,174); ferry `394078d2` START 342,832 (1 km below prior 342,833, accepted 342,844 next minute) |
+
+Note: CAR-202612-0123 BACK **343,174** (typo; corrected to 343,147 next day) was accepted by the bot, so it is not one of the 23 rejection rows. It is the **separate upstream human error** that caused the 3 ferry `5374a279` rejections and the auto-release.
+
+**Answer to “Code error or Human error?”:** Both, but in different places.
+
+- **Photo size rule = Code error (still open in HEAD).** 400×400 rule rejects readable 962×271 dashboard crops.
+- **Photo-error wording/reuse = fixed in HEAD.** Wording asks for a new photo, and pending is cleared instead of re-arming the refused photo. Production evidence for those old behaviors came from older builds.
+- **Cross-flow 6P5997 pending → car = Code error in old build; fixed in HEAD.** Car pending is still checked first for a live assignment, but stale pending is discarded, ferry start blocks live car assignments, and dangling car pending is cleared on ferry start.
+- **Most number rejections (17 of 23 rows) = Human error** (typos, wrong car, same photo twice) or human data mistakes (wrong vehicle assignment). The guards caught them.
+- **The 2026-12-31 ferry blockage = Human typo upstream + Code/process gap.** The driver's photo was correct (343,173); the previous car return typo 343,174 blocked it. Code had no quick override/correction flow, so the trip auto-released.
+
+---
+
+## 3. Root Cause Classification (checked against server HEAD `d1ff4a2`)
+
+| ID | Finding | Cause type / HEAD status | Production evidence and HEAD refs |
+|---|---|---|---|
+| RC-1 | Wide/short dashboard photo (962×271 production; 408×248 testing) refused by 400×400 rule | **Code — still open in HEAD** | CAR-202612-0099 rejected twice 2026-12-24; `odometer-capture.service.ts` lines 83–84, 112–126; test line 126 |
+| RC-2 | Photo error message says “photo is saved, resend number” | **Fixed in HEAD** (old build only) | `driver-templates.ts` line 1069 (new photo wording); `telegram.service.ts` lines 5642–5677; test lines 69, 134, 171 |
+| RC-3 | Rejected photo stays armed; number-only retry fails again | **Fixed in HEAD** (old build only) | `telegram.service.ts` lines 5729–5740, 6227–6265, 4653–4658; `pendingPhotoRejected` lines 3154–3190 |
+| RC-4 | Telegram photo sent as file/document is ignored | **Changed in HEAD: not silent, but document not ingested** | `telegram.service.ts` lines 730–734, 3820–3840; `driver-templates.ts` line 1058; tests `ferry-telegram-flow.test.ts` lines 967–1015 |
+| RC-8 | Stale car pending swallows ferry odometer photo/number, or ferry input lands on car assignment | **Fixed in HEAD** (production incident on old build `ec6246e`) | `telegram.service.ts` `routePhotoToOwner` lines 3714–3773, `handleOdoText` lines 4604–4622, `discardDanglingCarPendingForDriver` lines 6215–6225; `ferry.service.ts` `startForDriver` lines 492–527; `ferry-telegram.service.ts` line 184; tests lines 403–410, 419–483, 779–829 |
+| RC-9 | Below-last-return guard blocks driver with no in-flow recovery path; trip waits until auto-release/manual fix | **Code / process — still open** | Ferry trip `5374a279…`; `ferry.service.ts` `attachStart` lines 602–615; template line 1068 tells driver to contact Administration; no one-click desk recovery from rejection |
+| RC-10 | Ferry start has no upper-bound guard in local code; extra-digit start accepted | **Fixed in HEAD** (missing only in old local `78da3fc`) | `ferry.service.ts` lines 617–635 (START), 692–703 (END); tests `ferry-corrections.test.ts` lines 614–715; trip `5422e268…` predates guard |
+| RC-11 | Driver can reach BACK without READY; start odometer missing and inferred later | **Unverified in HEAD** (audit action not found in source/tests) | Production audit `CAR_ODOMETER_START_BACKFILLED` 2026-12-30 (user `phoopyae`, 2 rows); `git grep` at `d1ff4a2` finds no source/test; `CAR_ODOMETER_PENDING_CLEARED` exists at `cars.service.ts` line 4768 |
+| RC-5 | Mistyped/misread odometer numbers rejected | **Driver input (guard works)** | 2026-12-30 BACK 150,402 vs 168,222; 2026-12-31 READY 236,035 vs 343,100; ferry 3,413,133 |
+| RC-6 | Wrong vehicle on assignment causes “below last return” loop | **Data / admin flow** | CAR-202612-0058 assigned 9F1213 by mistake; later moved to 4E2241 |
+| RC-7 | Old workspace/build behind deployed code | **Process / risk — resolved for this report** | Report refs use server HEAD `d1ff4a2` (parent `cdb24bd` = production); testing `7c6ebf8`; old local `78da3fc` |
+| RC-12 | Prior car BACK typo 343,174 raises last return above next real ferry START (343,156 / 343,173) | **Human data error + code/process gap** | `5a3530d9` BACK 343,174 (corrected to 343,147 next day); ferry `5374a279` 3 rejects + auto-release |
+| RC-13 | Existing tests encode the 400×400 rule and old photo wording | **Photo-size test still old; wording tests fixed in HEAD** | `odometer-evidence-guard.test.ts` line 126 asserts 400×400; `telegram-odo-reject-templates.test.ts` lines 69, 134, 171 now expect new-photo wording and assert no “photo saved” |
+
+### 3.1 RC-1 — Real production photo error (main answer to “is it the code?”)
+
+`backend/src/cars/odometer-capture.service.ts` lines 83–84, 112–126 (server HEAD `d1ff4a2`):
+
+```ts
+const MIN_BYTES = 10 * 1024;
+const MIN_EDGE = 400;
+...
+if (!size || size.width < MIN_EDGE || size.height < MIN_EDGE) {
+  ...
+  'The odometer photo must be at least ' + MIN_EDGE + '×' + MIN_EDGE + ' pixels' + got,
+}
+```
+
+Both width **and** height must be ≥ 400. The production photo 962×271 and the testing photo 408×248 are valid dashboard crops but are refused. The 962×271 case happened twice in a row on the same production test trip (CAR-202612-0099), then succeeded after the driver sent another photo.
+
+### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
+
+Production admin notes point to an old build:
+
+- `CAR_ODOMETER_PENDING_CLEARED` (2026-12-30): “Stale pending from old build ec6246e; **180749 belongs to 6P5997 ferry start attempt, not 4E2241**”.
+- `CAR_ODOMETER_CORRECTED` (2026-12-18): “CAR-202612-0058 was assigned 9F1213 by mistake; **pending 180425 belongs to 6P5997 ferry**”.
+
+Server HEAD `d1ff4a2` has guards for this case:
+
+- `routePhotoToOwner()` (`telegram.service.ts` lines 3714–3753): a live car pending still gets the photo first; a stale pending is discarded (`discardPendingOdo`) and the open ferry photo is routed by `handleOpenFerryPhoto()` (lines 3755–3773).
+- `handleOdoText()` (lines 4604–4622): an invalid/stale car pending is cleared and returns `false`, so the outer handler’s ferry text path (lines 934–945) handles the number.
+- `ferry-telegram.service.ts` line 184 calls `discardDanglingCarPendingForDriver()` after a successful ferry start; defined at `telegram.service.ts` lines 6215–6225.
+- `ferry.service.ts` `startForDriver()` lines 492–527 refuses to start a ferry trip while the driver still has a live car assignment.
+- Regression tests in HEAD: `test/telegram-odo-auto-accept.test.ts` lines 419–483 (stale car pending yields to open ferry and is cleared); `test/ferry-telegram-flow.test.ts` lines 403–410 (dangling pending cleared on ferry start), lines 779–829 (open ferry photo not swallowed by car auto-odo).
+
+So the production incident remains a real code bug for the old build, but it is **not an open defect in `d1ff4a2`**. A residual design rule remains: a **live** car pending still outranks an open ferry, and ferry start blocks live car assignments, so the two should not coexist.
+
+### 3.3 RC-9 — 1 km below last return blocks a whole trip
+
+Ferry trip `5374a279…` (2026-12-31) shows the worst impact:
+
+1. Driver started ferry with 9F1213; sent `343,156` → rejected because last recorded return was `343,174`.
+2. Sent `3,413,133` (typo) → rejected (more than 200 km).
+3. Sent `343,173` → rejected because it was 1 km below `343,174`.
+4. No capture accepted; trip stayed open; auto-release ran at 05:00 next day; admin completed manually next morning with no photos.
+
+At HEAD, the guard still exists (`ferry.service.ts` `attachStart()` lines 602–615; `lastReading()` lines 1781–1784). The driver template now tells the driver to contact Administration if the earlier record must be corrected (`driver-templates.ts` line 1068), and the English rejection reason says “check the number, or correct that earlier entry first”. The desk has correction and pending-clear actions (`CAR_ODOMETER_PENDING_CLEARED` at `cars.service.ts` line 4768; existing odometer correction path), but there is still **no one-click recovery flow from the rejection**, so the trip can wait until auto-release. This remains a **Code / process gap**.
+
+### 3.4 RC-10 — Ferry upper-bound guard (fixed in HEAD)
+
+`backend/src/cars/ferry.service.ts` at `d1ff4a2`:
+
+- `attachStart()` lines 617–635: rejects a departure reading more than `MAX_TRIP_KM` (200) above the last recorded return.
+- `attachEnd()` lines 692–703: rejects a return reading more than 200 km above the departure.
+- Tests: `test/ferry-corrections.test.ts` lines 614–715 (200 km boundary accepted, 201 km refused, corrected readings guarded).
+- Production accepted `1,500,056` on 2026-12-21 before this guard; by 2026-12-31 the newer code rejected `3,413,133` with “more than 200 km above”. The old local checkout `78da3fc` lacks these guards; server HEAD has them.
+
+### 3.5 RC-2 / RC-3 — Photo error recovery (fixed in server HEAD)
+
+At `d1ff4a2`:
+
+- `odoRejectedText()` (`telegram.service.ts` lines 5642–5677) uses templates from `driver-templates.ts`; `rejectGeneric` (line 1069) now asks for a new number **and** a new odometer photo and says the old photo is not reused. It no longer says “ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ”.
+- `recordOdoReading()` catch (lines 5729–5740) audits the rejection, settles inbound rows as rejected, calls `discardPendingOdo()` (lines 6227–6265), and does **not** re-arm the refused photo.
+- `handleOdoText()` (lines 4653–4658) checks `pendingPhotoRejected()` and drops the rejected pending photo; the next attempt needs a new unused inbound photo (`recentOdoPhoto()` lines 4571–4602).
+- Tests updated at `test/telegram-odo-reject-templates.test.ts` lines 69, 134, 171. There is still no dedicated `rejectPhoto` template, but the generic text is no longer false for photo errors.
+
+### 3.6 RC-4 — Document images (changed in HEAD)
+
+`telegram.service.ts` lines 730–734 detects `u.message.document` and calls `handleOdoDocument()` (lines 3820–3840). When an odometer capture or open ferry waits for a photo, it marks the inbound row and replies with `odoDocumentAsPhoto` (`driver-templates.ts` line 1058): the driver is told to resend the dashboard picture as a normal Telegram Photo. It does **not** ingest document bytes. This is no longer a silent drop; accepting image documents directly remains an optional enhancement (Phase 6).
+
+### 3.7 RC-11 — Missing-READY backfill action
+
+Production audit has two `CAR_ODOMETER_START_BACKFILLED` rows on 2026-12-30T16:09:29Z by user `phoopyae` (records `f46d329c…` and `9e680653…`). Notes say the driver went NOTED → BACK_AT_OFFICE without READY on an old build; start 235,959 was inferred with `inferred: true`, no start photo, start timestamp left null. However, `git grep` on server HEAD `d1ff4a2` (backend/src and backend/test) finds **no** source or test for `CAR_ODOMETER_START_BACKFILLED`. The action likely came from a script or a different build outside this source tree. Treat the source and test coverage as **unverified** until confirmed.
+
+---
+
+## 4. Implementation Plan
+
+### Phase 0 — Align source and prove deployed behavior (done for this report)
+
+1. Report line refs now use server HEAD `d1ff4a2` (parent `cdb24bd` = production build). Old local workspace `78da3fc` is stale.
+2. Confirmed in server HEAD: `FERRY_END_PHOTO_LATE`, `CAR_ODOMETER_PENDING_CLEARED`, ferry 200 km upper guard, photo-error wording, pending clear, document instruction.
+3. `CAR_ODOMETER_START_BACKFILLED` is present in production audit but absent from server HEAD source/tests — investigate before changing anything.
+
+**Acceptance:** No open code change is based on an old-build line ref; report matches `d1ff4a2`.
+
+### Phase 1 — Cross-flow routing and stale pending (RC-8) — implemented in HEAD; verify regressions
+
+1. Keep the HEAD rule: live car pending belongs to the car; stale pending is discarded; open ferry receives the photo/number.
+2. Keep `discardDanglingCarPendingForDriver()` on ferry start and `startForDriver()` blocking live car assignments.
+3. Run the existing regression tests (`telegram-odo-auto-accept.test.ts` lines 419–483, `ferry-telegram-flow.test.ts` lines 403–410, 779–829) and add a production-shaped test with 6P5997 and `180,749` if not already covered.
+
+**Acceptance:** Stale car pending + open ferry routes to ferry; no ferry-owned reading is written to a car assignment.
+
+### Phase 2 — Fix photo size rule (RC-1) — P0 (still open in HEAD)
+
+1. In `backend/src/cars/odometer-capture.service.ts`, replace “both edges ≥ 400” with:
+   - short edge ≥ 200 px;
+   - total pixels ≥ 80,000 (408×248 = 101,184 passes; 962×271 = 260,702 passes; 96×96 = 9,216 fails);
+   - keep `MIN_BYTES = 10 * 1024`, `MAX_BYTES = 5 MB`, real-image sniff, metadata strip.
+2. Update the error message to show the actual size and the accepted rule.
+3. Update `backend/test/odometer-evidence-guard.test.ts` line 126 (currently asserts 400×400):
+   - 408×248 accepted;
+   - 962×271 accepted;
+   - 96×96 rejected;
+   - 10 KB minimum still enforced.
+
+**Acceptance:** Production-sized crops accepted; tiny test gradients still refused.
+
+### Phase 3 — Photo error wording and bad-photo retries (RC-2, RC-3) — fixed in HEAD
+
+1. No change needed for the false “photo saved” wording or pending re-arm; both are fixed at `d1ff4a2` (lines in 3.5).
+2. Optional: add a dedicated `rejectPhoto` template if product wants photo errors to say only “send a new photo” instead of the generic new-number + new-photo text.
+3. Run `test/telegram-odo-reject-templates.test.ts` (lines 69, 134, 171) and `test/car-odometer-pending-photo.test.ts` to keep this behavior pinned.
+
+**Acceptance:** Driver sees “send new number and new photo”; refused photo cannot be reused; number errors still work.
+
+### Phase 4 — Recover from “last recorded return is higher than the dash” (RC-9) — P1 (still open)
+
+1. When a car or ferry START is rejected because the reading is below the last recorded return, alert Administration immediately (audit already records it; add a visible panel badge/notification where missing).
+2. Add a one-click desk action from the rejection card:
+   - correct the earlier trip’s return reading (existing correction path, audited); or
+   - approve the current reading with a mandatory note and override audit row.
+3. Show the driver a clear status: “waiting for Administration to correct the earlier reading” so the driver does not keep sending numbers. Do not let the trip wait until the 05:00 auto-release.
+4. Add a consistency check for previous-trip returns that are higher than the next known start/end; flag them in Fleet/Car Trip Details for review.
+5. Tests: ferry START 1 km below last return → rejection + admin alert; after admin correction the driver’s next send is accepted; no auto-release occurs while the desk is resolving.
+
+**Acceptance:** Reproducing the 2026-12-31 9F1213 case gives the desk a direct action; the trip can complete the same day.
+
+### Phase 5 — Ferry guard parity and missing-READY backfill (RC-10, RC-11) — verify
+
+1. RC-10 is fixed in HEAD (`ferry.service.ts` lines 617–635, 692–703; tests `ferry-corrections.test.ts` lines 614–715). Keep those tests passing.
+2. RC-11: find the owner of production action `CAR_ODOMETER_START_BACKFILLED`. If it is intended, add the source path and audit shape to server HEAD with tests (`inferred: true`, no invented photo, start timestamp null unless known). If it was an ad-hoc script, document that process.
+
+**Acceptance:** Ferry upper-bound tests pass; the backfill action is either in HEAD with tests or formally documented as an external operation.
+
+### Phase 6 — Image documents (RC-4) — P2 (optional enhancement)
+
+1. HEAD already replies with `odoDocumentAsPhoto` instead of dropping the document (`telegram.service.ts` lines 730–734, 3820–3840; template line 1058; tests `ferry-telegram-flow.test.ts` lines 967–1015).
+2. If product wants direct ingestion: handle `u.message.document` when its MIME type / extension is `image/jpeg`, `image/png` or `image/webp`; send it through the same odometer handler.
+3. For HEIC or other unsupported formats, keep the clear instruction to resend as a normal Telegram photo or convert to JPEG/PNG.
+4. Test that an image document reaches `handleOdoPhoto`; non-image documents are ignored.
+
+**Acceptance:** Either keep the clear resend instruction (current HEAD) or accept image documents directly by product decision.
+
+### Phase 7 — Verification and rollout (0.5 day)
+
+1. Run focused tests after any remaining change:
+   - `cd backend && node -r ts-node/register/transpile-only test/odometer-evidence-guard.test.ts`
+   - `... test/telegram-odo-reject-templates.test.ts`
+   - `... test/car-odometer-pending-photo.test.ts`
+   - `... test/telegram-odometer-pending.test.ts`
+   - `... test/ferry-history.test.ts`
+   - `... test/ferry-corrections.test.ts`
+   - `... test/telegram-odo-auto-accept.test.ts`
+   - `... test/ferry-telegram-flow.test.ts`
+2. Deploy to testing (`8030`) first. Test with a Telegram test driver:
+   - normal photo + number on Car READY/BACK;
+   - 962×271 and 408×248 crops accepted;
+   - photo too small → driver told to send a new photo; number-only retry does not loop;
+   - stale car pending + ferry photo/number → ferry receives it;
+   - ferry START 1 km below last return → desk alert and same-day recovery;
+   - photo sent as file/document → clear send-as-Photo reply.
+3. Check audit rows: `CAR_ODOMETER_REJECTED` reason/photoName, `CAR_ODOMETER_RECORDED`, `FERRY_START_REJECTED`, `FERRY_END_REJECTED`, `FERRY_END_PHOTO_LATE`.
+4. Deploy to production and watch audit log for 48 hours.
+
+---
+
+## 5. Files to Change / Current State in Server HEAD
+
+| File | Current state at `d1ff4a2` | Remaining change |
+|---|---|---|
+| `backend/src/cars/odometer-capture.service.ts` | 400×400 rule still present (lines 83–84, 112–126) | New photo size rule (short edge + area), clearer message |
+| `backend/src/telegram/telegram.service.ts` | Routing/stale-pending fixes, new wording, pending clear, document reply present (lines 730–734, 3714–3773, 3820–3840, 4604–4622, 5642–5777, 6215–6265) | None required for RC-2/3/4/8; add photo-specific template only if desired |
+| `backend/src/settings/driver-templates.ts` | `rejectGeneric` line 1069 asks for new number + new photo; `rejectBelowLastReturn` line 1068; `odoDocumentAsPhoto` line 1058 | Optional `rejectPhoto` template |
+| `backend/src/cars/ferry.service.ts` | 200 km START/END guards lines 617–635, 692–703; `FERRY_END_PHOTO_LATE` line 887; `attachStart` below-last guard lines 602–615 | Desk recovery hook for below-last-return (RC-9) |
+| `backend/src/cars/ferry-telegram.service.ts` | Calls `discardDanglingCarPendingForDriver` line 184 | None for cross-flow |
+| `backend/src/cars/cars.service.ts` | `CAR_ODOMETER_PENDING_CLEARED` line 4768; correction paths exist | Desk alert/one-click recovery (RC-9); confirm backfill action |
+| `backend/test/odometer-evidence-guard.test.ts` | Line 126 still asserts 400×400 | Update size assertions; add 962×271 and 408×248 |
+| `backend/test/telegram-odo-reject-templates.test.ts` | Lines 69, 134, 171 already expect new-photo wording and assert no “photo saved” | Optional photo-error-specific template test |
+| `backend/test/car-odometer-pending-photo.test.ts`, `telegram-odometer-pending.test.ts` | Existing pending/rejection tests | Add any new desk-recovery tests |
+| `backend/test/ferry-corrections.test.ts` | 200 km START/END boundary tests lines 614–715 | Keep passing |
+| `backend/test/telegram-odo-auto-accept.test.ts`, `ferry-telegram-flow.test.ts` | W2 cross-flow tests lines 419–483, 403–410, 779–829; document reply tests lines 967–1015 | Add production-shaped 6P5997/180,749 regression if missing |
+| Backfill action source (`CAR_ODOMETER_START_BACKFILLED`) | Not found in HEAD src/test | Locate/document or add source + tests with audit shape |
+
+---
+
+## 6. Limitations of This Audit
+
+- Audit logs were read from production (`cdb24bd`) and testing (`7c6ebf8`). No database rows or Telegram message bodies were read directly; state was read through the API.
+- Line refs and decisions were checked against server repo HEAD `d1ff4a2` (copied from `/opt/admin/backend/src` and `/opt/admin/backend/test`). The old local workspace `78da3fc` is stale and was not used for line refs.
+- The earlier Bun test runs (photo 962×271/408×248, old wording, old routing pins) were on local `78da3fc`. Server HEAD was verified by source and test inspection; tests were not executed on the server because `node` is not in the server PATH.
+- Three rejected ferry photos from `5374a279` (343,156 / 3,413,133 / 343,173) were downloaded and visually read; they confirm the readings above. The 962×271 car photo was not downloaded because its request record returns an empty response through the API; the size rule was reproduced with a synthetic image of the same dimensions on the old checkout and is still present in HEAD source.
+- `CAR_ODOMETER_START_BACKFILLED` appears in production audit (2026-12-30, user `phoopyae`) but has no source/test match in server HEAD; its implementation could not be verified from this repository.
+- No production or testing data was changed. All audit queries and API reads were read-only.
