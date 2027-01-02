@@ -45,8 +45,13 @@ const EXPECTED_BACK = `⚠️ ပြန်ရောက် odometer ဂဏန်�
 မှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။
 (ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)`;
 
-const EXPECTED_READY = `⚠️ စထွက်ချိန် odometer ဂဏန်း 235,211 km ကို မှတ်တမ်းမတင်နိုင်ပါ
-ကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက "253,195 km" (2026-12-05) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း 235,211 km သည် ၎င်းထက် နည်းနေပါသည်။
+const EXPECTED_READY = `⚠️ နောက်ဆုံး Odometer ဂဏန်းက 253,195 ဖြစ်ပါသည်။
+🚗 Vehicle ABC-123
+အခု ပို့ထားတာက 235,211 ဖြစ်ပြီး 253,195 ထက် နည်းနေပါသည်။
+ဒီဟာကို မှန်လား အရင် စစ်ပေးပါ။ ပြီးရင် လက်ရှိ Odometer Photo ကို ပို့ပေးပါ။`;
+
+const PREVIOUS_READY_DEFAULT = `⚠️ စထွက်ချိန် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ
+ကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက "{lastReturnKm} km" ({lastReturnDate}) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း {km} km သည် ၎င်းထက် နည်းနေပါသည်။
 မှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။
 (Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)`;
 
@@ -61,9 +66,16 @@ const EXPECTED_GENERIC = `⚠️ ပြန်ရောက်ချိန် odom
     assert.strictEqual(t, EXPECTED_BACK);
   });
 
-  await test('default wording is unchanged (READY below last return)', async () => {
+  await test('default wording names the Vehicle Number and both numbers (READY below last return)', async () => {
     const t = svc.odoRejectedText('READY', 235211, READY_REASON);
     assert.strictEqual(t, EXPECTED_READY);
+    assert.ok(t.includes('Vehicle ABC-123'), t);
+    assert.ok(t.includes('253,195') && t.includes('235,211'), t);
+  });
+
+  await test('saved below-last-return wording replaces the default; {last} aliases {lastReturnKm}', async () => {
+    const custom = { rejectBelowLastReturn: 'CAR {vehicleNo}: last {last} vs sent {km} on {lastReturnDate}' };
+    assert.strictEqual(svc.odoRejectedText('READY', 235211, READY_REASON, custom), 'CAR ABC-123: last 253,195 vs sent 235,211 on 2026-12-05');
   });
 
   await test('default wording is unchanged (generic refusal)', async () => {
@@ -146,6 +158,7 @@ const EXPECTED_GENERIC = `⚠️ ပြန်ရောက်ချိန် odom
     // Production's saved row still holds the pre-P4 wording (photo kept, retype number only)
     // and old English ferry sentence. normalize/merge must replace only those legacy shapes.
     const legacySaved = {
+      rejectBelowLastReturn: PREVIOUS_READY_DEFAULT,
       rejectBelowDeparture: `⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ
 Start Kilo က "{startKm} km" ဖြစ်ပြီး END Kilo က "{km} km" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။
 ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel
@@ -160,6 +173,7 @@ Start Kilo က "{startKm} km" ဖြစ်ပြီး END Kilo က "{km} km" �
       nextTripBlockedToast: '⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — Back at Office အရင်လုပ်ပါ',
     } as any;
     const eff = normalizeDriverTemplates(legacySaved) as any;
+    assert.strictEqual(eff.rejectBelowLastReturn, DEFAULT_DRIVER_TEMPLATES.rejectBelowLastReturn);
     assert.strictEqual(eff.rejectBelowDeparture, DEFAULT_DRIVER_TEMPLATES.rejectBelowDeparture);
     assert.strictEqual(eff.rejectGeneric, DEFAULT_DRIVER_TEMPLATES.rejectGeneric);
     assert.strictEqual(eff.rejectRetryPrompt, DEFAULT_DRIVER_TEMPLATES.rejectRetryPrompt);

@@ -23,8 +23,9 @@
  * the /ferry prompts — is editable too. The CAR odometer-refusal templates
  * (below/start guards) also live HERE (rejectBelowDeparture /
  * rejectBelowLastReturn / rejectGeneric); together with rejectSamePhotoCar
- * they are filled by odoRejectedText with {stage} {km} {startKm}
- * {lastReturnKm} {lastReturnDate} {exampleKm} {reason}.
+ * they are filled by odoRejectedText and the ferry bot with {stage} {km}
+ * {startKm} {lastReturnKm} {last} {lastReturnDate} {vehicleNo} {exampleKm} {reason}.
+ * rejectBelowLastReturn is shared by Car and Ferry START refusals.
  *
  * NOTE: odo-reject-templates.ts stays only for fillTemplate (all
  * services import it) and the legacy row key; the default refusal
@@ -1067,7 +1068,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   confirmDoneToast: "မှတ်တမ်းတင်ပြီး",
   confirmFailedToast: "မှတ်တမ်းတင် မရပါ",
   rejectBelowDeparture: "⚠️ ပြန်ရောက် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nစထွက်ချိန် odometer ဂဏန်းက \"{startKm} km\" ဖြစ်နေသဖြင့် ပြန်ရောက် ဂဏန်း {km} km သည် စထွက်ချိန်ထက် နည်းနေပါသည်။\nမှန်သော ပြန်ရောက် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(ပယ်ဖျက်ရန် /cancel ဟု ရိုက်ပါ)",
-  rejectBelowLastReturn: "⚠️ စထွက်ချိန် odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားသော ပြန်ရောက် odometer ဂဏန်းက \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်သဖြင့် စထွက်ချိန် ဂဏန်း {km} km သည် ၎င်းထက် နည်းနေပါသည်။\nမှန်သော စထွက်ချိန် odometer ဂဏန်းအသစ်နှင့် ဒက်ရှ်ဘုတ် ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ။ ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။\n(Administration က ယခင်မှတ်တမ်းကို ပြင်ရန် လိုပါက အကြောင်းကြားပါ — ပယ်ဖျက်ရန် /cancel)",
+  rejectBelowLastReturn: "⚠️ နောက်ဆုံး Odometer ဂဏန်းက {lastReturnKm} ဖြစ်ပါသည်။\n🚗 Vehicle {vehicleNo}\nအခု ပို့ထားတာက {km} ဖြစ်ပြီး {lastReturnKm} ထက် နည်းနေပါသည်။\nဒီဟာကို မှန်လား အရင် စစ်ပေးပါ။ ပြီးရင် လက်ရှိ Odometer Photo ကို ပို့ပေးပါ။",
   rejectGeneric: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ — {reason}\nမှန်သော ဂဏန်းအသစ်နှင့် odometer ဓာတ်ပုံအသစ်ကို ပြန်ပို့ပါ — ဓာတ်ပုံအဟောင်းကို အသုံးမပြုတော့ပါ။ ပယ်ဖျက်ရန် /cancel",
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်းအသစ် + odometer ဓာတ်ပုံအသစ် ပြန်ပို့ပါ သို့မဟုတ် ပယ်ဖျက်ရန် /cancel",
   rejectSamePhotoCar: "⚠️ {stage} odometer ဂဏန်း {km} km ကို မှတ်တမ်းမတင်နိုင်ပါ\nပို့လိုက်သော ဓာတ်ပုံသည် အခြားတစ်ဖက် odometer အတွက် အသုံးပြုထားသော ဓာတ်ပုံနှင့် တူနေပါသည် — ဒက်ရှ်ဘုတ် odometer ဓာတ်ပုံအသစ် ပြန်ရိုက်ပြီး ဂဏန်းနှင့်အတူ ပို့ပါ။\n(ပယ်ဖျက်ရန် /cancel)",
@@ -2124,7 +2125,11 @@ function upgradeLegacyDriverTemplate(key: keyof DriverTemplates, value: string):
     }
   }
   if (key === 'rejectBelowLastReturn') {
-    if (/Start Kilo/.test(v) || (/ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ|ဂဏန်းသာ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v))) {
+    if (
+      /Start Kilo/.test(v) ||
+      (/ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ|ဂဏန်းသာ/.test(v) && !/ဓာတ်ပုံအသစ်/.test(v)) ||
+      (v.startsWith('⚠️ စထွက်ချိန် odometer ဂဏန်း') && v.includes('ကားရဲ့ နောက်ဆုံး'))
+    ) {
       return DEFAULT_DRIVER_TEMPLATES.rejectBelowLastReturn;
     }
   }

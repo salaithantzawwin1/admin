@@ -236,6 +236,7 @@ export class FerryTelegramService {
         await this.say(chatId, fillTemplate(tpl, { stage: stageWord, km: kmWord, reason: escapeHtml(driverOdoRejectReason(msg)) }));
         return true;
       }
+      if (await this.sayBelowLastReturn(chatId, msg, trip, leg.km)) return true;
       await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason(msg)) }));
       return true;
     }
@@ -287,9 +288,43 @@ export class FerryTelegramService {
       else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
-      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason((e as Error).message)) }));
+      const msg = (e as Error).message;
+      if (await this.sayBelowLastReturn(chatId, msg, trip, Number(digits))) return true;
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(driverFerryReason(msg)) }));
       return true;
     }
+  }
+
+  /**
+   * START reading below the last recorded return: Car and Ferry share one
+   * Settings -> Driver Messages template (rejectBelowLastReturn), filled with
+   * the refused reading {km}, the last return {lastReturnKm} (also {last}),
+   * its date {lastReturnDate} and the Vehicle Number {vehicleNo}.
+   * Returns true when the message was sent.
+   */
+  private async sayBelowLastReturn(
+    chatId: string,
+    reason: string,
+    trip: { vehicle?: { vehicleNo?: string } | null },
+    fallbackKm?: number,
+  ): Promise<boolean> {
+    const m = /^(?:Departure|Start) reading \(([\d,]+) km\) is below the last recorded return of (.+?) \(([\d,]+) km on ([^)]+)\)/.exec(String(reason ?? ''));
+    if (!m) return false;
+    const tp = await this.tpl();
+    const refused = fallbackKm != null ? fallbackKm.toLocaleString() : m[1];
+    await this.say(
+      chatId,
+      fillTemplate(tp.rejectBelowLastReturn, {
+        stage: tp.odoStageStart,
+        km: refused,
+        lastReturnKm: m[3],
+        last: m[3],
+        lastReturnDate: m[4],
+        vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? m[2]),
+        reason: escapeHtml(driverFerryReason(reason)),
+      }),
+    );
+    return true;
   }
 
   /** `/cancel` — the driver clears his own mis-start; the row stays as evidence. */

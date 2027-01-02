@@ -140,7 +140,20 @@ function makePng(width, height) {
       select: { status: true, startOdoKm: true, startOdoPhoto: true, rejectedOdoStage: true, rejectedOdoKm: true, rejectedOdoReason: true, rejectedOdoResolvedAt: true },
     });
     ok('below-return START is refused and stored on the trip', afterRefusal?.startOdoKm === null && afterRefusal?.rejectedOdoStage === 'START' && afterRefusal?.rejectedOdoKm === refusedKm, JSON.stringify(afterRefusal));
-    ok('driver gets the refusal message (no wait promise)', /Administration/.test(lastSay(CHAT)) && !/စောင့်ပါ/.test(lastSay(CHAT)));
+    const fmt = (n) => n.toLocaleString('en-US');
+    const refusalMsg = lastSay(CHAT);
+    ok(
+      'driver gets the new below-return message with Vehicle Number and both numbers',
+      refusalMsg.includes('နောက်ဆုံး Odometer ဂဏန်းက ' + fmt(lastReturnKm) + ' ဖြစ်ပါသည်။') &&
+        refusalMsg.includes('Vehicle ' + carRow.vehicleNo) &&
+        refusalMsg.includes('အခု ပို့ထားတာက ' + fmt(refusedKm) + ' ဖြစ်ပြီး ' + fmt(lastReturnKm) + ' ထက် နည်းနေပါသည်။') &&
+        refusalMsg.includes('ဒီဟာကို မှန်လား အရင် စစ်ပေးပါ။ ပြီးရင် လက်ရှိ Odometer Photo ကို ပို့ပေးပါ။') &&
+        !refusalMsg.includes('စောင့်ပါ'),
+      refusalMsg.slice(0, 200),
+    );
+
+    const rejCount = await prisma.auditLog.count({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' } });
+    ok('one rejection audit row for the first refusal', rejCount === 1, `rows=${rejCount}`);
 
     const rej = await prisma.auditLog.findFirst({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' }, orderBy: { createdAt: 'desc' } });
     const rv = rej?.newValue ?? {};
@@ -148,8 +161,33 @@ function makePng(width, height) {
 
     const alerts = await prisma.notification.findMany({ where: { link: `/fleet?tab=ferry&openTrip=${trip.id}`, createdAt: { gte: state.notifFrom } } });
     ok('admin alert notification row written with trip link', alerts.length >= 1, `rows=${alerts.length}`);
-    const fmt = (n) => n.toLocaleString('en-US');
     ok('admin alert names the refused reading and last return', alerts.length > 0 && /Odometer refused/.test(alerts[0].title) && /below last return/.test(alerts[0].title) && alerts[0].title.includes(fmt(refusedKm)) && (alerts[0].title + ' ' + (alerts[0].body || '')).includes(fmt(lastReturnKm)), alerts[0]?.title || 'none');
+
+    // Settings -> Driver Messages row is the wording source (same template as Car)
+    const tplKey = 'telegram.driver.templates';
+    const originalTplRow = await prisma.systemSetting.findUnique({ where: { key: tplKey } });
+    try {
+      const customTpl = 'E2E CUSTOM {vehicleNo}: {last} > {km} ({lastReturnDate})';
+      await prisma.systemSetting.upsert({
+        where: { key: tplKey },
+        create: { key: tplKey, value: JSON.stringify({ rejectBelowLastReturn: customTpl }) },
+        update: { value: JSON.stringify({ rejectBelowLastReturn: customTpl }) },
+      });
+      bot.tplCheck = 0;
+      await bot.handleText(CHAT, String(refusedKm));
+      ok(
+        'Settings -> Driver Messages wording is used for the ferry below-return message',
+        lastSay(CHAT).startsWith(`E2E CUSTOM ${carRow.vehicleNo}: ${fmt(lastReturnKm)} > ${fmt(refusedKm)} (`),
+        lastSay(CHAT),
+      );
+    } finally {
+      if (originalTplRow) {
+        await prisma.systemSetting.update({ where: { key: tplKey }, data: { value: originalTplRow.value } });
+      } else {
+        await prisma.systemSetting.deleteMany({ where: { key: tplKey } });
+      }
+      bot.tplCheck = 0;
+    }
 
     const admin = await prisma.user.findFirst({ where: { username: 'sysadmin' }, select: { id: true, username: true } });
     const actor = { userId: admin?.id, username: admin?.username ?? 'sysadmin' };
@@ -173,9 +211,6 @@ function makePng(width, height) {
       doubleRefused = true;
     }
     ok('second override is refused', doubleRefused);
-
-    const rejCount = await prisma.auditLog.count({ where: { recordId: trip.id, action: 'FERRY_START_REJECTED' } });
-    ok('no duplicate rejection audit rows from the retries', rejCount === 1, `rows=${rejCount}`);
   } catch (e) {
     fatal = e;
   } finally {

@@ -681,6 +681,37 @@ async function main() {
     assert.strictEqual(h.db.trips[0].endOdoKm, null);
   });
 
+  await test('a START below the last recorded return uses the shared template with Vehicle Number and both numbers', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('YGN-5678');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-YGN-5678', CHAT);
+    const realStart = h.ferry.attachStart;
+    const belowMsg =
+      'Departure reading (19,000 km) is below the last recorded return of YGN-5678 (20,000 km on 2026-12-31) — check the number, or correct that earlier entry first';
+    h.ferry.attachStart = async () => {
+      throw new Error(belowMsg);
+    };
+    await h.bot.handleText(CHAT, '19000');
+    const text = h.last().text;
+    assert.ok(text.includes('နောက်ဆုံး Odometer ဂဏန်းက 20,000 ဖြစ်ပါသည်'), text);
+    assert.ok(text.includes('Vehicle YGN-5678'), text);
+    assert.ok(text.includes('အခု ပို့ထားတာက 19,000 ဖြစ်ပြီး 20,000 ထက် နည်းနေပါသည်'), text);
+    assert.ok(text.includes('လက်ရှိ Odometer Photo'), text);
+    assert.ok(text.startsWith('⚠️'), 'not wrapped in the generic ferryError');
+    assert.ok(!/below the last recorded return of/i.test(text), 'no raw English guard');
+    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+
+    const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
+    h.bot.tplCache = { ...DEFAULT_DRIVER_TEMPLATES, rejectBelowLastReturn: 'CUSTOM {vehicleNo} · {last} > {km} · {lastReturnDate}' };
+    h.bot.tplCheck = Date.now() + 600_000;
+    await h.bot.handleText(CHAT, '19000');
+    assert.strictEqual(h.last().text, 'CUSTOM YGN-5678 · 20,000 > 19,000 · 2026-12-31');
+    h.ferry.attachStart = realStart;
+  });
+
   await test('a restart loses nothing: a new instance resumes from the row (and bare messages work)', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);

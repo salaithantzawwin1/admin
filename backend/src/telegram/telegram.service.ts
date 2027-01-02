@@ -5646,9 +5646,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const templates = { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric };
     // Driver copy is always Burmese, even though the raw English reason stays
     // on the audit row / Admin Web UI (CAR_ODOMETER_REJECTED).
-    const base = { stage: stageWord, km: km.toLocaleString(), reason: driverOdoRejectReason(reason) };
+    const base = { stage: stageWord, km: km.toLocaleString(), reason: driverOdoRejectReason(reason), vehicleNo: '', last: '' };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
-    const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
+    const below = /below the last recorded return of (\S+) \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
     if (m) {
       const refused = Number(m[1].replace(/,/g, ''));
       const startKm = Number(m[2].replace(/,/g, ''));
@@ -5665,9 +5665,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     }
     if (below) {
-      const lastReturnKm = Number(below[1].replace(/,/g, '')).toLocaleString();
+      const lastReturnKm = Number(below[2].replace(/,/g, '')).toLocaleString();
       return fillTemplate(templates.belowLastReturn, {
-        ...base, startKm: lastReturnKm, lastReturnKm, lastReturnDate: below[2], exampleKm: '342500',
+        ...base, vehicleNo: below[1], last: lastReturnKm, startKm: lastReturnKm, lastReturnKm, lastReturnDate: below[3], exampleKm: '342500',
       });
     }
     return fillTemplate(templates.generic, { ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500' });
