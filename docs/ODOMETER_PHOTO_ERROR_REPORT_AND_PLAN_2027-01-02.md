@@ -612,6 +612,17 @@ Read-only browser check on production `:80` (build `6a0e7ed`, logged in as Syste
 - Testing deploy: build `012159f` live on `:8030`, all gates passed. Focused E2E (`verify-car-reject-below-e2e.js`, `TG_DRY_RUN=1`): added Depart button check, taps `departtap` from the prompt, and checks Depart prompt cleanup after the End card saves — **40/40 passed**, cleanup OK (deltas 0, activeLive 0).
 - Limitation: `TG_DRY_RUN=1` (Bot API stub), no real Telegram send. Real button display and tap should be checked by the driver on the testing bot. Production `:80` was not touched and stays at build `e25614d`. Commits `8f879df`, `373fe05`, `012159f` and this docs commit are on `/opt/admin` `main`, not pushed to origin yet.
 
+### 3.1.26 Production deploy of prompt buttons and prompt cleanup fixes — 2027-01-02 (checkout/build `3f999c2`; rollback target `e25614d`)
+
+- Requested by product: push the testing-verified commits and deploy prompt button changes to Production `:80`.
+- Push: `eef5e4e..3f999c2 main -> main` (4 commits: `8f879df`, `373fe05`, `012159f`, `3f999c2`).
+- Pre-deploy backups: `backups/ams-prod_2027-01-02_151241.sql.gz` (128 tables, 1.5M, gzip OK) and `backups/ams-uploads_2027-01-02_151241.tgz` (442 entries, 60M).
+- Deploy command: `ROLLBACK_COMMIT=e25614d NO_PULL=1 bash scripts/server/deploy-prod.sh` (exit 0, log `/tmp/deploy-prod-prompt-buttons.log`). Previous production build: `e25614d`; rollback target `e25614d` (`e25614d1f4800357466ae5e91b79544e0d490aac`). New build stamp: `3f999c2`.
+- Gates passed: night-clock test gate at 03:00 Yangon 173/173 suites plus phase1-leg-sync 8/8; uploads volume guard OK; build provenance OK for backend and frontend (`3f999c2`); odoStatus active-leg parity PASS; SSE auth gate PASS.
+- Post-deploy check: `/api/build` returns `backend: 3f999c2`, `env: production`; `/api/health` shows `db: up`, `uploads: ok` (435 files); production UI `:80` HTTP 200; backend/frontend containers up.
+- No migration was added; only backend code (plus docs) changed. Production data was not changed. No real Telegram network E2E was run on production; flows were verified on testing `:8030` with `TG_DRY_RUN=1` (sections 3.1.24, 3.1.25).
+- Rollback: restore backups if needed, then run `ROLLBACK_COMMIT=<previous-good-sha> NO_PULL=1 bash scripts/server/deploy-prod.sh`; `e25614d` is the recorded rollback target.
+
 ### 3.2 RC-8 — Cross-flow pending bug (fixed in server HEAD; production incident from old build)
 
 Production admin notes point to an old build:
