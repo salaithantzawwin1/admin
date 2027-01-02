@@ -326,6 +326,50 @@ async function main() {
     assert.strictEqual(w2.gateCalls.length, 0);
   });
 
+  await test('reject retry: BACK photo+caption after a refusal is recorded before window end', async () => {
+    const row = makeRow('r1', { status: 'IN_PROGRESS', endDate: new Date(now + 2 * HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - HOUR);
+    row.driverArrivedAt = new Date(now - HOUR);
+    row.departedAt = new Date(now - 10 * 60_000);
+    const w = world([row], { stubGate: true });
+    w.prisma.auditLog.findFirst = async (args: any) => {
+      if (args?.where?.action === 'CAR_ODOMETER_REJECTED' && args.where.recordId === row.requestId) {
+        return { newValue: { stage: 'BACK', km: 12025 } };
+      }
+      return null;
+    };
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-r1', '12035', { message_id: 90 }));
+    await flush();
+    assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
+    assert.strictEqual(w.captures.length, 1, 'corrected photo+caption is recorded as the tapped retry');
+    assert.strictEqual(w.captures[0].stage, 'BACK');
+    assert.strictEqual(w.captures[0].km, 12035);
+    assert.deepStrictEqual(w.gateCalls, [{ assignmentId: 'r1', stage: 'BACK' }]);
+    assert.ok(row.driverBackAtOfficeAt instanceof Date, 'Back stamped after the corrected reading');
+  });
+
+  await test('reject retry: bare BACK number after a refusal asks for the photo, not a no-trip reply', async () => {
+    const row = makeRow('r2', { status: 'IN_PROGRESS', endDate: new Date(now + 2 * HOUR) });
+    row.startOdoKm = 12035;
+    row.startOdoAt = new Date(now - HOUR);
+    row.driverArrivedAt = new Date(now - HOUR);
+    row.departedAt = new Date(now - 10 * 60_000);
+    const w = world([row], { stubGate: true });
+    w.prisma.auditLog.findFirst = async (args: any) => {
+      if (args?.where?.action === 'CAR_ODOMETER_REJECTED' && args.where.recordId === row.requestId) {
+        return { newValue: { stage: 'BACK', km: 12025 } };
+      }
+      return null;
+    };
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '12045', { message_id: 91 }));
+    await flush();
+    assert.strictEqual(w.svc.pendingOdoState(CHAT)?.stage, 'BACK', 'number armed the BACK retry');
+    assert.strictEqual(w.captures.length, 0, 'number alone records nothing');
+    assert.ok(w.texts(CHAT).some((t) => /12,045/.test(t) && /ဓာတ်ပုံ/.test(t)), 'driver asked for the new photo');
+    assert.ok(!w.texts(CHAT).some((t) => /live trip တစ်ခုတည်း မတွေ့ပါ/.test(t)), 'no false no-live-trip reply');
+  });
+
   await test('3B: no live trip / multiple live / shared multi / COMPLETED are never guessed', async () => {
     const done = makeRow('a6', { status: 'COMPLETED' });
     const wDone = world([done]);

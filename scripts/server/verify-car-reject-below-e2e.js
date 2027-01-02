@@ -505,11 +505,15 @@ function fileOf(name) {
       endAudit ? JSON.stringify({ km: endAudit.newValue.km, photoName: endAudit.newValue.photoName }) : 'no audit',
     );
 
-    // ---------------- END retry: valid photo+caption finalizes on moved card ----------------
-    await tap(`returned:${state.asId}`, assignCardId);
-    backCard = await legCard('BACK');
-    check(backCard && backCard.state === 'ASK_PHOTO' && backCard.messageId === endRejectMsgId, 'End retry: Back re-arms on the moved card', JSON.stringify(backCard));
+    // ---------------- END retry: valid photo+caption, no Back re-tap, finalizes on moved card ----------------
+    // The planned endDate is still in the future (early return), so the cleared
+    // pending capture used to drop this retry into "no live trip". It must stay
+    // on the refused BACK trip and finalize on the moved card.
     const validEndPhotoId = await sendPhotoUpdate(makePng(962, 271), String(fixedEndKm));
+    const falseNoTrip = callsOf('sendMessage').find(
+      (c) => String(c.payload.chat_id) === CHAT && /live trip တစ်ခုတည်း မတွေ့ပါ/.test(String(c.payload.text || '')),
+    );
+    check(!falseNoTrip, 'End retry: no false "no live trip" reply after the refusal');
     a = await rawA();
     backCard = await legCard('BACK');
     const docStatus = (await prisma.$queryRawUnsafe(`SELECT status FROM request_documents WHERE id=$1::uuid`, state.docId))[0]?.status;

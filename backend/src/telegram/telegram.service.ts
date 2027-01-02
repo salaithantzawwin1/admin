@@ -896,7 +896,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (auto && 'stage' in auto) {
-        await this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, captionKm ?? undefined, true);
+        // A rejected-reading retry is the tapped flow: leave the number to the
+        // caption path so photo+caption records directly, as after a manual tap.
+        const firstKm = auto.retry ? undefined : captionKm ?? undefined;
+        await this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, firstKm, !auto.retry);
         await this.markInbound(rec?.id, 'ODOMETER');
         await this.handleOdoPhoto(chatId, u.message.photo, captionKm, u.message.message_id, rec?.id).catch((err) =>
           this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
@@ -966,7 +969,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
         if (auto && 'stage' in auto) {
           const km = Number(text.replace(/[,\s]/g, ''));
-          await this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, km, true, [rec?.id]);
+          await this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, km, !auto.retry, [rec?.id]);
           await this.markInbound(rec?.id, 'ODOMETER');
           await this.call('sendMessage', {
             chat_id: chatId,
@@ -3159,6 +3162,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return row?.createdAt ? new Date(row.createdAt) : null;
   }
 
+  /**
+   * True when the latest refusal for this request is for `stage` and is still
+   * fresh (within the pending-file TTL). The refusal tells the driver to send a
+   * new number and photo; that retry must reach the same trip even when the
+   * planned return window has not ended yet (early Back at Office).
+   */
+  private async recentOdoRejection(requestId: string | null | undefined, stage: 'READY' | 'BACK'): Promise<boolean> {
+    if (!requestId) return false;
+    const auditLog = (this.prisma as any).auditLog;
+    if (typeof auditLog?.findFirst !== 'function') return false;
+    const row = await auditLog
+      .findFirst({
+        where: {
+          action: 'CAR_ODOMETER_REJECTED',
+          module: 'CARS',
+          recordId: requestId,
+          createdAt: { gte: new Date(Date.now() - ODO_FILE_TTL_MS) },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { newValue: true },
+      })
+      .catch(() => null);
+    return row?.newValue?.stage === stage;
+  }
+
   /** True when the assignment's pending photo is already kept as rejected evidence. */
   private async pendingPhotoRejected(assignmentId: string): Promise<boolean> {
     const auditLog = (this.prisma as any).auditLog;
@@ -3265,7 +3293,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async resolveAutoOdoTrip(
     chatId: string,
   ): Promise<
-    | { assignment: any; stage: 'READY' | 'BACK' }
+    | { assignment: any; stage: 'READY' | 'BACK'; retry?: boolean }
     | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST' | 'STALE_CAR_RETURN'; doc?: string; assignmentId?: string }
     | null
   > {
@@ -3333,6 +3361,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!t.departedAt) {
         if (windowOver(t)) return { blocked: 'DEPART_FIRST', doc };
         return null; // started/Ready but not departed yet and window open: no auto BACK
+      }
+      // The driver was told to send a new number + photo after a refusal. Keep
+      // that retry on this trip even before the planned return time, when the
+      // P4 refusal already cleared the pending capture.
+      if (t.endOdoKm == null && t.startOdoKm != null && (await this.recentOdoRejection(t.requestId, 'BACK'))) {
+        return { assignment: t, stage: 'BACK', retry: true };
       }
       if (windowOver(t) && t.endOdoKm == null) {
         const stale = await resolveStaleCarReturn(this.prisma, t).catch(() => ({ stale: false }));
